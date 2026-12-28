@@ -739,18 +739,18 @@ static void TreeAtlas_BakeLeafBlade(unsigned char *px, TreeAtlasCell cell)
         TreeAtlas_DrawStroke(px, TREE_ATLAS_W, TREE_ATLAS_H, ox, oy, 254, 380, 178, 312, 2.0f, 0.9f, bambooTwig, twigLight);
         TreeAtlas_DrawStroke(px, TREE_ATLAS_W, TREE_ATLAS_H, ox, oy, 252, 330, 336, 266, 2.0f, 0.9f, bambooTwig, twigLight);
         static const float kBamboo[][7] = {
-            // cx, cy, angleDeg, len, wid (slender 1:8..1:9 sword ratio!), shade, warm
-            {210, 344, -158, 198, 25, 0.70f, -0.25f},
-            {192, 326, -138, 208, 26, 0.76f, -0.15f},
-            {184, 314, -118, 194, 24, 0.82f, -0.05f},
-            {296, 294,  -22, 202, 25, 0.74f, -0.20f},
-            {316, 278,  -42, 212, 26, 0.80f, -0.08f},
-            {328, 268,  -62, 196, 24, 0.86f,  0.04f},
-            {248, 258, -142, 204, 26, 0.88f,  0.08f},
-            {256, 244,  -38, 206, 26, 0.90f,  0.12f},
-            {248, 202, -116, 196, 25, 0.95f,  0.22f},
-            {254, 192,  -64, 194, 25, 0.98f,  0.28f},
-            {250, 154,  -88, 176, 23, 1.04f,  0.38f},
+            // cx, cy, angleDeg, len, wid (graceful 1:6..1:7 sword blades that hold silhouette at distance), shade, warm
+            {210, 344, -158, 198, 32, 0.72f, -0.22f},
+            {192, 326, -138, 208, 34, 0.78f, -0.14f},
+            {184, 314, -118, 194, 31, 0.84f, -0.05f},
+            {296, 294,  -22, 202, 32, 0.76f, -0.18f},
+            {316, 278,  -42, 212, 34, 0.82f, -0.08f},
+            {328, 268,  -62, 196, 31, 0.86f,  0.04f},
+            {248, 258, -142, 204, 33, 0.88f,  0.08f},
+            {256, 244,  -38, 206, 33, 0.90f,  0.12f},
+            {248, 202, -116, 196, 32, 0.95f,  0.20f},
+            {254, 192,  -64, 194, 32, 0.98f,  0.26f},
+            {250, 154,  -88, 176, 30, 1.04f,  0.34f},
         };
         for (int i = 0; i < 11; i++) {
             TreeAtlas_StampLeaf(px, rect, kBamboo[i][0], kBamboo[i][1], kBamboo[i][2] * DEG2RAD,
@@ -986,6 +986,156 @@ static void TreeAtlas_DilateTransparentRGB(unsigned char *px, int w, int h, int 
     RL_FREE(qB);
 }
 
+#if defined(__GNUC__) || defined(__clang__)
+extern bool rlvkUploadTextureMipLevel(unsigned int id, int mipLevel, const void *rgbaData, int width, int height) __attribute__((weak));
+#endif
+
+// Ignacio Castano (2010) alpha-coverage-preserving mipmap chain for cutout foliage atlases.
+// Preserves mip-0 solid coverage per 512x512 atlas cell at alphaRef so bamboo/broadleaf
+// canopies never thin into fragmented 1-pixel specks against the sky at mid/far distances.
+static void TreeAtlas_UploadCoverageMips(unsigned int texId, const unsigned char *mip0,
+                                         int w, int h, int mipCount, float alphaRef)
+{
+#if defined(__GNUC__) || defined(__clang__)
+    if (!rlvkUploadTextureMipLevel || texId == 0 || !mip0 || mipCount <= 1)
+        return;
+
+    const int refByte = (int)(alphaRef * 255.0f + 0.5f);
+    // Precompute mip-0 coverage per 512x512 atlas cell (4x2 grid in 2048x1024)
+    enum { CELL_COLS = 4, CELL_ROWS = 2 };
+    float cellTargetCov[CELL_COLS * CELL_ROWS] = {0};
+    float fullTargetCov = 0.0f;
+    {
+        int cw0 = w / CELL_COLS;
+        int ch0 = h / CELL_ROWS;
+        int totalSolid = 0;
+        for (int cy = 0; cy < CELL_ROWS; ++cy)
+        {
+            for (int cx = 0; cx < CELL_COLS; ++cx)
+            {
+                int solid = 0;
+                int y0 = cy * ch0, y1 = y0 + ch0;
+                int x0 = cx * cw0, x1 = x0 + cw0;
+                for (int y = y0; y < y1; ++y)
+                {
+                    const unsigned char *row = mip0 + ((size_t)y * (size_t)w + (size_t)x0) * 4u;
+                    for (int x = x0; x < x1; ++x, row += 4)
+                    {
+                        if (row[3] >= refByte) solid++;
+                    }
+                }
+                cellTargetCov[cy * CELL_COLS + cx] = (float)solid / (float)(cw0 * ch0);
+                totalSolid += solid;
+            }
+        }
+        fullTargetCov = (float)totalSolid / (float)(w * h);
+    }
+
+    int prevW = w, prevH = h;
+    unsigned char *prevBuf = (unsigned char *)MemAlloc((unsigned int)((size_t)w * (size_t)h * 4u));
+    unsigned char *curBuf  = (unsigned char *)MemAlloc((unsigned int)((size_t)((w + 1) / 2) * (size_t)((h + 1) / 2) * 4u));
+    if (!prevBuf || !curBuf)
+    {
+        if (prevBuf) MemFree(prevBuf);
+        if (curBuf) MemFree(curBuf);
+        return;
+    }
+    memcpy(prevBuf, mip0, (size_t)w * (size_t)h * 4u);
+
+    for (int m = 1; m < mipCount; ++m)
+    {
+        int curW = (prevW > 1) ? (prevW / 2) : 1;
+        int curH = (prevH > 1) ? (prevH / 2) : 1;
+
+        for (int y = 0; y < curH; ++y)
+        {
+            int sy0 = y * 2;
+            int sy1 = (sy0 + 1 < prevH) ? (sy0 + 1) : sy0;
+            for (int x = 0; x < curW; ++x)
+            {
+                int sx0 = x * 2;
+                int sx1 = (sx0 + 1 < prevW) ? (sx0 + 1) : sx0;
+                const unsigned char *p00 = prevBuf + ((size_t)sy0 * (size_t)prevW + (size_t)sx0) * 4u;
+                const unsigned char *p10 = prevBuf + ((size_t)sy0 * (size_t)prevW + (size_t)sx1) * 4u;
+                const unsigned char *p01 = prevBuf + ((size_t)sy1 * (size_t)prevW + (size_t)sx0) * 4u;
+                const unsigned char *p11 = prevBuf + ((size_t)sy1 * (size_t)prevW + (size_t)sx1) * 4u;
+
+                int aSum = p00[3] + p10[3] + p01[3] + p11[3];
+                unsigned char *dst = curBuf + ((size_t)y * (size_t)curW + (size_t)x) * 4u;
+                if (aSum > 0)
+                {
+                    dst[0] = (unsigned char)((p00[0] * p00[3] + p10[0] * p10[3] + p01[0] * p01[3] + p11[0] * p11[3] + aSum / 2) / aSum);
+                    dst[1] = (unsigned char)((p00[1] * p00[3] + p10[1] * p10[3] + p01[1] * p01[3] + p11[1] * p11[3] + aSum / 2) / aSum);
+                    dst[2] = (unsigned char)((p00[2] * p00[3] + p10[2] * p10[3] + p01[2] * p01[3] + p11[2] * p11[3] + aSum / 2) / aSum);
+                }
+                else
+                {
+                    dst[0] = (unsigned char)((p00[0] + p10[0] + p01[0] + p11[0] + 2) >> 2);
+                    dst[1] = (unsigned char)((p00[1] + p10[1] + p01[1] + p11[1] + 2) >> 2);
+                    dst[2] = (unsigned char)((p00[2] + p10[2] + p01[2] + p11[2] + 2) >> 2);
+                }
+                dst[3] = (unsigned char)((aSum + 2) >> 2);
+            }
+        }
+
+        // Preserve alpha coverage per atlas cell when cells are >= 8x8, else whole atlas
+        const int cols = (curW >= CELL_COLS * 8 && curH >= CELL_ROWS * 8) ? CELL_COLS : 1;
+        const int rows = (cols == CELL_COLS) ? CELL_ROWS : 1;
+        const int cw = curW / cols;
+        const int ch = curH / rows;
+        for (int cy = 0; cy < rows; ++cy)
+        {
+            for (int cx = 0; cx < cols; ++cx)
+            {
+                const float targetCov = (cols == CELL_COLS) ? cellTargetCov[cy * CELL_COLS + cx] : fullTargetCov;
+                if (targetCov <= 0.001f) continue;
+                const int x0 = cx * cw, x1 = x0 + cw;
+                const int y0 = cy * ch, y1 = y0 + ch;
+                const float invArea = 1.0f / (float)(cw * ch);
+
+                float lo = 0.65f, hi = 3.60f;
+                for (int iter = 0; iter < 10; ++iter)
+                {
+                    float mid = 0.5f * (lo + hi);
+                    int solid = 0;
+                    for (int y = y0; y < y1; ++y)
+                    {
+                        const unsigned char *row = curBuf + ((size_t)y * (size_t)curW + (size_t)x0) * 4u;
+                        for (int x = x0; x < x1; ++x, row += 4)
+                        {
+                            if ((float)row[3] * mid >= (float)refByte) solid++;
+                        }
+                    }
+                    float cov = (float)solid * invArea;
+                    if (cov < targetCov) lo = mid;
+                    else hi = mid;
+                }
+                const float scale = 0.5f * (lo + hi);
+                for (int y = y0; y < y1; ++y)
+                {
+                    unsigned char *row = curBuf + ((size_t)y * (size_t)curW + (size_t)x0) * 4u;
+                    for (int x = x0; x < x1; ++x, row += 4)
+                    {
+                        int a = (int)((float)row[3] * scale + 0.5f);
+                        row[3] = (unsigned char)(a > 255 ? 255 : (a < 0 ? 0 : a));
+                    }
+                }
+            }
+        }
+
+        rlvkUploadTextureMipLevel(texId, m, curBuf, curW, curH);
+        memcpy(prevBuf, curBuf, (size_t)curW * (size_t)curH * 4u);
+        prevW = curW;
+        prevH = curH;
+    }
+
+    MemFree(prevBuf);
+    MemFree(curBuf);
+#else
+    (void)texId; (void)mip0; (void)w; (void)h; (void)mipCount; (void)alphaRef;
+#endif
+}
+
 static Texture2D s_treeFoliageAtlas = {0};
 
 static Texture2D Tree_GetFoliageAtlas(void)
@@ -1018,13 +1168,15 @@ static Texture2D Tree_GetFoliageAtlas(void)
         .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8,
     };
     s_treeFoliageAtlas = LoadTextureFromImage(img);
-    MemFree(px);
     if (s_treeFoliageAtlas.id != 0)
     {
         GenTextureMipmaps(&s_treeFoliageAtlas);
+        TreeAtlas_UploadCoverageMips(s_treeFoliageAtlas.id, px, TREE_ATLAS_W, TREE_ATLAS_H,
+                                     s_treeFoliageAtlas.mipmaps, 0.38f);
         SetTextureFilter(s_treeFoliageAtlas, Ground_GetTerrainFilterMode());
         SetTextureWrap(s_treeFoliageAtlas, TEXTURE_WRAP_CLAMP);
     }
+    MemFree(px);
     return s_treeFoliageAtlas;
 }
 

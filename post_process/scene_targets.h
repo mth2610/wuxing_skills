@@ -289,6 +289,8 @@ void SceneTargets_UnbindSoftParticleDepth(int textureSlot);
 bool      SceneTargets_HasGBuffer(void);
 bool      SceneTargets_BeginPrePass(Camera3D camera);
 void      SceneTargets_EndPrePass(void);
+bool      SceneTargets_BeginVelocityPass(void);
+void      SceneTargets_EndVelocityPass(void);
 bool      SceneTargets_PrePassPopulatedThisFrame(void);
 Shader    SceneTargets_GetPrePassShader(void);
 Shader    SceneTargets_GetPrePassSkinnedShader(void);

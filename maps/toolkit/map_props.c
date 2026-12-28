@@ -17,6 +17,7 @@
 #include "post_process/post_fx.h"
 #include "post_process/color_grade_lut.h"
 #include "core/gfx_quality.h"
+#include "core/gfx_debug.h"
 #include "post_process/camera_context.h"
 #include "environment/wind/wind_system.h"
 #include "core/motion/motion_fields.h"

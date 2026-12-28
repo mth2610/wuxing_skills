@@ -4,6 +4,7 @@
 #include "post_process/scene_targets.h"
 #include "post_process/screen_distort.h"  // legacy declaration of SceneTargets_IsHDR
 #include "core/gfx_quality.h"             // E8 — the tier budget for the two new passes
+#include "core/gfx_debug.h"               // Unified debug views & pass-isolation flags
 #include "post_process/color_grade_lut.h" // G5 — display-referred grading strip
 #include "post_process/taa.h"             // P1 — HDR Temporal Anti-Aliasing
 #include "post_process/smaa.h"            // Analytical SMAA 1x (zero-blur morphological AA)
@@ -15,6 +16,7 @@
 #include "rlgl.h"
 #include "post_process/render_scale.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 static RenderTexture2D mainRenderTex;
@@ -33,6 +35,7 @@ static int gtaoEnabledLoc = -1;
 static int gtaoStrengthLoc = -1;
 static int gtaoTintLoc = -1;
 static int writeLumaAlphaLoc = -1;
+static int gfxDebugViewLoc = -1;
 static Camera3D s_taaCamera = {0};
 static bool s_initialized = false;
 static bool s_mainInProgress = false;
@@ -470,6 +473,7 @@ void PostFX_Init(int width, int height)
   gtaoStrengthLoc = PostFX_UniformLocation(compositeShader, "u_gtaoStrength");
   gtaoTintLoc = PostFX_UniformLocation(compositeShader, "u_gtaoTint");
   writeLumaAlphaLoc = PostFX_UniformLocation(compositeShader, "u_writeLumaAlpha");
+  gfxDebugViewLoc = PostFX_UniformLocation(compositeShader, "u_gfxDebugView");
   radialBlurEnabledLoc = PostFX_UniformLocation(compositeShader, "u_radialBlurEnabled");
   radialBlurCenterLoc = PostFX_UniformLocation(compositeShader, "u_radialBlurCenter");
   radialBlurStrengthLoc = PostFX_UniformLocation(compositeShader, "u_radialBlurStrength");
@@ -817,6 +821,9 @@ static void PostFX_BeginOrSwitchTarget(RenderTexture2D target, bool *inTextureMo
 
 static bool PostFX_UsesGTAO(Camera3D view)
 {
+  const GfxDebugState *dbg = GfxDebug_Get();
+  if (dbg->noGtao) return false;
+  if (dbg->view != GFX_DEBUG_AO_BUFFER && GfxDebug_BypassPostGrading()) return false;
   const int tier = GfxQuality_Get();
   const bool authoredAO = s_mapProfile.enabled && s_mapProfile.gtaoStrength > 0.0f;
   return s_initialized && PostFX_ValidShader(compositeShader) &&
@@ -914,6 +921,22 @@ void PostFX_Draw(const PostFXConfig *config)
   local.colorTint = PostFX_Tint(local.colorTint, neutralTint);
   local.shadowTint = PostFX_Tint(local.shadowTint, neutralTint);
   local.highlightTint = PostFX_Tint(local.highlightTint, neutralTint);
+  const GfxDebugState *dbg = GfxDebug_Get();
+  const bool dbgBypass = GfxDebug_BypassPostGrading();
+  const bool dbgRawGtao = (dbg->view == GFX_DEBUG_AO_BUFFER);
+  if (dbgBypass || dbg->noGrade) {
+    local.colorGradeEnabled = false;
+    local.lutEnabled = false;
+    local.vignetteEnabled = false;
+  }
+  if (dbgBypass || dbg->noTonemap) {
+    local.tonemapEnabled = false;
+  }
+  if (dbgBypass) {
+    local.bloomEnabled = false;
+    local.chromaticEnabled = false;
+    local.radialBlurEnabled = false;
+  }
   config = &local;
 
   Texture2D srcTex = PostFX_ValidTexture(direct) ? direct :
@@ -976,8 +999,8 @@ void PostFX_Draw(const PostFXConfig *config)
   // SMAA 1x (morphological edge-only AA) takes precedence when enabled and TAA is not settled.
   // Skip FXAA + ldrTex write/read once TAA has settled (>= 2 frames), letting composite
   // RCAS restore crispness with zero double-AA blur.
-  const bool wantSmaa = SMAA_IsEnabled() && !taaSettled;
-  const bool wantFxaa = !wantSmaa && s_fxaaUserEnabled && s_fxaa > 0.5f && !taaSettled && PostFX_ValidShader(fxaaShader);
+  const bool wantSmaa = SMAA_IsEnabled() && !taaSettled && !dbgBypass && !dbgRawGtao;
+  const bool wantFxaa = !wantSmaa && s_fxaaUserEnabled && s_fxaa > 0.5f && !taaSettled && !dbgBypass && !dbgRawGtao && PostFX_ValidShader(fxaaShader);
   if (wantSmaa || wantFxaa) PostFX_EnsureLdrTarget();
   const bool useSmaa = wantSmaa && PostFX_ValidTarget(ldrTex) && srcTex.id != ldrTex.texture.id;
   const bool useFxaa = wantFxaa && PostFX_ValidTarget(ldrTex) && srcTex.id != ldrTex.texture.id;
@@ -1176,6 +1199,8 @@ void PostFX_Draw(const PostFXConfig *config)
     int tmMode = (s_tonemapModeTuning >= 0.0f && isfinite(s_tonemapModeTuning))
                      ? (int)(s_tonemapModeTuning + 0.5f)
                      : (int)s_tonemapMode;
+    const char *tmEnv = getenv("WUXING_TONEMAP_MODE");
+    if (tmEnv && tmEnv[0] != '\0') tmMode = atoi(tmEnv);
     if (tmMode < 0 || tmMode > 2) tmMode = 0;
     PostFX_SetUniform(compositeShader, tonemapModeLoc, &tmMode, SHADER_UNIFORM_INT);
   }
@@ -1233,10 +1258,16 @@ void PostFX_Draw(const PostFXConfig *config)
     PostFX_SetUniform(compositeShader, sceneTexelLoc, st, SHADER_UNIFORM_VEC2);
   }
   if (rcasSharpnessLoc >= 0) {
-    /* Run calibrated perceptual FidelityFX RCAS when TAA is settled (no double AA),
-       restoring ~100% native texture crispness with zero silhouette haloing. */
-    float rcas = (taaSettled && !useLdrPass) ? PostFX_Clamp(s_sharpen >= 0.0f ? s_sharpen : 0.52f, 0.0f, 1.0f) : 0.0f;
+    /* Calibrated FidelityFX RCAS when TAA is settled: 0.26 restores crisp architecture/rock
+       detail without amplifying 1-px grass/bamboo high-frequency shimmer. */
+    float rcas = (taaSettled && !useLdrPass && !dbgBypass && !dbg->noSharpen)
+                     ? PostFX_Clamp(s_sharpen >= 0.0f ? s_sharpen : 0.26f, 0.0f, 1.0f)
+                     : 0.0f;
     PostFX_SetUniform(compositeShader, rcasSharpnessLoc, &rcas, SHADER_UNIFORM_FLOAT);
+  }
+  if (gfxDebugViewLoc >= 0) {
+    int dv = (int)dbg->view;
+    PostFX_SetUniform(compositeShader, gfxDebugViewLoc, &dv, SHADER_UNIFORM_INT);
   }
   if (writeLumaAlphaLoc >= 0) {
     float writeLuma = useLdrPass ? 1.0f : 0.0f;

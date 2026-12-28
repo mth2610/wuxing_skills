@@ -8,8 +8,14 @@ static const Vector2 kBambooGroves[] = {
 };
 
 static const Vector3 kVillageRocks[] = {
-    {-57.3f, 1.85f, -76.0f}, {-55.2f, 1.20f, -77.9f}, {-50.1f, 1.50f, -86.2f},
-    {-47.4f, 1.65f, -66.8f}, {-53.5f, 1.45f, -67.1f}, {-44.4f, 1.10f, -86.0f},
+    {-57.3f, 2.25f, -76.0f}, {-55.2f, 1.55f, -77.9f}, {-50.1f, 1.95f, -86.2f},
+    {-47.4f, 1.85f, -66.8f}, {-53.5f, 1.75f, -67.1f}, {-44.4f, 1.50f, -86.0f},
+    // Exposed limestone outcrops & crags along sculpted NW foothill ridges and spurs
+    {-68.5f, 3.10f, -72.0f}, {-64.2f, 2.65f, -79.5f}, {-59.8f, 3.40f, -84.0f},
+    {-73.5f, 2.45f, -64.5f}, {-78.0f, 2.85f, -69.5f}, {-61.5f, 2.15f, -68.5f},
+    {-53.0f, 2.70f, -89.5f}, {-37.5f, 2.55f, -84.5f}, {-32.5f, 2.30f, -81.0f},
+    {-66.0f, 2.20f, -87.0f}, {-72.0f, 2.10f, -78.5f}, {-42.0f, 2.10f, -72.5f},
+    // Stream & riverbank water-worn river stones
     {-22.0f, 0.77f, -48.0f}, {-32.1f, 0.71f, -44.6f}, {-40.5f, 0.70f, -48.7f},
     {-63.8f, 0.68f, -27.9f}, {-65.5f, 0.78f, -31.0f}, {-63.4f, 0.54f, -19.5f},
 };
@@ -84,9 +90,9 @@ static bool VillageHardStructureClear(float x, float z)
            InYard(x, z, 44.5f, -34.5f, 8.4f, 5.6f) ||        // NE farmer
            InYard(x, z, 50.0f, 38.0f, 7.8f, 5.6f) ||         // Vinh house
            InYard(x, z, 63.0f, 34.5f, 8.2f, 5.4f) ||         // SE farmer
-           InYard(x, z, -14.5f, 14.2f, 7.8f, 5.4f) ||        // West 1
-           InYard(x, z, -30.0f, 26.0f, 8.6f, 5.8f) ||        // West 2
-           InYard(x, z, -34.5f, 9.5f, 7.4f, 5.3f);           // West 3
+           InYard(x, z, -13.5f, 15.0f, 7.8f, 5.4f) ||        // West 1
+           InYard(x, z, -28.5f, 28.5f, 8.8f, 5.8f) ||        // West 2
+           InYard(x, z, -37.0f, 7.5f, 7.4f, 5.3f);           // West 3
 }
 
 // Minimum signed distance (m) outside all swept village yard rectangles.
@@ -106,9 +112,9 @@ static float VillageYardEdgeDist(float x, float z)
         {44.5f, -33.0f, 13.0f, 11.0f},
         {51.8f, 37.5f, 13.5f, 10.5f},
         {63.0f, 33.5f, 12.0f, 11.5f},
-        {-14.5f, 15.6f, 11.4f, 10.2f},
-        {-30.0f, 24.4f, 12.6f, 10.8f},
-        {-34.5f, 9.5f, 10.8f, 10.2f},
+        {-13.5f, 16.4f, 11.4f, 10.2f},
+        {-28.5f, 26.9f, 12.8f, 10.8f},
+        {-37.0f, 7.5f, 10.8f, 10.2f},
         {-4.5f, 3.0f, 13.4f, 10.4f},
         {-11.4f, -1.6f, 6.4f, 6.4f},
         {24.5f, 4.5f, 6.2f, 5.2f},
@@ -137,9 +143,9 @@ static bool VillageFoliageClear(float x, float z, float clearance)
         InYard(x, z, 44.5f, -33.0f, 13.0f + clearance, 11.0f + clearance) ||
         InYard(x, z, 51.8f, 37.5f, 13.5f + clearance, 10.5f + clearance) ||
         InYard(x, z, 63.0f, 33.5f, 12.0f + clearance, 11.5f + clearance) ||
-        InYard(x, z, -14.5f, 15.6f, 11.4f + clearance, 10.2f + clearance) ||
-        InYard(x, z, -30.0f, 24.4f, 12.6f + clearance, 10.8f + clearance) ||
-        InYard(x, z, -34.5f, 9.5f, 10.8f + clearance, 10.2f + clearance) ||
+        InYard(x, z, -13.5f, 16.4f, 11.4f + clearance, 10.2f + clearance) ||
+        InYard(x, z, -28.5f, 26.9f, 12.8f + clearance, 10.8f + clearance) ||
+        InYard(x, z, -37.0f, 7.5f, 10.8f + clearance, 10.2f + clearance) ||
         InYard(x, z, -4.5f, 3.0f, 13.4f + clearance, 10.4f + clearance) ||
         InYard(x, z, -11.4f, -1.6f, 6.4f + clearance, 6.4f + clearance) ||
         InYard(x, z, 24.5f, 4.5f, 6.2f + clearance, 5.2f + clearance) ||
@@ -177,8 +183,8 @@ static bool VillageInDripRing(float x, float z)
         {-32.0f, -10.0f, 7.2f, 5.2f}, {40.5f, -10.5f, 8.4f, 5.2f},
         {56.0f, -24.0f, 8.6f, 5.6f}, {44.5f, -34.5f, 8.0f, 5.2f},
         {50.0f, 38.0f, 7.4f, 5.2f}, {63.0f, 34.5f, 7.8f, 5.0f},
-        {-14.5f, 14.2f, 7.4f, 5.0f}, {-30.0f, 26.0f, 8.2f, 5.4f},
-        {-34.5f, 9.5f, 7.0f, 4.9f},
+        {-13.5f, 15.0f, 7.4f, 5.0f}, {-28.5f, 28.5f, 8.4f, 5.4f},
+        {-37.0f, 7.5f, 7.0f, 4.9f},
     };
     // The annex drip line overlaps the home. Check every footprint before
     // allowing the yard override, including the step and threshold clearances.
@@ -261,7 +267,7 @@ static float VillageGrassEdgeFactor(float x, float z)
         const float yardDist = VillageYardEdgeDist(x, z);
         edge *= MapFlora_SoftEdgeFactor(yardDist + 0.85f, 3.80f, 1.95f, x, z);
     }
-    edge *= MapFlora_SoftEdgeFactor(x - RiverBank(z), 3.40f, 1.45f, x, z);
+    edge *= MapFlora_SoftEdgeFactor(x - RiverBank(z), 3.60f, 2.35f, x, z);
     if (z > -60.5f && z < 92.5f)
         edge *= MapFlora_SoftEdgeFactor(69.75f - x, 3.80f, 1.65f, x, z);
     edge *= 1.0f - 0.97f * VillageStreamMask(x, z);
@@ -363,42 +369,48 @@ static MapGrassTier VillageGrassTier(float x, float z, float moisture, float edg
     const float verge = VillageRoadClearance(x, z);
     const bool drip = VillageInDripRing(x, z);
     const float yardDist = VillageYardEdgeDist(x, z);
+    const float bankDist = x - RiverBank(z);
 
-    // 1. Short-turf ecological affinity (trampled verges, swept yards, sparse outer fringes, dry sunny pockets)
+    // 1. Short-turf ecological affinity: trampled verges, swept yards, sparse outer fringes,
+    //    damp immediate shoreline apron (water -> wet mud -> short grass -> mid meadow), dry glades.
     if (NearBankEvent(x, z)) return MAP_GRASS_TIER_SHORT;
     float shortWeight = 0.0f;
     shortWeight = fmaxf(shortWeight, 1.0f - Smooth(1.10f, 3.05f, verge - 0.65f * edgeWarp));
     if (!drip)
         shortWeight = fmaxf(shortWeight, 1.0f - Smooth(1.35f, 3.85f, yardDist - 0.85f * edgeWarp));
     shortWeight = fmaxf(shortWeight, 1.0f - Smooth(0.24f, 0.52f, edgeFactor - 0.08f * edgeWarp));
+    // Organic shoreline short-grass transition apron (replaces abrupt tall wall along river edge)
+    const float shoreShort = 1.0f - Smooth(1.35f, 4.10f, bankDist - 1.35f * edgeWarp);
+    shortWeight = fmaxf(shortWeight, shoreShort * 0.92f);
     if (moisture < 0.36f && macroColony < 0.42f)
         shortWeight = fmaxf(shortWeight, Smooth(0.36f, 0.22f, moisture) * Smooth(0.42f, 0.20f, macroColony) * 0.88f);
     if (moisture < 0.44f && microPatch > 0.68f && macroColony < 0.56f)
         shortWeight = fmaxf(shortWeight, Smooth(0.68f, 0.86f, microPatch) * 0.72f);
 
-    // 2. Tall-wild-grass ecological affinity (riparian/stream banks, tree/bamboo canopy drip rings, eaves, swales)
-    // Suppressed inside trampled road/yard verges so Medium naturally feathers Short <-> Tall seams.
+    // 2. Tall-wild-grass ecological affinity: broken into natural meso-clump colonies (tree/bamboo
+    //    drip rings, stream banks, fertile swales & patchy riparian pockets — never an unbroken
+    //    parallel ribbon along the riverbank that forms a tonal step against mid meadow).
     float tallWeight = 0.0f;
     const float vergeBuffer = drip ? 1.0f : (Smooth(1.80f, 3.40f, verge) * Smooth(1.60f, 3.60f, yardDist));
     if (vergeBuffer > 0.05f) {
-        const float bankDist = x - RiverBank(z);
-        const float riverAff = Smooth(0.4f, 2.2f, bankDist) *
-                               (1.0f - Smooth(7.2f, 12.8f, bankDist - 2.6f * edgeWarp)) *
-                               Smooth(0.18f, 0.44f, microPatch);
-        tallWeight = fmaxf(tallWeight, riverAff * 0.90f);
+        const float riverPocket = Smooth(3.2f, 6.4f, bankDist - 1.4f * edgeWarp) *
+                                  (1.0f - Smooth(15.0f, 26.0f, bankDist - 3.2f * edgeWarp)) *
+                                  Smooth(0.50f, 0.76f, macroColony) *
+                                  Smooth(0.36f, 0.66f, microPatch);
+        tallWeight = fmaxf(tallWeight, riverPocket * 0.76f);
 
         if (x > -68.0f && x < -12.0f) {
             const float streamAff = (1.0f - Smooth(2.6f, 6.2f, fabsf(z - StreamZ(x)) - 1.4f * edgeWarp)) *
-                                    Smooth(0.16f, 0.42f, microPatch);
-            tallWeight = fmaxf(tallWeight, streamAff * 0.88f);
+                                    Smooth(0.24f, 0.52f, microPatch);
+            tallWeight = fmaxf(tallWeight, streamAff * 0.82f);
         }
 
         const float canopy = VillageCanopyInfluence(x, z);
-        const float shelterAff = drip ? 0.86f : Smooth(0.24f, 0.56f, canopy - 0.10f * edgeWarp) * 0.86f;
+        const float shelterAff = drip ? 0.82f : Smooth(0.26f, 0.58f, canopy - 0.10f * edgeWarp) * 0.80f;
         tallWeight = fmaxf(tallWeight, shelterAff);
 
-        const float swaleMetric = moisture + 0.32f * macroColony + 0.20f * microPatch;
-        tallWeight = fmaxf(tallWeight, Smooth(0.78f, 0.98f, swaleMetric) * 0.82f);
+        const float swaleMetric = moisture + 0.34f * macroColony + 0.22f * microPatch;
+        tallWeight = fmaxf(tallWeight, Smooth(0.84f, 1.04f, swaleMetric) * 0.72f);
         tallWeight *= vergeBuffer;
     }
 
@@ -420,50 +432,50 @@ static MapGrassTier VillageShortTierOnly(float x, float z, float moisture, float
 
 static void FillBaiDauGrassTiers(MapGrassTierSpec tiers[3])
 {
-    // Tier 1: Cỏ lùn thấp — velvety emerald creeping turf / rosette carpet
+    // Tier 1: Cỏ lùn thấp — natural warm olive-moss creeping turf / shoreline & verge carpet
     tiers[0] = (MapGrassTierSpec){
         .minBladeHeight = 0.08f,
         .maxBladeHeight = 0.21f,
-        .minBladeWidth = 0.0115f,
-        .maxBladeWidth = 0.0170f,
-        .clumpHeightVariation = 0.78f,
+        .minBladeWidth = 0.0135f,
+        .maxBladeWidth = 0.0195f,
+        .clumpHeightVariation = 0.72f,
         .collarScale = 1.35f,
-        .leanScale = 1.42f,
+        .leanScale = 1.36f,
         .droopScale = 0.58f,
-        .flowBiasScale = 0.48f,
+        .flowBiasScale = 0.56f,
         .seedheadChance = -1.0f,
-        .rootTint = {24, 48, 22, 255},
-        .tipTint = {82, 122, 54, 255},
+        .rootTint = {30, 48, 19, 255},
+        .tipTint = {98, 122, 46, 255},
     };
-    // Tier 2: Cỏ tầm trung — sunlit pastoral upright-arching meadow grass
+    // Tier 2: Cỏ tầm trung — sunlit natural pastoral olive-green meadow grass
     tiers[1] = (MapGrassTierSpec){
         .minBladeHeight = 0.24f,
-        .maxBladeHeight = 0.52f,
-        .minBladeWidth = 0.0130f,
-        .maxBladeWidth = 0.0195f,
-        .clumpHeightVariation = 1.02f,
+        .maxBladeHeight = 0.48f,
+        .minBladeWidth = 0.0150f,
+        .maxBladeWidth = 0.0218f,
+        .clumpHeightVariation = 0.88f,
         .collarScale = 1.00f,
         .leanScale = 1.00f,
-        .droopScale = 1.00f,
-        .flowBiasScale = 1.00f,
-        .seedheadChance = 0.05f,
-        .rootTint = {30, 52, 26, 255},
-        .tipTint = {106, 140, 64, 255},
+        .droopScale = 0.96f,
+        .flowBiasScale = 1.15f,
+        .seedheadChance = 0.03f,
+        .rootTint = {32, 50, 20, 255},
+        .tipTint = {110, 130, 48, 255},
     };
-    // Tier 3: Cỏ tầm cao — proud sweeping wild/riparian tussocks with warm olive-gold tips & seedheads
+    // Tier 3: Cỏ tầm cao — localized wild/riparian tussocks with warm golden-olive crests
     tiers[2] = (MapGrassTierSpec){
-        .minBladeHeight = 0.54f,
-        .maxBladeHeight = 0.96f,
-        .minBladeWidth = 0.0155f,
-        .maxBladeWidth = 0.0240f,
-        .clumpHeightVariation = 1.12f,
-        .collarScale = 0.74f,
-        .leanScale = 1.24f,
-        .droopScale = 1.38f,
-        .flowBiasScale = 1.22f,
-        .seedheadChance = 0.18f,
-        .rootTint = {20, 42, 20, 255},
-        .tipTint = {116, 134, 62, 255},
+        .minBladeHeight = 0.48f,
+        .maxBladeHeight = 0.88f,
+        .minBladeWidth = 0.0170f,
+        .maxBladeWidth = 0.0255f,
+        .clumpHeightVariation = 0.96f,
+        .collarScale = 0.76f,
+        .leanScale = 1.20f,
+        .droopScale = 1.32f,
+        .flowBiasScale = 1.30f,
+        .seedheadChance = 0.10f,
+        .rootTint = {30, 48, 19, 255},
+        .tipTint = {122, 138, 52, 255},
     };
 }
 
@@ -576,22 +588,85 @@ static void CreateVillageFlora(void)
     int reedCount = 0;
     int shrubCount = 0;
 
+    // 3-level Macro -> Meso -> Micro reed (Cỏ Lau) cluster generator:
+    //   Macro (10-40m): moist riverbank coves & village stream bends with open meadow sightlines
+    //   Meso  (1.0-3.2m): discrete reed tussock colonies with distinct height & density profiles
+    //   Micro (0.15-1.6m): tall mature culms at cluster core, shorter arching shoots at fringe,
+    //                      outward radial fountain yaw so plumes fan organically (no synchronized clones)
     if (reeds) {
-        for (int i = 0; i < REED_LIMIT; ++i) {
-            const uint32_t seed = (uint32_t)(69007 + i * 13);
-            float x, z;
-            if (i < 590) {
-                z = -96.0f + 178.0f * UnitHash(seed);
-                x = RiverBank(z) + 2.33f + 5.2f * UnitHash(seed + 815u);
-                if (NearBankEvent(x, z) || sinf(z * 0.26f) + 0.42f * sinf(z * 0.87f) < -0.43f) continue;
-            } else {
-                x = -60.0f + 38.0f * UnitHash(seed);
-                z = StreamZ(x) + (i % 2 == 0 ? 1 : -1) * (1.25f + 1.8f * UnitHash(seed + 815u));
+        // 1. Riverbank reed colonies (Macro coves -> Meso clusters -> Micro stems)
+        for (int c = 0; c < 64 && reedCount < REED_LIMIT - 120; ++c) {
+            const uint32_t cSeed = 69007u + (uint32_t)c * 977u;
+            const float zCenter = -92.0f + 172.0f * ((float)c / 63.0f) + (UnitHash(cSeed + 11u) - 0.5f) * 3.6f;
+            // Macro cove mask (aperiodic low-frequency) + keep clear of the Southwest river landing (z ~ 25..34)
+            const float macroCove = 0.5f + 0.5f * (0.58f * sinf(zCenter * 0.085f + 0.7f) +
+                                                   0.42f * cosf(zCenter * 0.145f - 1.3f));
+            const bool southFrameCove = (zCenter >= 35.5f && zCenter <= 42.0f);
+            if (macroCove < 0.36f && !southFrameCove) continue;
+            if (zCenter > 24.5f && zCenter < 34.5f) continue;
+
+            const float bankOffset = 2.65f + 5.8f * powf(UnitHash(cSeed + 23u), 0.85f);
+            const float xCenter = RiverBank(zCenter) + bankOffset;
+            if (NearBankEvent(xCenter, zCenter) || !VillageFoliageClear(xCenter, zCenter, 0.35f)) continue;
+
+            const float clusterRadius = 0.70f + 1.35f * UnitHash(cSeed + 37u);
+            const float clusterStature = 0.78f + 0.44f * UnitHash(cSeed + 53u);
+            const float clusterYawBase = UnitHash(cSeed + 71u) * 360.0f;
+            const int stems = 7 + (int)(UnitHash(cSeed + 89u) * 9.0f);
+
+            for (int s = 0; s < stems && reedCount < REED_LIMIT - 120; ++s) {
+                const uint32_t sSeed = cSeed ^ ((uint32_t)(s + 1) * 2654435761u);
+                const float rFrac = powf(UnitHash(sSeed + 13u), 0.68f); // Denser core, feathered fringe
+                const float ang = UnitHash(sSeed + 29u) * 6.2831853f;
+                const float dx = cosf(ang) * (clusterRadius * rFrac);
+                const float dz = sinf(ang) * (clusterRadius * rFrac);
+                const float x = xCenter + dx;
+                const float z = zCenter + dz;
+                if (x < RiverBank(z) + 1.85f || NearBankEvent(x, z) || !VillageFoliageClear(x, z, 0.19f)) continue;
+                Vector3 ground;
+                if (!SampleFertileGround(x, z, &ground)) continue;
+
+                // Tall mature culms near cluster core (1.35-1.92m), shorter young shoots at perimeter (0.82-1.25m)
+                const float coreBoost = 1.0f - 0.38f * rFrac;
+                const float h = Clamp((1.22f + 0.56f * UnitHash(sSeed + 57u)) * clusterStature * coreBoost, 0.80f, 1.96f);
+                const float rad = (0.18f + 0.16f * UnitHash(sSeed + 423u)) * (0.80f + 0.30f * coreBoost);
+                // Outward fountain yaw from cluster center mixed with organic randomness
+                const float radialDeg = atan2f(dz, dx) * RAD2DEG;
+                const float yawDeg = (rFrac > 0.22f)
+                    ? (radialDeg + (UnitHash(sSeed + 101u) - 0.5f) * 95.0f)
+                    : (clusterYawBase + UnitHash(sSeed + 101u) * 360.0f);
+                MapMeadowPlacement mp = VillageTuft(ground, h, rad, sSeed);
+                mp.rotationDeg = yawDeg;
+                reeds[reedCount++] = mp;
             }
-            if (!VillageFoliageClear(x, z, 0.19f)) continue;
-            Vector3 ground;
-            if (!SampleFertileGround(x, z, &ground)) continue;
-            reeds[reedCount++] = VillageTuft(ground, 0.63f + 0.69f * UnitHash(seed + 57u), 0.21f + 0.18f * UnitHash(seed + 423u), seed);
+        }
+        // 2. Village stream reed clusters
+        for (int c = 0; c < 14 && reedCount < REED_LIMIT; ++c) {
+            const uint32_t cSeed = 79117u + (uint32_t)c * 613u;
+            const float xCenter = -59.0f + 36.0f * ((float)c / 13.0f) + (UnitHash(cSeed + 7u) - 0.5f) * 2.4f;
+            const float side = (c % 2 == 0) ? 1.0f : -1.0f;
+            const float zCenter = StreamZ(xCenter) + side * (1.45f + 1.65f * UnitHash(cSeed + 19u));
+            const float clusterRadius = 0.65f + 0.95f * UnitHash(cSeed + 31u);
+            const float clusterStature = 0.80f + 0.38f * UnitHash(cSeed + 47u);
+            const int stems = 6 + (int)(UnitHash(cSeed + 67u) * 6.0f);
+            for (int s = 0; s < stems && reedCount < REED_LIMIT; ++s) {
+                const uint32_t sSeed = cSeed ^ ((uint32_t)(s + 1) * 2246822519u);
+                const float rFrac = powf(UnitHash(sSeed + 17u), 0.68f);
+                const float ang = UnitHash(sSeed + 41u) * 6.2831853f;
+                const float dx = cosf(ang) * (clusterRadius * rFrac);
+                const float dz = sinf(ang) * (clusterRadius * rFrac);
+                const float x = xCenter + dx;
+                const float z = zCenter + dz;
+                if (!VillageFoliageClear(x, z, 0.19f)) continue;
+                Vector3 ground;
+                if (!SampleFertileGround(x, z, &ground)) continue;
+                const float coreBoost = 1.0f - 0.36f * rFrac;
+                const float h = Clamp((1.16f + 0.54f * UnitHash(sSeed + 59u)) * clusterStature * coreBoost, 0.80f, 1.88f);
+                const float rad = (0.18f + 0.15f * UnitHash(sSeed + 83u)) * (0.80f + 0.30f * coreBoost);
+                MapMeadowPlacement mp = VillageTuft(ground, h, rad, sSeed);
+                mp.rotationDeg = atan2f(dz, dx) * RAD2DEG + (UnitHash(sSeed + 109u) - 0.5f) * 95.0f;
+                reeds[reedCount++] = mp;
+            }
         }
     }
 
@@ -629,8 +704,8 @@ static void CreateVillageFlora(void)
                         MAP_FLOWER_SPECIES_U_LAN, MAP_FLOWER_SPECIES_HUAN_Y},
             .exclude = VillageFlowerExcluded,
         },
-        .grassRootColor = {30, 52, 26, 255},
-        .grassTipColor = {104, 138, 66, 255},
+        .grassRootColor = {32, 50, 20, 255},
+        .grassTipColor = {110, 130, 48, 255},
         .bladesPerClump = 7,
         .bladeSegments = 4,
         .bladeWidthScale = 0.155f,
@@ -737,9 +812,9 @@ static void CreateVillageStone(void)
     for (int i = 0; i < count; ++i) {
         const Vector3 marker = kVillageRocks[i];
         const float size = marker.y;
-        const MapRockArchetype type = i < 6 ? MAP_ROCK_LIMESTONE : MAP_ROCK_RIVER_STONE;
+        const MapRockArchetype type = i < (count - 6) ? MAP_ROCK_LIMESTONE : MAP_ROCK_RIVER_STONE;
         Vector3 position = Grounded(marker.x, marker.z);
-        MapProp_AddGroundedRock(&s_villageRocks, position, size, size * 0.63f, 83.0f * i, type, LamKinhTerrainHeightCb, NULL);
+        MapProp_AddGroundedRock(&s_villageRocks, position, size, size * 0.66f, 83.0f * i, type, LamKinhTerrainHeightCb, NULL);
     }
 }
 

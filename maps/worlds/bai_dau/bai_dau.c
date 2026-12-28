@@ -6,6 +6,7 @@
 #include "environment/volumetric/volumetric_fog.h"
 #include "maps/toolkit/map_shadow.h"
 #include "core/gfx_quality.h"
+#include "core/gfx_debug.h"
 #include "core/resource_manager.h"
 #include "maps/map_manager.h"
 #include "maps/toolkit/map_props.h"
@@ -125,6 +126,11 @@ static const Path kPaths[] = {
     {{-48, -92}, {-40, -145}, 1.25f},
     {{-40, -145}, {-20, -180}, 1.25f},
     {{-20, -180}, {-20, -222}, 1.15f},
+    // Gently curving dirt footpath from Southwest river landing (bến nước) & combat clearing into West Hamlet
+    {{-81.5f, 30.2f}, {-70.0f, 29.2f}, 1.80f},
+    {{-70.0f, 29.2f}, {-56.0f, 25.4f}, 1.45f},
+    {{-56.0f, 25.4f}, {-42.5f, 22.0f}, 1.40f},
+    {{-42.5f, 22.0f}, {-28.0f, 22.0f}, 1.45f},
 };
 
 static const Path kApproach[] = {
@@ -145,7 +151,7 @@ static const Vector2 kRegionalRiver[] = {
 
 static const Vector2 kBroadleafPosition[] = {
     {-108, -74}, {-90, -97}, {-84, -69}, {-76, -97}, {-80, -54}, {-71, -84},
-    {-39, -99}, {-11, -91}, {6, -88}, {-54, 23}, {-35, 17}, {-33, 56},
+    {-39, -99}, {-11, -91}, {6, -88}, {-47.5f, 11.5f}, {-20.5f, 6.5f}, {-33, 56},
     {-37, 73}, {-52, 82}, {-15, 66}, {-2, 59}, {13, 71}, {-76, 74},
 };
 
@@ -156,21 +162,21 @@ static const MapLightingPhase kLightingPhases[7] = {
         .ambient = {118, 138, 168, 255}, .sun = {255, 206, 146, 255},
         .sunDirection = {0.80f, -0.31f, -0.52f}, .direct = 1.20f,
         .fogNear = 52.0f, .fogFar = 190.0f, .fogDensity = 0.0085f, .fogCoverage = 0.50f,
-        .post = {.enabled = true, .exposure = 1.06f, .contrast = 1.08f, .saturation = 1.05f,
+        .post = {.enabled = true, .exposure = 1.06f, .contrast = 1.03f, .saturation = 1.04f,
                  .bloomIntensity = 0.26f, .bloomThreshold = 1.08f, .bloomKnee = 0.40f, .bloomScatter = 0.62f,
-                 .hueRestore = 0.22f, .highlightProtection = 0.46f, .gtaoStrength = 0.60f,
-                 .shadowTint = {0.90f, 0.95f, 1.10f}, .highlightTint = {1.09f, 1.00f, 0.86f}, .gtaoTint = {0.66f, 0.70f, 0.60f}},
+                 .hueRestore = 0.22f, .highlightProtection = 0.46f, .gtaoStrength = 0.34f,
+                 .shadowTint = {0.92f, 0.96f, 1.08f}, .highlightTint = {1.08f, 1.00f, 0.88f}, .gtaoTint = {0.72f, 0.76f, 0.66f}},
         .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 1.15f, .cloud = 0.36f, .mist = 1.35f,
     },
     {
         .sky = {164, 196, 214, 255}, .propTint = {252, 246, 224, 255},
         .ambient = {132, 152, 176, 255}, .sun = {255, 236, 196, 255},
-        .sunDirection = {0.60f, -0.65f, -0.37f}, .direct = 1.26f,
+        .sunDirection = {0.74f, -0.46f, -0.49f}, .direct = 1.28f,
         .fogNear = 72.0f, .fogFar = 225.0f, .fogDensity = 0.0054f, .fogCoverage = 0.42f,
-        .post = {.enabled = true, .exposure = 1.03f, .contrast = 1.08f, .saturation = 1.01f,
+        .post = {.enabled = true, .exposure = 1.04f, .contrast = 1.04f, .saturation = 1.06f,
                  .bloomIntensity = 0.21f, .bloomThreshold = 1.15f, .bloomKnee = 0.38f, .bloomScatter = 0.58f,
-                 .hueRestore = 0.19f, .highlightProtection = 0.54f, .gtaoStrength = 0.60f,
-                 .shadowTint = {0.90f, 0.96f, 1.08f}, .highlightTint = {1.06f, 1.01f, 0.91f}, .gtaoTint = {0.66f, 0.71f, 0.60f}},
+                 .hueRestore = 0.19f, .highlightProtection = 0.54f, .gtaoStrength = 0.34f,
+                 .shadowTint = {0.93f, 0.97f, 1.06f}, .highlightTint = {1.05f, 1.01f, 0.92f}, .gtaoTint = {0.74f, 0.78f, 0.68f}},
         .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.85f, .cloud = 0.40f, .mist = 0.85f,
     },
     {
@@ -178,10 +184,10 @@ static const MapLightingPhase kLightingPhases[7] = {
         .ambient = {128, 150, 172, 255}, .sun = {255, 250, 226, 255},
         .sunDirection = {0.17f, -0.98f, -0.10f}, .direct = 1.42f,
         .fogNear = 88.0f, .fogFar = 260.0f, .fogDensity = 0.0044f, .fogCoverage = 0.35f,
-        .post = {.enabled = true, .exposure = 1.02f, .contrast = 1.08f, .saturation = 1.05f,
+        .post = {.enabled = true, .exposure = 1.02f, .contrast = 1.03f, .saturation = 1.04f,
                  .bloomIntensity = 0.18f, .bloomThreshold = 1.20f, .bloomKnee = 0.35f, .bloomScatter = 0.52f,
-                 .hueRestore = 0.18f, .highlightProtection = 0.60f, .gtaoStrength = 0.58f,
-                 .shadowTint = {0.91f, 0.97f, 1.07f}, .highlightTint = {1.04f, 1.01f, 0.94f}, .gtaoTint = {0.66f, 0.72f, 0.62f}},
+                 .hueRestore = 0.18f, .highlightProtection = 0.60f, .gtaoStrength = 0.32f,
+                 .shadowTint = {0.93f, 0.98f, 1.05f}, .highlightTint = {1.04f, 1.01f, 0.94f}, .gtaoTint = {0.74f, 0.78f, 0.68f}},
         .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.48f, .cloud = 0.42f, .mist = 0.48f,
     },
     {
@@ -189,10 +195,10 @@ static const MapLightingPhase kLightingPhases[7] = {
         .ambient = {122, 140, 164, 255}, .sun = {255, 218, 158, 255},
         .sunDirection = {-0.52f, -0.70f, 0.30f}, .direct = 1.34f,
         .fogNear = 72.0f, .fogFar = 225.0f, .fogDensity = 0.0058f, .fogCoverage = 0.44f,
-        .post = {.enabled = true, .exposure = 1.05f, .contrast = 1.09f, .saturation = 1.06f,
+        .post = {.enabled = true, .exposure = 1.05f, .contrast = 1.04f, .saturation = 1.05f,
                  .bloomIntensity = 0.24f, .bloomThreshold = 1.12f, .bloomKnee = 0.38f, .bloomScatter = 0.58f,
-                 .hueRestore = 0.21f, .highlightProtection = 0.50f, .gtaoStrength = 0.60f,
-                 .shadowTint = {0.88f, 0.95f, 1.10f}, .highlightTint = {1.08f, 1.01f, 0.88f}, .gtaoTint = {0.64f, 0.68f, 0.56f}},
+                 .hueRestore = 0.21f, .highlightProtection = 0.50f, .gtaoStrength = 0.34f,
+                 .shadowTint = {0.91f, 0.96f, 1.08f}, .highlightTint = {1.07f, 1.01f, 0.89f}, .gtaoTint = {0.72f, 0.76f, 0.65f}},
         .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.85f, .cloud = 0.40f, .mist = 0.75f,
     },
     {
@@ -200,10 +206,10 @@ static const MapLightingPhase kLightingPhases[7] = {
         .ambient = {110, 118, 150, 255}, .sun = {255, 160, 88, 255},
         .sunDirection = {-0.80f, -0.27f, 0.49f}, .direct = 1.18f,
         .fogNear = 52.0f, .fogFar = 195.0f, .fogDensity = 0.0125f, .fogCoverage = 0.54f,
-        .post = {.enabled = true, .exposure = 1.08f, .contrast = 1.08f, .saturation = 1.04f,
+        .post = {.enabled = true, .exposure = 1.08f, .contrast = 1.04f, .saturation = 1.03f,
                  .bloomIntensity = 0.30f, .bloomThreshold = 1.02f, .bloomKnee = 0.42f, .bloomScatter = 0.64f,
-                 .hueRestore = 0.26f, .highlightProtection = 0.46f, .gtaoStrength = 0.58f,
-                 .shadowTint = {0.83f, 0.90f, 1.15f}, .highlightTint = {1.12f, 0.98f, 0.80f}, .gtaoTint = {0.60f, 0.62f, 0.66f}},
+                 .hueRestore = 0.26f, .highlightProtection = 0.46f, .gtaoStrength = 0.34f,
+                 .shadowTint = {0.88f, 0.93f, 1.12f}, .highlightTint = {1.10f, 0.98f, 0.82f}, .gtaoTint = {0.68f, 0.70f, 0.74f}},
         .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 1.18f, .cloud = 0.34f, .mist = 1.18f,
     },
     {
@@ -314,7 +320,9 @@ static float Smooth(float edge0, float edge1, float value)
 
 static float RiverBank(float z)
 {
-    return -80.0f + 13.0f * cosf((z + 29.0f) * 0.032f);
+    return -80.0f + 13.0f * cosf((z + 29.0f) * 0.032f)
+                  + 1.45f * sinf(z * 0.135f + 0.6f)
+                  + 0.65f * cosf(z * 0.275f - 1.1f);
 }
 
 static float StreamZ(float x)
@@ -350,9 +358,32 @@ static float RicePaddyBasinMask(float x, float z)
 static float TerrainHeight(float x, float z)
 {
     const float bank = Smooth(-3.0f, 4.5f, x - RiverBank(z));
-    const float hillX = (x + 51.0f) / 35.0f;
-    const float hillZ = (z + 77.0f) / 34.0f;
-    const float hill = 12.5f * (1.0f - Smooth(0.12f, 1.0f, sqrtf(hillX * hillX + hillZ * hillZ)));
+    // Sculpted asymmetric Northern-Vietnam foothill replacing the old smooth radial dome:
+    //   - Main NW limestone crest (-60, -84) + secondary E shoulder (-34, -87) + SW rocky spur (-76, -68)
+    //   - Diagonal erosion ridges & carved gullies, softly flattened along the guava-grove trail
+    //     ((-40,-60) -> (-51,-75) -> (-43,-80)) so story trails stay smoothly walkable.
+    const float h1x = (x + 59.0f) / 34.0f, h1z = (z + 83.0f) / 31.0f;
+    const float peakMain = 15.2f * (1.0f - Smooth(0.08f, 1.0f, sqrtf(h1x * h1x + h1z * h1z)));
+    const float h2x = (x + 33.0f) / 26.0f, h2z = (z + 87.0f) / 25.0f;
+    const float peakEast = 10.6f * (1.0f - Smooth(0.10f, 1.0f, sqrtf(h2x * h2x + h2z * h2z)));
+    const float h3x = (x + 77.0f) / 21.0f, h3z = (z + 67.0f) / 20.0f;
+    const float spurWest = 7.4f * (1.0f - Smooth(0.12f, 1.0f, sqrtf(h3x * h3x + h3z * h3z)));
+    float hillBase = fmaxf(peakMain, fmaxf(peakEast, spurWest));
+    // Soft smooth-max blend where lobes meet so valleys form organic saddles instead of sharp creases
+    const float lobeSum = peakMain * 0.58f + peakEast * 0.34f + spurWest * 0.28f;
+    hillBase = fmaxf(hillBase, fminf(15.6f, lobeSum));
+    const float hillMask = Smooth(1.2f, 5.5f, hillBase);
+    // Ridged spurs & diagonal rain-erosion gullies running down the south-facing slope
+    const float ridgeCoord1 = (x + 56.0f) * 0.115f + (z + 78.0f) * 0.068f;
+    const float ridgeCoord2 = (x + 48.0f) * 0.065f - (z + 72.0f) * 0.135f;
+    const float ridge = (1.0f - fabsf(sinf(ridgeCoord1 + 0.55f * cosf(ridgeCoord2)))) * 2.15f;
+    const float gully = -1.35f * powf(0.5f + 0.5f * sinf((x + 62.0f) * 0.155f - (z + 66.0f) * 0.095f), 2.0f);
+    const float strata = 0.42f * sinf(hillBase * 1.15f + x * 0.08f);
+    // Keep the guava story trail corridor gentle
+    const float trailDist = fminf(hypotf(x + 46.0f, z + 68.0f), hypotf(x + 48.0f, z + 76.0f));
+    const float sculptFade = Smooth(4.5f, 13.0f, trailDist);
+    const float hill = fmaxf(0.0f, hillBase + hillMask * sculptFade * (ridge + gully + strata));
+
     const float paddy = RicePaddyBasinMask(x, z);
     const float edge = fmaxf(Smooth(48.0f, 88.0f, fabsf(x)), Smooth(47.0f, 91.0f, fabsf(z)));
     const float relief = edge * (1.0f - paddy) *
@@ -381,16 +412,32 @@ static float DemMaterialWeight(float x, float z)
 
 #include "maps/worlds/bai_dau/lam_kinh_road.inl"
 
+static float ShapeRegionRelief(float x, float z, float demY)
+{
+    // Add geological ridge crests, diagonal rain-erosion gullies, and limestone ledges on
+    // elevated DEM slopes (>5 m) so coarse 30 m SRTM hills break out of smooth clay domes
+    // while leaving flat valley floors, roads, and rivers 100% untouched.
+    const float elevMask = Smooth(5.0f, 20.0f, demY);
+    if (elevMask <= 0.001f) return demY;
+    const float r1 = 1.0f - fabsf(sinf(x * 0.0175f + z * 0.0125f + 0.65f * cosf(z * 0.022f - x * 0.014f)));
+    const float r2 = 1.0f - fabsf(sinf(x * 0.0310f - z * 0.0240f + 1.1f));
+    const float ridge = (r1 * r1 * 5.6f + r2 * 2.4f);
+    const float gWave = 0.5f + 0.5f * sinf(x * 0.028f + z * 0.036f + 0.8f * sinf(x * 0.012f));
+    const float gully = -3.4f * gWave * gWave;
+    const float terrace = 1.35f * sinf(demY * 0.24f + x * 0.018f - z * 0.015f);
+    return demY + elevMask * (ridge + gully + terrace);
+}
+
 static float BlendedHeight(float x, float z)
 {
     const float regional = DemWeight(x, z);
     if (regional >= 1.0f) {
-        const float demY = MapProp_SampleRegionHeight(&s_region, x, z);
+        const float demY = ShapeRegionRelief(x, z, MapProp_SampleRegionHeight(&s_region, x, z));
         return MapWorldStream_ShapeHeight(&s_worldStream, x, z, RoadGrade(x, z, demY));
     }
     const float village = MapZoneData_ApplyHeightStamps(&s_baiDauPatchData, x, z, TerrainHeight(x, z));
     if (regional > 0.0f) {
-        float demY = MapProp_SampleRegionHeight(&s_region, x, z);
+        float demY = ShapeRegionRelief(x, z, MapProp_SampleRegionHeight(&s_region, x, z));
         // Streamed zones own their final pad elevations, even in the DEM feather.
         float base = Lerp(village, RoadGrade(x, z, demY), regional);
         return MapWorldStream_ShapeHeight(&s_worldStream, x, z, base);
@@ -668,7 +715,8 @@ static const WoodlandPatch kValleyWoodland[] = {
     {-299.0f, -154.0f, 90.0f, 96.0f, 0.78f},
     {-137.0f, -229.0f, 98.0f, 62.0f, 0.83f},
     {  29.0f, -198.0f, 98.0f, 72.0f, 0.84f},
-    { 169.0f, -158.0f, 78.0f, 94.0f, 0.75f},
+    { 112.0f, -125.0f, 78.0f, 68.0f, 0.82f},
+    { 169.0f, -158.0f, 84.0f, 96.0f, 0.80f},
     { 236.0f,   14.0f, 81.0f, 70.0f, 0.68f},
 };
 
@@ -1032,6 +1080,23 @@ static void CreateForest(void)
     int count = 0;
     for (size_t i = 0; i < sizeof(kBroadleafPosition) / sizeof(kBroadleafPosition[0]); ++i)
         AddForestTree(trees, &count, kBroadleafPosition[i].x, kBroadleafPosition[i].y, (uint32_t)i + 77u, true, 0.0f);
+    // Foothill midground woodland belt across the sculpted NW hill flanks (mid-layer depth
+    // between village hamlet and distant mountain range, respecting slope & guava trail clearings).
+    {
+        static const Vector2 kHillWoodland[] = {
+            {-82.0f, -58.0f}, {-74.5f, -63.0f}, {-68.5f, -58.5f}, {-63.0f, -64.5f},
+            {-77.5f, -72.0f}, {-71.0f, -75.5f}, {-65.5f, -71.5f}, {-58.0f, -70.0f},
+            {-63.5f, -81.0f}, {-55.5f, -83.5f}, {-69.0f, -85.5f}, {-76.5f, -82.0f},
+            {-45.0f, -66.0f}, {-35.5f, -68.5f}, {-31.5f, -75.0f}, {-26.5f, -79.5f},
+            {-38.0f, -81.5f}, {-33.5f, -88.0f}, {-24.0f, -86.5f}, {-52.0f, -92.5f},
+            {-61.5f, -94.0f}, {-43.5f, -93.0f}, {-85.5f, -66.0f}, {-81.0f, -77.5f},
+        };
+        for (size_t i = 0; i < sizeof(kHillWoodland) / sizeof(kHillWoodland[0]); ++i) {
+            const float tx = kHillWoodland[i].x, tz = kHillWoodland[i].y;
+            if (VillageRoadClearance(tx, tz) < 2.4f) continue;
+            AddForestTree(trees, &count, tx, tz, 44119u + (uint32_t)i * 73u, true, 0.72f);
+        }
+    }
     for (size_t i = 0; i < sizeof(kBambooGroves) / sizeof(kBambooGroves[0]); ++i) {
         count += MapFlora_AppendBambooGrove(trees + count, REGION_TREE_LIMIT - count,
                                            kBambooGroves[i], (uint32_t)i * 113u + 5053u, SampleFertileGround);
@@ -1067,6 +1132,8 @@ static void CreateForest(void)
                 const float x = -675.0f + 24.0f * col + 22.0f * (UnitHash(seed + 771u) - 0.5f);
                 const float z = -1110.0f + 24.0f * row + 22.0f * (UnitHash(seed + 419u) - 0.5f);
                 if (InsideVillageTerrain(x, z) || (InValleyWoodlandGrid(x, z) && ValleyWoodland(x, z) >= 0.13f) || (x > 2825.0f && x < 3100.0f && z > 130.0f && z < 400.0f)) continue;
+                // Avoid isolated pinhead trees on bare distant ridge crests; keep hillside trees clustered in groves
+                if (BlendedHeight(x, z) > 12.0f && ValleyWoodland(x, z) < 0.08f) continue;
                 AddForestTree(trees, &count, x, z, seed, false, 0.0f);
             }
         }
@@ -1096,7 +1163,7 @@ static void CreateForest(void)
                           99301u + (uint32_t)i * 73u, true, 0.95f);
         }
     }
-    s_forest = MapProp_CreateTreeSystem(trees, count, NULL, (Vector3){0}, 280.0f);
+    s_forest = MapProp_CreateTreeSystem(trees, count, NULL, (Vector3){0}, 420.0f);
     TraceLog(LOG_INFO, "LAM_KINH_WOODLAND: total=%d", count);
     MemFree(trees);
 }
@@ -1853,7 +1920,13 @@ static MapWaterSurface CreateVillageRiver(void)
         .groundHeight = LamKinhGroundHeightCb,
     });
     MapWaterConfig cfg = MapProp_DefaultRiverWaterConfig(shallowCol, deepCol, 2.2f, (Vector2){0.12f, 0.34f}, 4201u);
-    cfg.opacityScale = 0.58f;
+    cfg.opacityScale = 0.56f;
+    cfg.waveHeight = 0.017f;
+    cfg.waveScale = 0.88f;
+    cfg.detailStrength = 0.08f;
+    cfg.causticsStrength = 0.24f;
+    cfg.reflectScale = 0.94f;
+    cfg.bankReflect = 0.54f;
     return MapProp_WrapDepthWaterModel(mesh, cfg);
 }
 
@@ -1995,8 +2068,8 @@ static void InitWorldFoliageGrid(void)
         .maxRadius = 0.40f,
         .worldSeed = 5701u,
         .style = {
-            .rootColor = {30, 52, 26, 255},
-            .tipColor = {104, 138, 66, 255},
+            .rootColor = {32, 50, 20, 255},
+            .tipColor = {110, 130, 48, 255},
             .bladesPerClump = 7,
             .bladeSegments = 4,
             .bladeWidthScale = 0.155f,
@@ -2268,22 +2341,22 @@ static const VillageHouseSpec kVillageHouses[VH_COUNT] = {
         .hasLamp = true, .hasBackFence = true, .bays = 3,
     },
     [VH_WEST_1] = {
-        .origin = {-14.5f, YARD_Y, 14.2f}, .yawDeg = -10.0f,
-        .width = 7.4f, .depth = 5.0f, .wallHeight = 2.22f,
+        .origin = {-13.5f, YARD_Y, 15.0f}, .yawDeg = -22.0f,
+        .width = 7.4f, .depth = 5.0f, .wallHeight = 2.42f,
         .roofStyle = VK_ROOF_THATCH, .wallStyle = VK_WALL_WATTLE,
         .hasVeranda = true, .hasYardApron = true, .hasWaterJar = true,
         .hasLamp = true, .hasBackFence = true, .bays = 1,
     },
     [VH_WEST_2] = {
-        .origin = {-30.0f, YARD_Y, 26.0f}, .yawDeg = 166.0f,
-        .width = 8.2f, .depth = 5.4f, .wallHeight = 2.36f,
+        .origin = {-28.5f, YARD_Y, 28.5f}, .yawDeg = 152.0f,
+        .width = 8.4f, .depth = 5.4f, .wallHeight = 2.62f,
         .roofStyle = VK_ROOF_CLAY_TILE, .wallStyle = VK_WALL_WATTLE,
         .hasVeranda = true, .hasKitchenAnnex = true, .hasStonePaving = true,
         .hasWaterJar = true, .hasLamp = true, .hasBackFence = true, .bays = 3,
     },
     [VH_WEST_3] = {
-        .origin = {-34.5f, YARD_Y, 9.5f}, .yawDeg = 82.0f,
-        .width = 7.0f, .depth = 4.9f, .wallHeight = 2.18f,
+        .origin = {-37.0f, YARD_Y, 7.5f}, .yawDeg = 58.0f,
+        .width = 7.0f, .depth = 4.9f, .wallHeight = 2.10f,
         .roofStyle = VK_ROOF_THATCH, .wallStyle = VK_WALL_WATTLE,
         .hasVeranda = true, .hasYardApron = true, .hasWaterJar = true,
         .hasLamp = true, .hasBackFence = true, .bays = 1,
@@ -2351,13 +2424,39 @@ static void DrawRiversideHamlet(void)
     VillageKit_DrawHouse(&kVillageHouses[VH_WEST_1]);
     VillageKit_DrawHouse(&kVillageHouses[VH_WEST_2]);
     VillageKit_DrawHouse(&kVillageHouses[VH_WEST_3]);
-    // Shared hamlet stone well, drying rack, haystack, and rustic props
+    // Shared hamlet stone well, drying rack, haystack, and rustic courtyard props
     VillageKit_DrawStoneWell((Vector3){-22.4f, YARD_Y, 17.6f}, -24.0f);
     VillageKit_DrawDryingRack((Vector3){-20.5f, YARD_Y, 13.8f}, 12.0f);
-    VillageKit_DrawFirewoodStack((Vector3){-24.2f, YARD_Y, 24.4f}, 45.0f);
-    VillageKit_DrawHaystack((Vector3){-35.8f, YARD_Y, 23.4f}, 1.38f, 2.75f);
+    VillageKit_DrawFirewoodStack((Vector3){-23.8f, YARD_Y, 26.2f}, 45.0f);
+    VillageKit_DrawHaystack((Vector3){-36.2f, YARD_Y, 26.5f}, 1.38f, 2.75f);
     VillageKit_DrawBasketsCluster((Vector3){-17.8f, YARD_Y, 18.8f}, 733u);
     VillageKit_DrawStoneLantern((Vector3){-21.0f, YARD_Y, 19.6f});
+
+    // Bamboo hamlet gateway (cổng làng tre) & interrupted split-bamboo garden fences
+    // guiding the eye along the curving dirt path from the river landing into the courtyard.
+    VillageKit_DrawBambooGate((Vector3){-46.0f, YARD_Y, 22.8f}, -74.0f, 3.8f);
+    VillageKit_DrawStoneLantern((Vector3){-46.4f, YARD_Y, 25.6f});
+    VillageBambooFenceSpec northFence = {.height = 1.08f, .seed = 7411u, .gapStart = 4.2f, .gapLength = 2.1f};
+    VillageKit_DrawBambooFenceEx((Vector3){-47.4f, YARD_Y, 19.8f}, (Vector3){-43.5f, YARD_Y, 11.4f}, &northFence);
+    VillageBambooFenceSpec southFence = {.height = 1.02f, .seed = 7433u, .gapStart = 3.4f, .gapLength = 1.9f};
+    VillageKit_DrawBambooFenceEx((Vector3){-44.8f, YARD_Y, 25.8f}, (Vector3){-35.8f, YARD_Y, 29.8f}, &southFence);
+
+    // Small rustic riverside landing (bến nước nhỏ) connecting Sông Chu to the village footpath
+    const float pierZ = 28.0f;
+    const float pierBankX = RiverBank(pierZ) + 3.0f;
+    VillageKit_DrawRiverPier((Vector3){pierBankX, YARD_Y, pierZ}, 192.0f, 6.8f, WATER_Y, false);
+    VillageKit_DrawSteppingStones((Vector3){pierBankX + 0.5f, YARD_Y, pierZ + 0.3f},
+                                  (Vector3){pierBankX + 6.2f, YARD_Y, pierZ + 1.5f}, 7, 7451u);
+    VillageKit_DrawFishingNetRack((Vector3){RiverBank(22.8f) + 3.2f, YARD_Y, 22.8f}, 24.0f, 7477u);
+    VillageKit_DrawBasketsCluster((Vector3){pierBankX + 1.4f, YARD_Y, pierZ - 2.2f}, 7489u);
+    VillageKit_DrawStoneLantern((Vector3){pierBankX + 2.8f, YARD_Y, pierZ - 2.4f});
+}
+
+static void DrawRiversideHamletDynamic(void)
+{
+    const float pierZ = 28.0f;
+    const float pierBankX = RiverBank(pierZ) + 3.0f;
+    VillageKit_DrawRiverPierSkiff((Vector3){pierBankX, YARD_Y, pierZ}, 192.0f, 6.8f, WATER_Y);
 }
 
 static void DrawVillagePond(void)
@@ -2510,7 +2609,7 @@ static const VillageSceneGroup kGroups[] = {
     {{{33,-2,-16},{52,9,5}}, DrawGroupStaticCb, NULL, (void *)(intptr_t)6, {41.5f,1.15f,-5.6f,41.5f}},
     {{{38,-2,-40},{67,10,-15}}, DrawGroupStaticCb, NULL, (void *)(intptr_t)7, {44.5f,1.10f,-31.5f,44.5f}},
     {{{43,-2,24},{70,9,44}}, DrawGroupStaticCb, DrawGroupDynamicCb, (void *)(intptr_t)8, {47.2f,0.95f,34.8f,61.0f}},
-    {{{-40,-2,4},{-8,9,32}}, DrawGroupStaticCb, NULL, (void *)(intptr_t)9, {-11.2f,0.95f,17.1f,-26.8f}},
+    {{{-92,-2,2},{-8,11,36}}, DrawGroupStaticCb, DrawGroupDynamicCb, (void *)(intptr_t)9, {-48.2f,1.25f,25.0f,-21.0f}},
     {{{-15,-2,-5},{3,9,9}}, DrawGroupStaticCb, DrawGroupDynamicCb, (void *)(intptr_t)10, {-8.8f,1.35f,0.4f,-8.8f}},
     {{{22,-2,42},{44,10,49}}, DrawGroupStaticCb, DrawGroupDynamicCb, (void *)(intptr_t)11, {37.1f,1.50f,45.3f,37.1f}},
     {{{-70,-2,-17},{-56,4,-9}}, DrawGroupStaticCb, DrawGroupDynamicCb, (void *)(intptr_t)12, {-58.2f,1.35f,-14.8f,-58.2f}},
@@ -2539,7 +2638,7 @@ static void DrawGroupDynamicCb(void *idxPtr)
     static void (*const kDynFns[VILLAGE_GROUP_COUNT])(void) = {
         DrawDinhDynamic, DrawCakeYardDynamic, NULL, NULL, NULL,
         NULL, NULL, NULL, DrawVinhDynamic,
-        NULL, DrawVillagePondDynamic, DrawVillageGateDynamic, DrawRiverPierDynamic, NULL,
+        DrawRiversideHamletDynamic, DrawVillagePondDynamic, DrawVillageGateDynamic, DrawRiverPierDynamic, NULL,
         NULL, NULL,
     };
     const int idx = (int)(intptr_t)idxPtr;
@@ -2595,14 +2694,14 @@ static void DrawVillageCasters(Shader depth, bool staticPass)
 
     if (VillageInCapture(focus, extent, 0.0f, 0.0f, 120.0f)) {
         MapProp_DrawRockSystemShadowCasters(&s_villageRocks, depth);
-        if (!staticPass) {
+        if (!staticPass && !GfxDebug_Get()->noGrassShadow) {
             MapProp_DrawFloraShadowCasters(&s_flora);
             // Rice stands in flooded paddy water (which does not sample shadowMap) and
             // rejects self-shadowing via 0.38m foliage bias; skipping dynamic rice casters
             // saves ~2.5ms in the field shadow pass with no visible loss.
         }
     }
-    if (!staticPass)
+    if (!staticPass && !GfxDebug_Get()->noGrassShadow)
         MapFoliageGrid_DrawShadowCasters(&s_worldFoliage, focus, extent, s_time, (Vector2){0.77f, 0.41f}, 0.074f);
     if (s_roadRocks.ready && focus.x + extent > 350 && focus.x - extent < 2140)
         MapProp_DrawRockSystemShadowCasters(&s_roadRocks, depth);

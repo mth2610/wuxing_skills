@@ -2049,6 +2049,71 @@ void rlGenTextureMipmaps(unsigned int id, int w, int h, int format, int *mipmaps
     TRACELOG(RL_LOG_INFO, "RLVK: [ID %u] GPU mipmaps generated (%d levels)", id, mipCount);
 }
 
+bool rlvkUploadTextureMipLevel(unsigned int id, int mipLevel, const void *rgbaData, int width, int height)
+{
+    if (id == 0 || id >= RLVK_MAX_TEXTURE_SLOTS || !rgbaData || width <= 0 || height <= 0 || mipLevel < 0)
+        return false;
+    rlvkTextureSlot *t = &RLVK.textureSlots[id];
+    if (!t->image || t->format != VK_FORMAT_R8G8B8A8_UNORM || mipLevel >= t->mipCount)
+        return false;
+
+    int expectedW = t->width >> mipLevel;
+    int expectedH = t->height >> mipLevel;
+    if (expectedW < 1) expectedW = 1;
+    if (expectedH < 1) expectedH = 1;
+    if (width != expectedW || height != expectedH)
+        return false;
+
+    rlvkFlushFrame();
+    rlvkWaitInFlightFrames();
+
+    VkDeviceSize bytes = (VkDeviceSize)width * (VkDeviceSize)height * 4u;
+    VkBuffer staging = VK_NULL_HANDLE;
+    VkDeviceMemory stagingMem = VK_NULL_HANDLE;
+    void *map = NULL;
+    RLVK_CHECK(vkCreateBuffer(RLVK.device,
+                              &(VkBufferCreateInfo){VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                                                    .size = bytes,
+                                                    .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                                    .sharingMode = VK_SHARING_MODE_EXCLUSIVE},
+                              RLVK_ALLOC, &staging));
+    VkMemoryRequirements memReq;
+    vkGetBufferMemoryRequirements(RLVK.device, staging, &memReq);
+    stagingMem = rlvkAllocMemory(memReq, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if (stagingMem == VK_NULL_HANDLE)
+    {
+        vkDestroyBuffer(RLVK.device, staging, RLVK_ALLOC);
+        return false;
+    }
+    vkBindBufferMemory(RLVK.device, staging, stagingMem, 0);
+    vkMapMemory(RLVK.device, stagingMem, 0, bytes, 0, &map);
+    memcpy(map, rgbaData, (size_t)bytes);
+    vkUnmapMemory(RLVK.device, stagingMem);
+
+    bool ok = false;
+    VkCommandPool pool = VK_NULL_HANDLE;
+    VkCommandBuffer cmdBuffer = rlvkOneShotBegin(&pool);
+    if (cmdBuffer != VK_NULL_HANDLE)
+    {
+        rlvkCmdTransitionImage(cmdBuffer, t->image, VK_IMAGE_ASPECT_COLOR_BIT, (u32)mipLevel, 1, 0, 1,
+                               t->currentLayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        vkCmdCopyBufferToImage(cmdBuffer, staging, t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
+                               &(VkBufferImageCopy){
+                                   .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, (u32)mipLevel, 0, 1},
+                                   .imageOffset = {0, 0, 0},
+                                   .imageExtent = {(u32)width, (u32)height, 1},
+                               });
+        rlvkCmdTransitionImage(cmdBuffer, t->image, VK_IMAGE_ASPECT_COLOR_BIT, (u32)mipLevel, 1, 0, 1,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        rlvkOneShotEnd(pool, cmdBuffer);
+        ok = true;
+    }
+    vkDestroyBuffer(RLVK.device, staging, RLVK_ALLOC);
+    vkFreeMemory(RLVK.device, stagingMem, RLVK_ALLOC);
+    s_memHostBytes -= (ill)memReq.size;
+    return ok;
+}
+
 void *rlReadTexturePixels(unsigned int id, int width, int height, int format)
 {
     if (id == 0 || id >= RLVK_MAX_TEXTURE_SLOTS || width <= 0 || height <= 0)

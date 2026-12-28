@@ -1,6 +1,5 @@
 #version 330
 #include "core/shaders/common/fs_header.glsl"
-#include "core/shaders/common/noise.glsl"
 #include "core/shaders/common/vfx_composite.glsl"
 
 // ============================================================================
@@ -14,7 +13,7 @@
 //   3. Crystal-clear chilled wet-ice glaze preserving real surface texture
 //   4. Selective hoarfrost nucleating on real seams, crevices, ridges & cracks
 //   5. Interlocking faceted ice plates with dielectric Fresnel sky/sun sheen
-//   6. 12-slice Snell-refracted parallax internal glass cleavage & air bubbles
+//   6. Adaptive Snell-refracted parallax internal glass cleavage & air bubbles
 //   7. Crisp organic crystalline perimeter (zero blurry airbrush halo)
 // ============================================================================
 
@@ -55,24 +54,13 @@ vec4 sf_sampleField(vec2 localP)
     return textureLod(texture0, uv, 0.0);
 }
 
-// Multi-scale organic frost drift & delicate crystalline boundary breakup
-// (large clear zones vs feathery frost clusters — zero uniform bubbly foam!)
-void sf_frostPatterns(vec2 wXZ, vec2 seedOff, out float macroDrift, out float fineCrystals)
+// Break up periodicity with the cast-specific veil and two rotated scales.
+// The rime follows long crystal axes in the tile, with clear windows between drifts.
+void sf_frostPatterns(vec4 plate, vec4 branch, vec4 grain, float veil,
+                      out float macroDrift, out float fineCrystals)
 {
-    mat2 rot58 = mat2(0.5299, -0.8480, 0.8480, 0.5299);
-    vec2 pMacro = wXZ * 0.30 + seedOff * 0.45;
-    vec2 pMid   = (rot58 * wXZ) * 0.92 - seedOff * 0.71;
-    vec2 pFine  = (rot58 * (rot58 * wXZ)) * 2.85 + seedOff * 1.13;
-
-    float m0 = texture(u_iceNoise, pMacro).b;
-    float m1 = texture(u_iceNoise, pMid + vec2(m0 - 0.5, 0.5 - m0) * 0.14).b;
-    float f0 = texture(u_iceNoise, pFine).b;
-
-    // Smooth large drifts leave wide clear windows of glassy ice
-    macroDrift   = clamp(m0 * 0.66 + m1 * 0.34, 0.0, 1.0);
-    // Fine feathery crystal tendrils only break up drift borders & perimeters
-    float ridgeF = 1.0 - abs(f0 - 0.5) * 2.0;
-    fineCrystals = clamp(m1 * 0.45 + f0 * 0.30 + pow(ridgeF, 1.9) * 0.25, 0.0, 1.0);
+    macroDrift = clamp(0.42 * plate.b + 0.38 * veil + 0.20 * branch.b, 0.0, 1.0);
+    fineCrystals = clamp(0.58 * branch.b + 0.30 * grain.b + 0.12 * plate.a, 0.0, 1.0);
 }
 
 float sf_luma(vec3 c)
@@ -161,6 +149,10 @@ void main()
         surfN = vec3(0.0, 1.0, 0.0);
     }
 
+    vec2 wXZ = surfWorldPos.xz;
+    vec2 dx = dFdx(wXZ), dyXZ = dFdy(wXZ);
+    float footprint = max(max(length(dx), length(dyXZ)), 0.001);
+
     // 2. Transform reconstructed world point into oriented local freeze coordinates
     vec3 rel = surfWorldPos - u_boxOrigin;
     vec2 pLocal = vec2(dot(rel, u_axisU), dot(rel, u_axisV));
@@ -188,15 +180,17 @@ void main()
     vec4 field = sf_sampleField(pLocal);
     if (field.r >= 0.992 || field.g <= 0.003) discard;
 
-    vec2 wXZ = surfWorldPos.xz;
-    vec4 iceMacro = texture(u_iceNoise, wXZ * 0.38 + seedOff);
-    vec4 iceMed   = texture(u_iceNoise, wXZ * 1.18 - seedOff * 0.63 + vec2(0.21, 0.57));
-    vec4 iceFine  = texture(u_iceNoise, wXZ * 3.10 + seedOff * 1.27);
-    vec4 iceMicro = texture(u_iceNoise, wXZ * 7.80 - seedOff * 0.41);
+    // Earliest possible arrival includes facet, lace and relief offsets below.
+    if (field.r > timer / spreadDur + 0.080 * jagged + 0.088) discard;
 
-    float macroDrift = 0.5;
-    float fineCrystals = 0.5;
-    sf_frostPatterns(wXZ, seedOff, macroDrift, fineCrystals);
+    vec2 plateUV = wXZ * 0.155 + seedOff + vec2(0.085, -0.061) * (field.a - 0.5);
+    vec4 iceMacro = textureGrad(u_iceNoise, plateUV, dx * 0.155, dyXZ * 0.155);
+    mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+    vec2 twigUV = rot * wXZ * 0.27 - seedOff * 0.63 + vec2(0.21, 0.57);
+    vec4 iceMed = textureGrad(u_iceNoise, twigUV, rot * dx * 0.27, rot * dyXZ * 0.27);
+    vec4 iceFine = textureGrad(u_iceNoise, wXZ * 0.91 + seedOff * 1.27, dx * 0.91, dyXZ * 0.91);
+    float macroDrift, fineCrystals;
+    sf_frostPatterns(iceMacro, iceMed, iceFine, field.a, macroDrift, fineCrystals);
 
     // 4. Extract REAL underlying surface color, cast shadows & brick/stone micro-relief
     vec3 bgOrig = vec3(0.04, 0.05, 0.07);
@@ -279,10 +273,11 @@ void main()
         if (thawKeep + thawWetSheen <= 0.003) discard;
     }
 
+    vec4 iceMicro = textureGrad(u_iceNoise, wXZ * 2.73 - seedOff * 0.41, dx * 2.73, dyXZ * 2.73);
     float thick = clamp(rawThick * snapCurve * thawKeep, 0.0, 1.0);
     float slabH = slabMaxH * (0.28 + 0.72 * thick) * (0.35 + 0.65 * solidAge);
 
-    // 6. Snell-Refracted 12-Slice Parallax Internal Glass Cleavage & Trapped Air Bubbles
+    // 6. Snell-Refracted Parallax Internal Glass Cleavage & Trapped Air Bubbles
     vec3 refrRay = refract(rd, surfN, 0.764);
     if (dot(refrRay, refrRay) < 1e-4) refrRay = rd;
     float downY  = max(-refrRay.y, 0.30);
@@ -297,41 +292,44 @@ void main()
     float crackHalo      = 0.0;
 
     if (crackReveal > 0.005) {
-        float jitter = hash2(gl_FragCoord.xy + vec2(17.3, 41.7)) - 0.5;
-        const int SLICES = 12;
+        // Trace only as many layers as the projected shift can resolve.
+        // Explicit gradients keep mip selection stable inside a varying loop.
+        vec2 shift = stepW * slabH;
+        vec2 fieldUV = pLocal / (halfExt * 2.0) + 0.5;
+        vec2 fieldShift = stepL * slabH / (halfExt * 2.0);
+        vec2 plateShift = shift * 0.155 + vec2(0.007, -0.005);
+        int slices = int(clamp(2.5 + length(shift) / footprint, 3.0, 12.0));
+        float invSlices = 1.0 / float(slices);
+        float jitter = (iceFine.g - 0.5) * 0.36;
 
         float jagTop = 0.76 + 0.48 * iceFine.b;
-        float macTop = smoothstep(0.32, 0.84, field.b * jagTop);
-        float vorTop = (1.0 - smoothstep(0.0, 0.036, iceMacro.r)) * smoothstep(0.20, 0.60, rawThick);
-        float vorSub = (1.0 - smoothstep(0.0, 0.028, iceMed.r)) * smoothstep(0.28, 0.72, rawThick) * 0.42;
-        topHairline  = clamp(max(macTop, max(vorTop * 0.72, vorSub)) * crackReveal, 0.0, 1.0);
+        float macTop = smoothstep(0.115, 0.62, field.b * jagTop);
+        float vorTop = (1.0 - smoothstep(0.0, 0.069, iceMacro.r)) * smoothstep(0.20, 0.60, rawThick);
+        float vorSub = (1.0 - smoothstep(0.0, 0.052, iceMed.r)) * smoothstep(0.28, 0.72, rawThick) * 0.42;
+        topHairline  = clamp(max(macTop, max(vorTop * (0.38 + 0.60 * iceMed.b), vorSub)) * crackReveal, 0.0, 1.0);
         crackHalo    = smoothstep(0.08, 0.54, field.b * jagTop) * 0.62 * crackReveal;
 
-        for (int s = 0; s < SLICES; s++) {
-            float z = clamp((float(s) + 0.5 + jitter * 0.85) / float(SLICES), 0.0, 1.0);
-            float d = z * slabH;
-            vec2 pZ = pLocal + stepL * d;
-            vec2 wZ = wXZ    + stepW * d;
-
-            vec4 fZ  = sf_sampleField(pZ);
-            vec4 iZ1 = texture(u_iceNoise, wZ * 0.38 + seedOff + vec2(z * 0.022, -z * 0.016));
-            vec4 iZ2 = texture(u_iceNoise, wZ * 1.48 - seedOff * 0.55 + vec2(0.31, 0.67));
+        for (int s = 0; s < slices; s++) {
+            float z = (float(s) + 0.5 + jitter) * invSlices;
+            vec4 fZ = textureLod(texture0, fieldUV + fieldShift * z, 0.0);
+            vec4 iZ1 = textureGrad(u_iceNoise, plateUV + plateShift * z, dx * 0.155, dyXZ * 0.155);
+            vec4 iZ2 = textureGrad(u_iceNoise, twigUV + rot * shift * (0.27 * z), rot * dx * 0.27, rot * dyXZ * 0.27);
 
             float jagMod   = 0.76 + 0.46 * iZ2.b;
-            float macLine  = smoothstep(0.22, 0.78, fZ.b * jagMod);
-            float vorLine  = (1.0 - smoothstep(0.0, 0.042 + z * 0.018, iZ1.r)) * smoothstep(0.22, 0.64, fZ.g);
+            float macLine  = smoothstep(0.12, 0.63, fZ.b * jagMod);
+            float vorLine  = (1.0 - smoothstep(0.0, 0.065 + z * 0.020, iZ1.r)) * smoothstep(0.22, 0.64, fZ.g);
             float sliceCrack = clamp(max(macLine, vorLine * 0.58), 0.0, 1.0);
 
-            float atten = exp(-z * 1.55) * (1.95 / float(SLICES));
-            vec3 sliceTint = mix(vec3(0.96, 0.99, 1.0), vec3(0.56, 0.72, 0.84), pow(z, 0.74));
+            float atten = exp(-z * 1.55) * (1.95 * invSlices);
+            vec3 sliceTint = mix(vec3(0.96, 0.99, 1.0), vec3(0.56, 0.72, 0.84), z * (1.45 - 0.45 * z));
             parallaxTIR += sliceTint * (sliceCrack * atten);
 
             if (z > 0.20) {
-                parallaxShadow += sliceCrack * exp(-z * 0.80) * (1.55 / float(SLICES));
+                parallaxShadow += sliceCrack * exp(-z * 0.80) * (1.55 * invSlices);
             }
             if (z > 0.14 && z < 0.88) {
                 float bub = smoothstep(0.76, 0.96, iZ2.a) * (0.35 + 0.65 * fZ.a);
-                parallaxBubble += bub * exp(-z * 1.1) * (1.15 / float(SLICES));
+                parallaxBubble += bub * exp(-z * 1.1) * (1.15 * invSlices);
             }
         }
         parallaxTIR    *= crackReveal;
@@ -346,9 +344,9 @@ void main()
     //      (b) Crushed-ice lips of macro stress fractures
     //      (c) Crisp-edged crystalline frost patches (leaving wide clear glassy windows!)
     //      (d) Delicate lacy crystalline needles right at the perimeter & advancing front
-    float driftField   = macroDrift * 0.62 + field.a * 0.38;
+    float driftField   = macroDrift;
     float crystalGrain = (fineCrystals - 0.5) * 0.34 + (iceFine.b - 0.5) * 0.24 + (iceMicro.b - 0.5) * 0.14;
-    float driftThresh  = mix(0.76, 0.58 - frostDens * 0.14, clamp(rawThick, 0.0, 1.0));
+    float driftThresh  = mix(0.71, 0.65 - frostDens * 0.12, clamp(rawThick, 0.0, 1.0));
     float macroFrost   = smoothstep(driftThresh, driftThresh + 0.12, driftField + crystalGrain) * glazeMask;
 
     // Real surface joints/grooves accumulate powdery frost FIRST (key realism cue!)
@@ -361,11 +359,11 @@ void main()
 
     // Delicate crisp crystal-lace dusting along the outer edge of the glaze
     float outerLaceBand = smoothstep(0.10, 0.26, shapedT) * (1.0 - smoothstep(0.32, 0.54, shapedT));
-    float borderLace    = outerLaceBand * smoothstep(0.48, 0.78, fineCrystals + (iceFine.b - 0.5) * 0.35) * 0.56;
-
-    // Active freezing wavefront crystal flash (crisp white frost needles as freeze advances)
-    float frontFrost   = exp(-pow((freeze01 - 0.16) / 0.13, 2.0)) * (1.0 - smoothstep(0.55, 0.92, freeze01))
-                       * smoothstep(0.36, 0.80, fineCrystals) * 0.68;
+    float needles = smoothstep(0.55, 0.84, max(iceMacro.b, iceMed.b));
+    float borderLace = outerLaceBand * (0.18 + 0.97 * needles);
+    float frontDist = (freeze01 - 0.23) / 0.21;
+    float activeFront = exp(-frontDist * frontDist);
+    float frontFrost = activeFront * (0.30 + 0.70 * needles);
 
     float rimeScale = frostDens;
     float rimeCap   = 0.78;
@@ -377,35 +375,26 @@ void main()
         // HOARFROST RIME: heavy crystalline winter rime clinging to stone relief & sharp frosty drifts
         // capped at 0.78 so real bricks & grass blades still breathe cleanly through the frost!
         rimeScale = clamp(frostDens * 1.28 + 0.22, 0.0, 1.32); rimeCap = 0.78;
-        macroFrost = smoothstep(driftThresh - 0.14, driftThresh + 0.04, driftField + crystalGrain) * glazeMask;
+        macroFrost = smoothstep(driftThresh - 0.09, driftThresh + 0.085, driftField + crystalGrain) * glazeMask;
     } else if (styleId > 2.5) {
         // PERMAFROST CRUST: dense frosted glacier shelves
         rimeScale = clamp(frostDens * 1.15 + 0.16, 0.0, 1.22); rimeCap = 0.82;
         macroFrost = smoothstep(driftThresh - 0.08, driftThresh + 0.06, driftField + crystalGrain) * glazeMask;
     }
 
-    float rimeMask = clamp((macroFrost * 0.58 + groutFrost * 0.74 + crackFrost + borderLace + frontFrost)
+    float rimeMask = clamp((macroFrost * 0.72 + needles * 0.27 * glazeMask + groutFrost * 0.74 + crackFrost + borderLace + frontFrost)
                            * rimeScale * thawRimeKeep, 0.0, rimeCap);
     // Keep razor fracture hairlines crisp and un-buried by frost
     rimeMask *= (1.0 - topHairline * 0.75);
 
     // 8. Surface-Coupled Ice Normal (Real Brick/Stone Relief + Interlocking Ice Plate Facets + Frost Grain)
-    float fw = fwidth(wXZ.x) + fwidth(wXZ.y);
-    float microFade = clamp(1.0 - fw * 4.5, 0.0, 1.0);
-
-    // Subtle smooth frozen-puddle undulation
-    float eRip = 0.045;
-    float r0 = iceMacro.b;
-    float rX = texture(u_iceNoise, (wXZ + vec2(eRip, 0.0)) * 0.38 + seedOff).b;
-    float rZ = texture(u_iceNoise, (wXZ + vec2(0.0, eRip)) * 0.38 + seedOff).b;
-    vec2 gRipple = vec2(r0 - rX, r0 - rZ) * (0.14 * glazeMask);
-
-    // Real underlying stone/brick bevel slope carried straight through the thin ice glaze!
+    float microFade = 1.0 - smoothstep(0.02, 0.10, footprint);
+    vec2 gRipple = (iceFine.ba - vec2(0.54, 0.36)) * (0.042 * glazeMask);
     vec3 realBumpW = (u_camR * surfaceMicroSlope.x + u_camU * surfaceMicroSlope.y)
                    * (0.18 * chillMask * (1.0 - thick * 0.35));
 
     // Distinct interlocking crystal-plate tilts (gives authentic subtle planar ice sheen!)
-    vec2 plateFacet = vec2(iceMacro.g - 0.5, iceMed.g - 0.5) * (0.16 * glazeMask * (1.0 - rimeMask * 0.82));
+    vec2 plateFacet = vec2(iceMacro.g - 0.5, iceMed.g - 0.5) * (0.25 * glazeMask * (1.0 - rimeMask * 0.82));
     vec2 frostGrain = vec2(iceMicro.b - 0.5, iceMicro.a - 0.5) * (0.16 * rimeMask * microFade);
 
     vec3 N = normalize(surfN + realBumpW + vec3(gRipple.x + plateFacet.x + frostGrain.x,
@@ -426,7 +415,7 @@ void main()
     // Cool overcast/clear sky dome reflection (subtle silver-blue, NOT neon cyan!)
     vec3 R = reflect(rd, N);
     float skyElev = clamp(R.y * 1.15 + 0.20, 0.0, 1.0);
-    float plateGlint = 0.86 + 0.28 * iceMacro.g;
+    float plateGlint = 0.56 + 0.88 * iceMacro.g;
     vec3 skyZenith  = vec3(0.24, 0.31, 0.40) * sceneEnvGain * plateGlint;
     vec3 skyHorizon = vec3(0.64, 0.72, 0.80) * sceneEnvGain * plateGlint;
     vec3 skyRefl    = mix(skyHorizon, skyZenith, skyElev);
@@ -442,7 +431,7 @@ void main()
     // Physically thin surface ice (2..6 cm) has minimal red extinction on real stone/brick/grass
     // so warm bricks & green grass stay recognizable as FROZEN BRICK/GRASS — NOT dark navy soot!
     // On pure white calibration plates (brightBgT -> 1), optical depth deepens into crisp glacier slate.
-    vec3 absorbCoeff = mix(vec3(0.24, 0.14, 0.08), vec3(0.84, 0.54, 0.36), brightBgT);
+    vec3 absorbCoeff = mix(vec3(0.56, 0.28, 0.15), vec3(1.85, 1.02, 0.65), brightBgT);
     float optDepth = (0.16 + 0.78 * thick + waterMask * 0.28) / max(ndotv, 0.40);
     if (styleId > 0.5 && styleId < 1.5) optDepth *= 1.38;
     vec3 beer = exp(-absorbCoeff * optDepth * 0.74);
@@ -453,12 +442,7 @@ void main()
         vec2 refractUV = vec2(dot(N - surfN, u_camR), dot(N - surfN, u_camU))
                        * (0.014 * refrStr * glazeMask * (0.25 + 0.75 * thick) * (1.0 - rimeMask * 0.88));
         vec2 uvG = clamp(sceneUV + refractUV, vec2(0.002), vec2(0.998));
-        vec2 dispOff = refractUV * 0.04;
-        vec3 bgRefr = vec3(
-            texture(u_sceneTex, clamp(uvG + dispOff, vec2(0.002), vec2(0.998))).r,
-            texture(u_sceneTex, uvG).g,
-            texture(u_sceneTex, clamp(uvG - dispOff, vec2(0.002), vec2(0.998))).b
-        );
+        vec3 bgRefr = textureLod(u_sceneTex, uvG, 0.0).rgb;
         bgRefr = min(bgRefr, vec3(2.4));
 
         // Step A: Gently chill the REAL surface while keeping brick/grass/wood identity intact!
@@ -472,11 +456,11 @@ void main()
         vec3 transmitted = chilledBg * mix(vec3(1.0), beer, glazeMask * (0.38 + 0.62 * thick)) * wetDarken;
 
         // Step C: Subtle translucent icy milkiness ONLY in thick cloudy air-pocket cores
-        float plateTone = 0.86 + 0.28 * iceMacro.g;
-        vec3 volumeTint = mix(u_deepIceColor * 0.88, u_glazeTintColor, 0.50 + 0.40 * field.a) * plateTone;
+        float plateTone = 0.52 + 0.92 * iceMacro.g;
+        vec3 volumeTint = mix(u_deepIceColor * 0.88, u_glazeTintColor, 0.20 + 0.42 * field.a) * plateTone;
         vec3 volumeLit  = volumeTint * (vec3(0.32, 0.38, 0.44) + u_sunColor * (0.54 * wrapL + 0.26 * ndotl)) * sceneEnvGain;
 
-        float scatterAmt = clamp(glazeMask * thick * (0.08 + 0.16 * field.a + brightBgT * 0.14), 0.0, 0.36);
+        float scatterAmt = clamp(glazeMask * thick * (0.19 + 0.24 * field.a), 0.0, 0.36);
         if (styleId > 0.5 && styleId < 1.5) scatterAmt *= 0.40; // Black ice stays crystal clear
         if (styleId > 2.5) scatterAmt = clamp(scatterAmt + 0.22 * glazeMask, 0.0, 0.58); // Permafrost denser
         glazeBody = mix(transmitted, volumeLit, scatterAmt);
@@ -486,16 +470,25 @@ void main()
     }
 
     // Internal deep fracture shadow carves real physical depth into both dark & bright surfaces
+    // Dark channels under raised, sky-facing facets reveal the thickness of the sheet.
+    float core = smoothstep(0.16, 0.56, rawThick) * glazeMask;
+    float facet = smoothstep(0.24, 0.85, iceMacro.g * 0.73 + field.a * 0.27);
+    float clearChannel = (1.0 - facet) * (1.0 - rimeMask);
+    float skyLight = max(sceneEnvGain, 0.64);
+    float blackIce = float(styleId > 0.5 && styleId < 1.5);
+    glazeBody *= mix(vec3(1.0), vec3(0.35, 0.66, 0.86), core);
+    glazeBody *= 1.0 - core * (0.63 * clearChannel + 0.16 * blackIce);
+    glazeBody += core * facet * vec3(0.026, 0.135, 0.205) * (1.0 - blackIce * 0.66);
     glazeBody *= (1.0 - parallaxShadow * 0.76);
 
-    // 11. Composite 12-Slice Parallax Cleavage Ribbons, Trapped Bubbles, Fresnel Sky & Specular
-    float lightCatch = (0.54 + 0.70 * ndotl + 0.30 * fresnel) * sceneEnvGain;
+    // 11. Composite Parallax Cleavage Ribbons, Trapped Bubbles, Fresnel Sky & Specular
+    float lightCatch = (0.54 + 0.70 * ndotl + 0.30 * fresnel) * skyLight;
     vec3 iceCol = glazeBody;
     iceCol += parallaxTIR * lightCatch * (1.22 + 0.25 * (1.0 - rimeMask));
     iceCol += u_rimeFrostColor * (parallaxBubble * 0.68 * lightCatch * (1.0 - rimeMask * 0.74));
 
     // Crisp silver-white top fracture hairline
-    vec3 hairlineCol = mix(u_glazeTintColor * 1.15, u_rimeFrostColor, 0.90) * ((0.64 + 0.70 * ndotl) * sceneEnvGain);
+    vec3 hairlineCol = mix(u_glazeTintColor * 1.15, u_rimeFrostColor, 0.90) * ((0.91 + 0.85 * ndotl) * skyLight);
     iceCol = mix(iceCol, hairlineCol, clamp(topHairline * 0.88, 0.0, 0.92));
 
     // Glassy dielectric Fresnel sky reflection & crisp sun specular (the true visual hallmark of ice!)
@@ -508,7 +501,7 @@ void main()
     float grainShadow = 0.64 + 0.58 * pow(frostRelief, 1.15);
     vec3 rimeCoolShadow = mix(u_deepIceColor * 0.88, u_glazeTintColor, 0.66);
     vec3 rimeLit = mix(rimeCoolShadow, u_rimeFrostColor * 1.24, smoothstep(0.14, 0.80, frostRelief * (0.58 + 0.42 * ndotl)))
-                 * ((0.62 + 0.74 * ndotl + 0.16 * wrapL) * grainShadow * sceneEnvGain * mix(vec3(1.0), u_sunColor, 0.25));
+                 * ((0.62 + 0.74 * ndotl + 0.16 * wrapL) * grainShadow * skyLight * mix(vec3(1.0), u_sunColor, 0.25));
     float frostMicroShadow = 1.0 - smoothstep(0.12, 0.44, rimeMask) * (1.0 - rimeMask) * 0.18;
     iceCol *= frostMicroShadow;
     iceCol = mix(iceCol, rimeLit, rimeMask);
@@ -518,10 +511,10 @@ void main()
     iceCol += u_sunColor * spark * (0.65 * specGain) * (0.35 + 0.65 * rimeMask);
 
     // Crisp transient frost-crystal glint right along the advancing freezing wave
-    float activeFront = exp(-pow((freeze01 - 0.15) / 0.12, 2.0)) * (1.0 - smoothstep(0.55, 0.90, freeze01));
-    iceCol += u_rimeFrostColor * (activeFront * fineCrystals * (0.24 + 0.30 * ndotl) * sceneEnvGain);
+    float rim = outerLaceBand * (0.16 + 0.65 * needles) * thawRimeKeep;
+    float fresh = activeFront * (0.48 + 0.82 * needles);
+    iceCol += u_rimeFrostColor * (rim * (0.94 - blackIce * 0.55) + fresh) * skyLight;
 
-    // Transient glossy wet sheen as melting ice recedes
     if (thawWetSheen > 0.005) {
         vec3 wetCol = mix(glazeBody * 0.88, skyRefl * 0.78 + specCol * 0.70, 0.48 + 0.40 * fresnel);
         iceCol = mix(iceCol, wetCol, thawWetSheen * 0.62);

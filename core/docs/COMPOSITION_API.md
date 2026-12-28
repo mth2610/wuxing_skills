@@ -211,7 +211,7 @@ Automatically assign shader, texture, material, and manage the appropriate blend
   `VFX_FlameJet_Spawn` exposes Stop/Kill lifecycle control. It shares the simulated gas renderer's
   single admitted volume and may replace an equal/lower-priority gas effect.
 - `VFX_ComposeStrandTrail`: the sin-wave strand trail. `VFX_STRAND_ENERGY` = bright filaments, `VFX_STRAND_SMOKE` = heavy occluding smoke (this replaced `VFX_ComposeSmokeTrail`).
-- `VFX_ComposeFissureStreak(start, end, width, progress, time)` draws a terrain-following fissure for the current frame (mesh cached across frames while start/end/width/seed are unchanged; depth scales with width). Draw it from a 3D render pass. Use `VFX_ComposeEarthCrackRadial`, `VFX_ComposeEarthCrackAB` or `VFX_ComposeEarthCrackPath` to start a persistent fracture from an update or impact event. The pooled effect handles spread, hold and fade, and `windShockwave` controls vegetation parting. A seed of 0 or 1337 varies with the deterministic cast sequence.
+- `VFX_ComposeFissureStreak(start, end, width, progress, time)` draws a terrain-following fissure for the current frame. It caches the planar mesh by XZ endpoints and width, updates joint heights on the live terrain, and tapers the advancing tip (see `earth/fissure_streak.inl`). Draw it from a 3D render pass. Use `VFX_ComposeEarthCrackRadial`, `VFX_ComposeEarthCrackAB` or `VFX_ComposeEarthCrackPath` to start a persistent fracture from an update or impact event. The pooled effect handles spread, hold and fade, and `windShockwave` controls vegetation parting. A seed of 0 or 1337 varies with the deterministic cast sequence.
 - `VFX_ComposeGuidedEarthEx` starts the rock flight and its emergence and impact events. `emergeCracks` and `impactCraterCrack` enable bounded fractures. `impactShockRing` enables the concussive ring on a single rock or the finisher hit in a volley.
 - `VFX_ComposeSeismicWaveEx` propagates ground deformation and a ground-following soil crest. `impactBurst` enables the concussive ring at the target. `debrisChips` sets the count for moving crest bursts.
 - `VFX_StoneArmor_Spawn` and `VFX_StoneFormationZone_Spawn` return handles for their respective Stop and Kill calls. The zone owns its perimeter fractures and releases them when killed or when its exit finishes.
@@ -229,8 +229,11 @@ The VFX Tester's Earth tab includes **STONE ARMOR**, **STONE FORMATION ZONE**, a
     * Recursive midpoint-displacement fault line with organic sine-and-noise width modulation, alternating recursive Riedel side branches, and impact shatter starbursts at both A and B.
     * **Propagation timing (`linearSpread`)**: default `false` uses the exact inverse of `EaseOutCubic` (`1 - cbrt(1 - u)`) for baked arrival times (explosive snap, then deceleration); `true` maps arrival linearly so a fissure stays locked to a projectile's speed.
   - **Baked 512×512 SDF Field + 24-Step Parallax Chasm (`earth_crack_field.vs/.fs`)**:
+    * The tester’s **FISSURE STREAK** exercises this pooled effect. Use `WUXING_EARTH_CRACK_PRESET=1` for the A→B path and `3` for molten veins (`sandbox/vfx_test.c`).
+    * `VFX_Compose_PrewarmCombat` prepares the fracture programs, baked noise and first two field textures, including the normal recast overlap (`visual_composer.c`). The Vulkan scene prewarm uses the body and additive blend states for field and particle draws (`main.c`).
+    * The scanline rasterizer retains the winning segment by signed distance and packs its channels once per texel (`earth/earth_crack_raster.inl`). Regenerate the periodic data texture with the commands at the top of `scripts/bake_earth_crack_noise.c`.
     * Static 8-slot pool (`VC_EARTH_CRACK_FIELD_SLOTS`) of `512×512` `RGBA8` signed-distance union fields (`R=dist/fieldPad`, `G=tArrNorm`, `B=halfW/maxHalfW`, `A=plate`) baked once per spawn using exact CSG `sdf = d - w` depth ordering, paired with a single tileable `512×512` periodic rock noise texture (`R/G=FBM`, `B=warped Voronoi plate edge`, `A=fine grit`). Instances beyond 8 fall back to the 8-vertex `earth_fracture.fs` ribbon renderer.
-    * Ground-conforming `16×16` grid runs 24-step parallax-occlusion raymarching with secant refinement into the sunken chasm, macro-vs-micro finite-difference normals (band-free on 8-bit SDF, `fwidth`-faded), horizontal wall strata, tight AO rock apron, and optional radial shockwave ground ring.
+    * Ground-conforming `16×16` grid runs 24-step parallax-occlusion raymarching with bracket and secant refinement, footprint-filtered rock normals, horizontal wall strata, tight AO rock apron, and optional radial shockwave ground ring.
     * Note: `earth_crack_field.fs` declares the SDF sampler as `texture0` (and draws with `rlSetTexture(fs->tex.id)`) because `rlvkPushSet0Batch` reserves binding 0 for `texture0`.
   - **Physical Ground Displacement**: Hooks into `MapManager_SetGroundDisplacementHook` via `VC_EarthCrack_GetGroundDisplacementAt` using the coarse `<=96` segment pool with tight AABBs (`maxRadius = halfWidth * 1.35f`); `VC_EarthCrack_GetPrimaryWaveData` returns `false` (forwarding to seismic wave) to avoid blurry terrain shading.
   - **Subterranean Glow & Synchronized Particles (`earth_crack_particle.vs/.fs`)**:
@@ -555,6 +558,7 @@ WUXING_VOLUME_TRAIL_PRESET='Frost Wake' scripts/render_vfx_matrix.sh '[TRAIL/FLO
 
 | Date | Editor | Section edited | Based on source | Tier |
 |---|---|---|---|---|
+| 2026-12-28 | Codex | Fissure Streak warmup, field bake and rock relief | `visual_composer.c`, `vc_earth_crack.inl`, `earth_crack_field.fs` | Ground-truth |
 | 2026-11-26 | Codex | Shock Ring Variants | `vc_shock_ring.inl`, `shock_ring.fs` | Ground-truth |
 | 2026-11-26 | Codex | Remove Shatter from Shock Ring Variants | `visual_composer.h` | Ground-truth |
 | 2026-11-28 | Codex | Gas Shockwave presets and lifecycle | `vc_gas_shockwave.inl` | Ground-truth |

@@ -91,13 +91,15 @@ void main() {
         vec3 p = u_camPos + rayDir * dist;
         float dens = Cloud_Density(p, baseAlt, topAlt, u_cloudMeta.y, u_cloudMeta.x);
         if (dens > 1e-5) {
-            // Single optical-depth probe toward sun (Beer-Powder silver lining)
+            // Dual-octave multiple-scattering Beer-Powder approximation so daytime clouds
+            // glow soft luminous ivory-silver instead of darkening into gloomy slate-gray slabs.
             vec3 sp = p + sunD * 340.0;
-            float sunOD = Cloud_Density(sp, baseAlt, topAlt, u_cloudMeta.y, u_cloudMeta.x) * 440.0;
-            float beer = exp(-sunOD * 1.4);
-            float powder = 1.0 - exp(-sunOD * 2.8);
-            vec3 direct = u_sunColor * (beer * (0.4 + 0.6 * powder) * phase * 2.8);
-            vec3 amb = u_skyColor * 0.65;
+            float sunOD = Cloud_Density(sp, baseAlt, topAlt, u_cloudMeta.y, u_cloudMeta.x) * 380.0;
+            float beer = max(exp(-sunOD * 1.15), 0.38 * exp(-sunOD * 0.26));
+            float powder = 0.55 + 0.45 * (1.0 - exp(-sunOD * 2.4));
+            vec3 direct = u_sunColor * (beer * powder * phase * 2.35);
+            float dayLuma = clamp(dot(u_sunColor, vec3(0.2126, 0.7152, 0.0722)), 0.08, 1.25);
+            vec3 amb = mix(u_skyColor * 0.98, vec3(0.94, 0.96, 0.99) * dayLuma, 0.36);
             float stepT = exp(-dens * dt);
             lightAccum += trans * (direct + amb) * (1.0 - stepT);
             trans *= stepT;

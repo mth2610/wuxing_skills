@@ -35,6 +35,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__APPLE__)
+#include <dispatch/dispatch.h>
+#endif
 
 #ifndef PI
 #define PI 3.14159265358979323846f
@@ -43,11 +46,9 @@
 #define VC_SF_MAX_INSTANCES   16
 #define VC_SF_FIELD_SLOTS     8
 #define VC_SF_FIELD_RES       512
-#define VC_SF_NOISE_RES       512
+#define VC_SF_SPREAD_RES      128
 #define VC_SF_MAX_SPINE_PTS   20
 #define VC_SF_MAX_BAKE_SEGS   640
-#define VC_SF_MAX_GRID_VERTS  900   // >= 29*29 (841) radial and 37*17 (629) path
-
 // Micro-subdivided brittle glass fracture segment in oriented local XZ (meters)
 typedef struct {
     float u0, v0, u1, v1;
@@ -82,14 +83,10 @@ typedef struct {
     float                   spineTotalLen;
 
     // Terrain/water-conforming height bounds baked once at spawn
-    int                     gridNU;
-    int                     gridNV;
     float                   minY;
     float                   maxY;
     float                   centerY;
-    float                   gridY[VC_SF_MAX_GRID_VERTS];
-    Vector3                 gridNorm[VC_SF_MAX_GRID_VERTS];
-    unsigned char           gridAlpha[VC_SF_MAX_GRID_VERTS];
+
 
     // GPU field slot binding
     int                     fieldSlot;
@@ -139,9 +136,8 @@ static bool                     s_sfrzIceTexReady = false;
 static SurfaceFreezeShader      s_sfrzSh = { 0 };
 
 // Static scratch buffers reused on spawn upload (zero heap allocation)
-static unsigned char            s_sfrzNoiseRgba[VC_SF_NOISE_RES * VC_SF_NOISE_RES * 4];
 static unsigned char            s_sfrzBakeRgba[VC_SF_FIELD_RES * VC_SF_FIELD_RES * 4];
-static float                    s_sfrzBakeCrack[VC_SF_FIELD_RES * VC_SF_FIELD_RES];
+
 
 static VFX_SurfaceFreezeConfig  s_liveSurfaceFreezeConfig;
 static bool                     s_sfrzInit = false;
@@ -168,50 +164,6 @@ static inline float SurfaceFreeze_Rand01(unsigned int *state)
 static inline float SurfaceFreeze_RandRange(unsigned int *state, float lo, float hi)
 {
     return lo + (hi - lo) * SurfaceFreeze_Rand01(state);
-}
-
-static inline float SurfaceFreeze_TileHash(int ix, int iy, int period, int salt)
-{
-    int wx = ((ix % period) + period) % period;
-    int wy = ((iy % period) + period) % period;
-    unsigned int h = SurfaceFreeze_Hash((unsigned int)wx * 73856093u ^
-                                        (unsigned int)wy * 19349663u ^
-                                        (unsigned int)salt * 83492791u);
-    return (float)(h & 0xFFFFu) / 65535.0f;
-}
-
-static inline float SurfaceFreeze_TileNoise(float u, float v, int period, int salt)
-{
-    float px = u * (float)period;
-    float py = v * (float)period;
-    int ix = (int)floorf(px);
-    int iy = (int)floorf(py);
-    float fx = px - (float)ix;
-    float fy = py - (float)iy;
-    fx = fx * fx * (3.0f - 2.0f * fx);
-    fy = fy * fy * (3.0f - 2.0f * fy);
-    float n00 = SurfaceFreeze_TileHash(ix,     iy,     period, salt);
-    float n10 = SurfaceFreeze_TileHash(ix + 1, iy,     period, salt);
-    float n01 = SurfaceFreeze_TileHash(ix,     iy + 1, period, salt);
-    float n11 = SurfaceFreeze_TileHash(ix + 1, iy + 1, period, salt);
-    float nx0 = n00 + (n10 - n00) * fx;
-    float nx1 = n01 + (n11 - n01) * fx;
-    return nx0 + (nx1 - nx0) * fy;
-}
-
-static float SurfaceFreeze_TileFbm(float u, float v, int salt, int octaves)
-{
-    float sum = 0.0f;
-    float amp = 0.50f;
-    float norm = 0.0f;
-    int period = 5;
-    for (int i = 0; i < octaves; i++) {
-        sum += amp * SurfaceFreeze_TileNoise(u, v, period, salt + i * 37);
-        norm += amp;
-        amp *= 0.52f;
-        period *= 2;
-    }
-    return Clamp(sum / fmaxf(norm, 1e-4f), 0.0f, 1.0f);
 }
 
 // Fast 2D smooth value noise for organic perimeter & frost-pocket domain warp during spawn bake
@@ -250,40 +202,6 @@ static float SurfaceFreeze_Fbm2D(float x, float y, unsigned int seed)
     return v / n;
 }
 
-// Periodic Voronoi returning crisp polygon edge distance (outEdge) AND
-// quantized per-crystal-plate facet height/ID (outCellId).
-static void SurfaceFreeze_TileVoronoi(float u, float v, int cells, int salt,
-                                      float *outEdge, float *outCellId)
-{
-    float px = u * (float)cells;
-    float py = v * (float)cells;
-    int ix = (int)floorf(px);
-    int iy = (int)floorf(py);
-    float fx = px - (float)ix;
-    float fy = py - (float)iy;
-
-    float d1 = 8.0f, d2 = 8.0f;
-    float bestId = 0.5f;
-    for (int dy = -1; dy <= 1; dy++) {
-        for (int dx = -1; dx <= 1; dx++) {
-            float ox = 0.14f + 0.72f * SurfaceFreeze_TileHash(ix + dx, iy + dy, cells, salt + 13);
-            float oy = 0.14f + 0.72f * SurfaceFreeze_TileHash(ix + dx, iy + dy, cells, salt + 79);
-            float rx = (float)dx + ox - fx;
-            float ry = (float)dy + oy - fy;
-            float d  = sqrtf(rx * rx + ry * ry);
-            if (d < d1) {
-                d2 = d1;
-                d1 = d;
-                bestId = SurfaceFreeze_TileHash(ix + dx, iy + dy, cells, salt + 193);
-            } else if (d < d2) {
-                d2 = d;
-            }
-        }
-    }
-    if (outEdge)   *outEdge   = Clamp(d2 - d1, 0.0f, 1.0f);
-    if (outCellId) *outCellId = Clamp(bestId, 0.0f, 1.0f);
-}
-
 static inline Vector3 SurfaceFreeze_ToLinearVec3(Color c)
 {
     return (Vector3){
@@ -309,56 +227,8 @@ static void SurfaceFreeze_EnsureGpuResources(void)
 {
     if (!s_sfrzIceTexReady) {
         s_sfrzIceTexReady = true;
-        const int res = VC_SF_NOISE_RES;
-        for (int y = 0; y < res; y++) {
-            float v = (float)y / (float)res;
-            for (int x = 0; x < res; x++) {
-                float u = (float)x / (float)res;
-
-                // Subtle multi-scale domain warp for crooked natural crystal glass edges
-                float wx = (SurfaceFreeze_TileFbm(u + 0.19f, v + 0.43f, 29, 4) - 0.5f) * 0.040f;
-                float wy = (SurfaceFreeze_TileFbm(u + 0.61f, v + 0.11f, 53, 4) - 0.5f) * 0.040f;
-
-                float vorEdge = 1.0f, cellId = 0.5f;
-                SurfaceFreeze_TileVoronoi(u + wx, v + wy, 9, 17, &vorEdge, &cellId);
-
-                float vorFine = 1.0f, fineId = 0.5f;
-                SurfaceFreeze_TileVoronoi(u - wy * 0.7f, v + wx * 0.7f, 20, 97, &vorFine, &fineId);
-                float combinedEdge = Clamp(fminf(vorEdge, vorFine * 1.45f + 0.07f), 0.0f, 1.0f);
-                float facetVal     = Clamp(cellId * 0.74f + fineId * 0.26f, 0.0f, 1.0f);
-
-                // 6-octave lacy crystalline hoarfrost fractal (wispy fern-like frost breakup)
-                float fbmA  = SurfaceFreeze_TileFbm(u + wx * 1.4f, v + wy * 1.4f, 109, 6);
-                float fbmB  = SurfaceFreeze_TileFbm(u + 0.37f - wy, v + 0.71f + wx, 151, 5);
-                float ridge = 1.0f - fabsf(fbmB - 0.5f) * 2.0f;
-                float frostLace = Clamp(fbmA * 0.58f + ridge * ridge * 0.42f, 0.0f, 1.0f);
-
-                // Trapped cellular air-bubble clusters + fine frost sparkle grain
-                float pocket   = SurfaceFreeze_TileFbm(u + 0.27f, v + 0.83f, 199, 4);
-                float bubFine  = SurfaceFreeze_TileNoise(u, v, 64, 263);
-                float sparkHi  = SurfaceFreeze_TileNoise(u + 0.13f, v + 0.59f, 128, 211);
-                float bubMask  = Clamp(powf(bubFine, 2.8f) * (0.35f + 0.85f * pocket) + powf(sparkHi, 2.6f) * 0.42f, 0.0f, 1.0f);
-
-                int idx = (y * res + x) * 4;
-                s_sfrzNoiseRgba[idx + 0] = (unsigned char)Clamp(combinedEdge * 255.0f + 0.5f, 0.0f, 255.0f);
-                s_sfrzNoiseRgba[idx + 1] = (unsigned char)Clamp(facetVal     * 255.0f + 0.5f, 0.0f, 255.0f);
-                s_sfrzNoiseRgba[idx + 2] = (unsigned char)Clamp(frostLace    * 255.0f + 0.5f, 0.0f, 255.0f);
-                s_sfrzNoiseRgba[idx + 3] = (unsigned char)Clamp(bubMask      * 255.0f + 0.5f, 0.0f, 255.0f);
-            }
-        }
-        Image img = {
-            .data = s_sfrzNoiseRgba,
-            .width = res,
-            .height = res,
-            .mipmaps = 1,
-            .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8
-        };
-        s_sfrzIceTex = LoadTextureFromImage(img);
-        if (s_sfrzIceTex.id != 0) {
-            GenTextureMipmaps(&s_sfrzIceTex);
-            SetTextureWrap(s_sfrzIceTex, TEXTURE_WRAP_REPEAT);
-            SetTextureFilter(s_sfrzIceTex, TEXTURE_FILTER_TRILINEAR);
-        }
+        s_sfrzIceTex = ResourceManager_LoadTextureVariant("assets/textures/surface_freeze_noise.png",
+                                                          true, TEXTURE_FILTER_TRILINEAR, TEXTURE_WRAP_REPEAT);
     }
 
     if (!s_sfrzSh.tried) {
@@ -401,7 +271,6 @@ static void SurfaceFreeze_EnsureFieldTex(int slot)
     if (fs->texReady) return;
     fs->texReady = true;
     const int res = VC_SF_FIELD_RES;
-    memset(s_sfrzBakeRgba, 0, sizeof(s_sfrzBakeRgba));
     Image img = {
         .data = s_sfrzBakeRgba,
         .width = res,
@@ -450,6 +319,7 @@ static int SurfaceFreeze_AllocFieldSlot(int ownerId)
     }
     for (int j = 0; j < VC_SF_MAX_INSTANCES; j++) {
         if (s_sfrzInstances[j].active && s_sfrzInstances[j].fieldSlot == oldestSlot) {
+            s_sfrzInstances[j].active = false;
             s_sfrzInstances[j].fieldSlot = -1;
             s_sfrzInstances[j].fieldDirty = false;
         }
@@ -723,22 +593,48 @@ static void SurfaceFreeze_BuildPathCracks(VC_SurfaceFreezeInstance *inst,
 
 // ── Bake 512x512 Oriented Propagation & Glass-Cleavage Field Texture ────────
 
-static void SurfaceFreeze_UploadFieldSlot(VC_SurfaceFreezeInstance *inst)
-{
-    if (!inst->fieldDirty) return;
-    int slot = inst->fieldSlot;
-    if (slot < 0 || slot >= VC_SF_FIELD_SLOTS) {
-        inst->fieldDirty = false;
-        return;
-    }
-    SurfaceFreeze_EnsureFieldTex(slot);
-    SurfaceFreezeFieldSlot *fs = &s_sfrzFields[slot];
-    if (fs->tex.id == 0) {
-        inst->fieldDirty = false;
-        return;
-    }
+// Low-frequency channels vary smoothly across 4x4 texels. Keep two rows
+// per worker and interpolate at texel centers. Fractures stay at native resolution.
+typedef struct { float arrival, thickness, veil; } SurfaceFreezeSample;
 
-    const int res = VC_SF_FIELD_RES;
+static inline SurfaceFreezeSample SurfaceFreeze_LerpSample(SurfaceFreezeSample a, SurfaceFreezeSample b, float t)
+{
+    return (SurfaceFreezeSample){
+        a.arrival + (b.arrival - a.arrival) * t,
+        a.thickness + (b.thickness - a.thickness) * t,
+        a.veil + (b.veil - a.veil) * t
+    };
+}
+
+static void SurfaceFreeze_ExpandRow(int z, const SurfaceFreezeSample *a, const SurfaceFreezeSample *b)
+{
+    const int step = VC_SF_FIELD_RES / VC_SF_SPREAD_RES;
+    for (int y = 0; y < step; ++y) {
+        unsigned char *out = s_sfrzBakeRgba + 4 * VC_SF_FIELD_RES * (z * step + y);
+        float fy = ((float)y + 0.5f) / step;
+        SurfaceFreezeSample left = SurfaceFreeze_LerpSample(a[0], b[0], fy);
+        for (int i = 1; i <= VC_SF_SPREAD_RES; ++i) {
+            SurfaceFreezeSample right = SurfaceFreeze_LerpSample(a[i], b[i], fy);
+            for (int x = 0; x < step; ++x) {
+                SurfaceFreezeSample v = SurfaceFreeze_LerpSample(left, right, ((float)x + 0.5f) / step);
+                *out++ = (unsigned char)(v.arrival * 255.0f + 0.5f);
+                *out++ = (unsigned char)(v.thickness * 255.0f + 0.5f);
+                *out++ = 0;
+                *out++ = (unsigned char)(v.veil * 255.0f + 0.5f);
+            }
+            left = right;
+        }
+    }
+}
+
+#define VC_SF_BAKE_JOBS 8
+static void SurfaceFreeze_BakeRows(void *context, size_t job)
+{
+    const VC_SurfaceFreezeInstance *inst = context;
+    const int res = VC_SF_SPREAD_RES;
+    const int first = (int)job * res / VC_SF_BAKE_JOBS;
+    const int last = ((int)job + 1) * res / VC_SF_BAKE_JOBS;
+    SurfaceFreezeSample rows[2][VC_SF_SPREAD_RES + 1];
     const VFX_SurfaceFreezeConfig *cfg = &inst->config;
     const float halfU = fmaxf(inst->halfU, 0.35f);
     const float halfV = fmaxf(inst->halfV, 0.35f);
@@ -751,15 +647,15 @@ static void SurfaceFreeze_UploadFieldSlot(VC_SurfaceFreezeInstance *inst)
     float p3 = (float)(SurfaceFreeze_Hash(seedU ^ 0x3333u) & 0xFFFFu) / 65535.0f * 6.2831853f;
     float p4 = (float)(SurfaceFreeze_Hash(seedU ^ 0x4444u) & 0xFFFFu) / 65535.0f * 6.2831853f;
 
-    // Pass 1: Analytic organic propagation (R=arrival, G=thickness, B=0 crack, A=cloudy frost veil)
+    // Pass 1: arrival, thickness and cloudy frost veil.
     if (cfg->mode == VFX_SURFACE_FREEZE_MODE_RADIAL) {
         float R = fmaxf(cfg->radius, 0.45f);
         float invR = 1.0f / R;
-        for (int iz = 0; iz < res; iz++) {
-            float lv = ((((float)iz + 0.5f) / (float)res) - 0.5f) * (halfV * 2.0f);
-            int row = iz * res;
-            for (int ix = 0; ix < res; ix++) {
-                float lu = ((((float)ix + 0.5f) / (float)res) - 0.5f) * (halfU * 2.0f);
+        for (int iz = first; iz <= last; iz++) {
+            float lv = (((float)iz / (float)res) - 0.5f) * (halfV * 2.0f);
+            SurfaceFreezeSample *row = rows[iz & 1];
+            for (int ix = 0; ix <= res; ix++) {
+                float lu = (((float)ix / (float)res) - 0.5f) * (halfU * 2.0f);
 
                 // Domain-warped organic circular ice pool (unmistakably circular with natural jagged rim)
                 float wx = (SurfaceFreeze_Fbm2D(lu * 0.95f + 3.1f, lv * 0.95f - 2.4f, seedU ^ 0x101u) - 0.5f) * (0.24f * R * jag);
@@ -789,14 +685,9 @@ static void SurfaceFreeze_UploadFieldSlot(VC_SurfaceFreezeInstance *inst)
                     thk = Clamp(thk * 0.72f + core * 0.32f, 0.0f, 1.0f);
                 }
 
-                int idx = row + ix;
-                s_sfrzBakeCrack[idx] = 0.0f;
-                int o = idx * 4;
-                s_sfrzBakeRgba[o + 0] = (unsigned char)Clamp(arr  * 255.0f + 0.5f, 0.0f, 255.0f);
-                s_sfrzBakeRgba[o + 1] = (unsigned char)Clamp(thk  * 255.0f + 0.5f, 0.0f, 255.0f);
-                s_sfrzBakeRgba[o + 2] = 0;
-                s_sfrzBakeRgba[o + 3] = (unsigned char)Clamp(veil * 255.0f + 0.5f, 0.0f, 255.0f);
+                row[ix] = (SurfaceFreezeSample){arr, thk, veil};
             }
+            if (iz > first) SurfaceFreeze_ExpandRow(iz - 1, rows[(iz - 1) & 1], row);
         }
     } else {
         // PATH_AB mode: sleek organic creeping corridor from A -> B
@@ -827,11 +718,11 @@ static void SurfaceFreeze_UploadFieldSlot(VC_SurfaceFreezeInstance *inst)
             widthLut[k] = W * startCap * endTaper * (0.82f + 0.36f * nW * (0.35f + 0.65f * jag));
         }
 
-        for (int iz = 0; iz < res; iz++) {
-            float lv = ((((float)iz + 0.5f) / (float)res) - 0.5f) * (halfV * 2.0f);
-            int row = iz * res;
-            for (int ix = 0; ix < res; ix++) {
-                float lu = ((((float)ix + 0.5f) / (float)res) - 0.5f) * (halfU * 2.0f);
+        for (int iz = first; iz <= last; iz++) {
+            float lv = (((float)iz / (float)res) - 0.5f) * (halfV * 2.0f);
+            SurfaceFreezeSample *row = rows[iz & 1];
+            for (int ix = 0; ix <= res; ix++) {
+                float lu = (((float)ix / (float)res) - 0.5f) * (halfU * 2.0f);
 
                 // Domain-warp query slightly for organic fractal corridor bays (ZERO caterpillar legs)
                 float wx = (SurfaceFreeze_Fbm2D(lu * 0.95f + 2.3f, lv * 0.95f - 4.1f, seedU ^ 0x404u) - 0.5f) * (0.58f * W * jag);
@@ -858,8 +749,8 @@ static void SurfaceFreeze_UploadFieldSlot(VC_SurfaceFreezeInstance *inst)
 
                 float sLong = Clamp(bestArc / totalLen, 0.0f, 1.0f);
                 int lutIdx = (int)(sLong * 64.0f);
-                if (lutIdx > 64) lutIdx = 64;
-                float localW = widthLut[lutIdx];
+                if (lutIdx > 63) lutIdx = 63;
+                float localW = widthLut[lutIdx] + (widthLut[lutIdx+1] - widthLut[lutIdx]) * (sLong * 64.0f - lutIdx);
                 float dPerp = sqrtf(bestD2);
                 float lat = dPerp / fmaxf(localW, 0.08f);
 
@@ -878,16 +769,32 @@ static void SurfaceFreeze_UploadFieldSlot(VC_SurfaceFreezeInstance *inst)
                     thk = Clamp(thk * 0.72f + spineBoost * 0.30f, 0.0f, 1.0f);
                 }
 
-                int idx = row + ix;
-                s_sfrzBakeCrack[idx] = 0.0f;
-                int o = idx * 4;
-                s_sfrzBakeRgba[o + 0] = (unsigned char)Clamp(arr  * 255.0f + 0.5f, 0.0f, 255.0f);
-                s_sfrzBakeRgba[o + 1] = (unsigned char)Clamp(thk  * 255.0f + 0.5f, 0.0f, 255.0f);
-                s_sfrzBakeRgba[o + 2] = 0;
-                s_sfrzBakeRgba[o + 3] = (unsigned char)Clamp(veil * 255.0f + 0.5f, 0.0f, 255.0f);
+                row[ix] = (SurfaceFreezeSample){arr, thk, veil};
             }
+            if (iz > first) SurfaceFreeze_ExpandRow(iz - 1, rows[(iz - 1) & 1], row);
         }
     }
+
+}
+
+static void SurfaceFreeze_UploadFieldSlot(VC_SurfaceFreezeInstance *inst)
+{
+    if (!inst->fieldDirty) return;
+    int slot = inst->fieldSlot;
+    if (slot < 0 || slot >= VC_SF_FIELD_SLOTS) {
+        inst->fieldDirty = false;
+        return;
+    }
+    SurfaceFreezeFieldSlot *fs = &s_sfrzFields[slot];
+    const int res = VC_SF_FIELD_RES;
+    const float halfU = fmaxf(inst->halfU, 0.35f);
+    const float halfV = fmaxf(inst->halfV, 0.35f);
+    const size_t jobs = VC_SF_BAKE_JOBS;
+#if defined(__APPLE__)
+    dispatch_apply_f(jobs, DISPATCH_APPLY_AUTO, inst, SurfaceFreeze_BakeRows);
+#else
+    for (size_t job = 0; job < jobs; ++job) SurfaceFreeze_BakeRows(inst, job);
+#endif
 
     // Pass 2: Rasterize tapered micro-subdivided brittle glass fractures into Channel B
     // (0 = intact ice, 255 = razor-sharp cleavage center; tapers cleanly to 0 at every tip).
@@ -928,27 +835,28 @@ static void SurfaceFreeze_UploadFieldSlot(VC_SurfaceFreezeInstance *inst)
                 else if (h > 1.0f) h = 1.0f;
                 float rx = du0 - bu * h;
                 float rz = dv0 - bv * h;
-                float d = sqrtf(rx * rx + rz * rz);
+                float d2 = rx * rx + rz * rz;
 
                 float hw = sg->halfW0 + (sg->halfW1 - sg->halfW0) * h;
                 float outerW = hw * 2.1f;
-                if (d >= outerW) continue;
+                if (d2 >= outerW * outerW) continue;
+                float d = sqrtf(d2);
 
                 float str = sg->strength0 + (sg->strength1 - sg->strength0) * h;
                 float k = 1.0f - (d / outerW);
                 // Sharp peak at fracture hairline, delicate frosty falloff beside it
                 float val = powf(k, 2.2f) * str;
 
-                int idx = row + ix;
-                if (val > s_sfrzBakeCrack[idx]) {
-                    s_sfrzBakeCrack[idx] = val;
-                    s_sfrzBakeRgba[idx * 4 + 2] = (unsigned char)Clamp(val * 255.0f + 0.5f, 0.0f, 255.0f);
-                }
+                unsigned char *blue = &s_sfrzBakeRgba[(row + ix) * 4 + 2];
+                unsigned char crack = (unsigned char)Clamp(val * 255.0f + 0.5f, 0.0f, 255.0f);
+                if (crack > *blue) *blue = crack;
             }
         }
     }
 
-    UpdateTexture(fs->tex, s_sfrzBakeRgba);
+    // A newly allocated texture receives the finished field in its initial upload.
+    if (!fs->texReady) SurfaceFreeze_EnsureFieldTex(slot);
+    else if (fs->tex.id) UpdateTexture(fs->tex, s_sfrzBakeRgba);
     inst->fieldDirty = false;
 }
 
@@ -972,12 +880,6 @@ static void SurfaceFreeze_BakeTerrainGrid(VC_SurfaceFreezeInstance *inst)
 {
     int nu = (inst->config.mode == VFX_SURFACE_FREEZE_MODE_RADIAL) ? 26 : 34;
     int nv = (inst->config.mode == VFX_SURFACE_FREEZE_MODE_RADIAL) ? 26 : 16;
-    if ((nu + 1) * (nv + 1) > VC_SF_MAX_GRID_VERTS) {
-        nu = 24; nv = 24;
-    }
-    inst->gridNU = nu;
-    inst->gridNV = nv;
-
     int vnU = nu + 1;
     int vnV = nv + 1;
     float stepU = (inst->halfU * 2.0f) / (float)nu;
@@ -997,45 +899,13 @@ static void SurfaceFreeze_BakeTerrainGrid(VC_SurfaceFreezeInstance *inst)
             if (sy < minY) minY = sy;
             if (sy > maxY) maxY = sy;
 
-            int idx = iv * vnU + iu;
-            inst->gridY[idx] = sy;
-
-            float fx = fabsf(lu) / fmaxf(inst->halfU, 0.1f);
-            float fz = fabsf(lv) / fmaxf(inst->halfV, 0.1f);
-            float edge = fmaxf(fx, fz);
-            float a = (edge >= 1.0f) ? 0.0f : (edge <= 0.88f ? 1.0f : (1.0f - (edge - 0.88f) / 0.12f));
-            inst->gridAlpha[idx] = (unsigned char)Clamp(a * 255.0f + 0.5f, 0.0f, 255.0f);
+            if (iu == nu / 2 && iv == nv / 2) inst->centerY = sy - 0.015f;
         }
     }
 
     inst->waterMask = (float)waterHits / (float)(vnU * vnV);
-    bool centerWater = false;
-    inst->centerY = SurfaceFreeze_SampleSurfaceY(inst->centerX, inst->centerZ, inst->config.source.y, &centerWater) - 0.015f;
     inst->minY = (minY < 1e8f) ? (minY - 0.015f) : inst->centerY;
     inst->maxY = (maxY > -1e8f) ? (maxY - 0.015f) : inst->centerY;
-
-    for (int iv = 0; iv < vnV; iv++) {
-        int iv0 = (iv > 0) ? (iv - 1) : iv;
-        int iv1 = (iv < nv) ? (iv + 1) : iv;
-        for (int iu = 0; iu < vnU; iu++) {
-            int iu0 = (iu > 0) ? (iu - 1) : iu;
-            int iu1 = (iu < nu) ? (iu + 1) : iu;
-            float hU0 = inst->gridY[iv * vnU + iu0];
-            float hU1 = inst->gridY[iv * vnU + iu1];
-            float hV0 = inst->gridY[iv0 * vnU + iu];
-            float hV1 = inst->gridY[iv1 * vnU + iu];
-            float dU = (float)(iu1 - iu0) * stepU;
-            float dV = (float)(iv1 - iv0) * stepV;
-            float slopeU = (dU > 1e-4f) ? (hU0 - hU1) / dU : 0.0f;
-            float slopeV = (dV > 1e-4f) ? (hV0 - hV1) / dV : 0.0f;
-            Vector3 n = {
-                inst->axisU.x * slopeU + inst->axisV.x * slopeV,
-                1.0f,
-                inst->axisU.z * slopeU + inst->axisV.z * slopeV
-            };
-            inst->gridNorm[iv * vnU + iu] = Vector3Normalize(n);
-        }
-    }
 }
 
 // ── Styles, Presets & Universal Inspector ───────────────────────────────────
@@ -1369,6 +1239,8 @@ int VFX_ComposeSurfaceFreeze(const VFX_SurfaceFreezeConfig *inCfg)
         int ptCount = 0;
         if (cfg.pathPointCount >= 2) {
             int srcN = cfg.pathPointCount;
+            const int capacity = (int)(sizeof(cfg.pathPoints) / sizeof(cfg.pathPoints[0]));
+            if (srcN > capacity) srcN = capacity;
             if (srcN > VC_SF_MAX_SPINE_PTS) srcN = VC_SF_MAX_SPINE_PTS;
             for (int i = 0; i < srcN; i++) {
                 worldPts[ptCount++] = (Vector2){ cfg.pathPoints[i].x, cfg.pathPoints[i].z };
@@ -1698,13 +1570,6 @@ void VC_SurfaceFreeze_DrawRefraction(Camera3D cam)
     rlDisableDepthMask();
     BeginShaderMode(s_sfrzSh.shader);
 
-    if (s_sfrzSh.locIceNoise >= 0) SetShaderValueTexture(s_sfrzSh.shader, s_sfrzSh.locIceNoise, s_sfrzIceTex);
-    if (s_sfrzSh.locSceneTex >= 0) {
-        SetShaderValueTexture(s_sfrzSh.shader, s_sfrzSh.locSceneTex, (hasScene > 0.5f) ? sceneTex : s_sfrzIceTex);
-    }
-    if (s_sfrzSh.locDepthTex >= 0) {
-        SetShaderValueTexture(s_sfrzSh.shader, s_sfrzSh.locDepthTex, (hasDepth > 0.5f) ? depthTex : s_sfrzIceTex);
-    }
     if (s_sfrzSh.locCamPos >= 0)   SetShaderValue(s_sfrzSh.shader, s_sfrzSh.locCamPos,   &cam.position, SHADER_UNIFORM_VEC3);
     if (s_sfrzSh.locCamR >= 0)     SetShaderValue(s_sfrzSh.shader, s_sfrzSh.locCamR,     &camR,         SHADER_UNIFORM_VEC3);
     if (s_sfrzSh.locCamU >= 0)     SetShaderValue(s_sfrzSh.shader, s_sfrzSh.locCamU,     &camU,         SHADER_UNIFORM_VEC3);
@@ -1754,6 +1619,14 @@ void VC_SurfaceFreeze_DrawRefraction(Camera3D cam)
         Vector3 glazeLin = SurfaceFreeze_ToLinearVec3(cfg->glazeTintColor);
         Vector3 rimeLin  = SurfaceFreeze_ToLinearVec3(cfg->rimeFrostColor);
 
+        // A batch flush releases auxiliary sampler bindings. Rebind for each box.
+        if (s_sfrzSh.locIceNoise >= 0) SetShaderValueTexture(s_sfrzSh.shader, s_sfrzSh.locIceNoise, s_sfrzIceTex);
+        if (s_sfrzSh.locSceneTex >= 0) {
+            SetShaderValueTexture(s_sfrzSh.shader, s_sfrzSh.locSceneTex, (hasScene > 0.5f) ? sceneTex : s_sfrzIceTex);
+        }
+        if (s_sfrzSh.locDepthTex >= 0) {
+            SetShaderValueTexture(s_sfrzSh.shader, s_sfrzSh.locDepthTex, (hasDepth > 0.5f) ? depthTex : s_sfrzIceTex);
+        }
         if (s_sfrzSh.locFieldTex >= 0)       SetShaderValueTexture(s_sfrzSh.shader, s_sfrzSh.locFieldTex, fs->tex);
         if (s_sfrzSh.locBoxParams >= 0)      SetShaderValue(s_sfrzSh.shader, s_sfrzSh.locBoxParams,      boxParams,    SHADER_UNIFORM_VEC4);
         if (s_sfrzSh.locTiming >= 0)         SetShaderValue(s_sfrzSh.shader, s_sfrzSh.locTiming,         timing,       SHADER_UNIFORM_VEC4);

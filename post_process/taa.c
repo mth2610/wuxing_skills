@@ -1,6 +1,7 @@
 #include "taa.h"
 #include "scene_targets.h"
 #include "core/gfx_quality.h"
+#include "core/gfx_debug.h"
 #include "rlgl.h"
 #include "raymath.h"
 #include <math.h>
@@ -18,6 +19,7 @@ static int s_locCurrDepthTex = -1, s_locPrevDepthTex = -1, s_locDepthValid = -1,
 static int s_locVelocityTex = -1, s_locFlagsTex = -1, s_locHasVelocity = -1;
 static int s_locHasCameraReproj = -1, s_locInvCurrVP = -1, s_locPrevVP = -1;
 static int s_locCamPos = -1, s_locCamForward = -1, s_locJitterUV = -1;
+static int s_locGfxDebugView = -1;
 
 static int s_width, s_height, s_outWidth, s_outHeight, s_format;
 static int s_writeIdx, s_frameIdx, s_historySamples;
@@ -214,6 +216,7 @@ void TAA_Init(int width, int height)
         s_locCamPos = GetShaderLocation(s_taaShader, "u_camPos");
         s_locCamForward = GetShaderLocation(s_taaShader, "u_camForward");
         s_locJitterUV = GetShaderLocation(s_taaShader, "u_jitterUV");
+        s_locGfxDebugView = GetShaderLocation(s_taaShader, "u_gfxDebugView");
     }
     if (!s_taaShader.id || !s_taaShader.locs || s_locHistoryTex < 0 ||
         s_locTexelSize < 0 || s_locFirstFrame < 0 || s_locHistorySamples < 0) {
@@ -415,6 +418,10 @@ Texture2D TAA_Resolve(Texture2D currHdr)
     if (s_locCamPos >= 0) SetShaderValue(s_taaShader, s_locCamPos, &s_currCamera.position, SHADER_UNIFORM_VEC3);
     if (s_locCamForward >= 0) SetShaderValue(s_taaShader, s_locCamForward, &fwd, SHADER_UNIFORM_VEC3);
     if (s_locJitterUV >= 0) SetShaderValue(s_taaShader, s_locJitterUV, jitterUV, SHADER_UNIFORM_VEC2);
+    if (s_locGfxDebugView >= 0) {
+        int dv = (int)GfxDebug_GetView();
+        SetShaderValue(s_taaShader, s_locGfxDebugView, &dv, SHADER_UNIFORM_INT);
+    }
 
     rlDisableColorBlend();
     rlDisableDepthTest();

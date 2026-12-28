@@ -2033,7 +2033,7 @@ typedef struct
     Shader shader;
     int lightDir, strength, shadowMap, staticMap;
     int sunColor, skyAmbient, groundAmbient, upView;
-    int cloud, worldFromView, debug, night, haze, lamp;
+    int cloud, worldFromView, debug, gfxDebugView, gfxDebugFlags, night, haze, lamp;
     int stoneWeather; // village/batch only: 0 off, <1 fired brick, 1 dressed stone (rock_weathering field)
     int surfaceBounds, streamWave, streamRange, paddyRect, paddyGrid, paddyGridNS;
     int clayGradient, clayColorA, clayColorB;
@@ -2407,5 +2407,9 @@ void MapMist_DrawBillboardFallback(const MapMistSystem *sys, int expectedFullCou
                                    float minSurfaceY, float time, float moonOcclusion,
                                    float (*sampleGroundY)(float x, float z, void *ctx), void *ctx);
 void MapMist_Unload(MapMistSystem *sys);
+
+// Dynamic vegetation TAA motion-vector pass (recorded automatically during visible draws)
+void MapProp_BeginVelocityFrame(void);
+void MapProp_DrawDynamicVelocityPass(Matrix currViewProjNoJitter, Matrix prevViewProjNoJitter);
 
 #endif // MAP_PROPS_H

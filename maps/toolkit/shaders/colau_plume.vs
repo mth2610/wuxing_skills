@@ -51,7 +51,7 @@ void main()
     vec3 rootLocal = tex0.xyz;
     float seed = tex0.w;
 
-    float stemH = max(tex1.x, 1.2);
+    float stemH = max(tex1.x, 0.72);
     float sc = max(tex1.y, 0.4);
     float yaw = tex1.z;
     float cYaw = cos(yaw);
@@ -73,13 +73,13 @@ void main()
     float rad = vertexTexCoord2.y;
     float isStrand = step(0.5, vertexTangent.w);
 
-    // Scale template model coordinates with natural per-stem graceful arch variation
+    // Scale template model coordinates with wide per-stem natural arch variation (upright -> weeping)
     vec3 pModel = vertexPosition * sc;
     float hNorm = clamp(vertexPosition.y / 1.65, 0.0, 1.0);
-    float extraArch = (0.04 + 0.24 * fract(seed * 7.31)) * sc;
+    float extraArch = (-0.06 + 0.34 * fract(seed * 7.31)) * sc;
     pModel.x += hNorm * hNorm * extraArch;
     pModel.y *= (stemH / 1.65);
-    pModel.y -= hNorm * hNorm * extraArch * 0.22;
+    pModel.y -= hNorm * hNorm * max(extraArch, 0.0) * 0.24;
 
     vec3 localPos = RotY(pModel, cYaw, sYaw);
     float yScale = stemH / 1.65;
@@ -146,23 +146,24 @@ void main()
         float spec8 = spec4 * spec4;
         float spec = spec8 * spec8;
 
-        // Albedo: warm champagne-wheat core -> silky ivory-gold plume -> sunlit silver tips
-        vec3 stemCore = vec3(0.62, 0.56, 0.40);
-        vec3 alb = mix(stemCore, instanceTint, smoothstep(0.0, 0.30, u));
-        alb = mix(alb, vec3(1.00, 0.99, 0.95), smoothstep(0.42, 1.0, u) * 0.45);
-        alb *= (0.90 + 0.20 * rd);
+        // Albedo: warm reed-collar core -> meso-varied straw/buff/ivory/silver plume -> delicate sunlit tip
+        vec3 stemCore = vec3(0.58, 0.52, 0.34);
+        vec3 alb = mix(stemCore, instanceTint, smoothstep(0.0, 0.34, u));
+        alb = mix(alb, vec3(0.96, 0.94, 0.89), smoothstep(0.46, 1.0, u) * 0.34);
+        alb *= (0.88 + 0.22 * rd);
 
         // Soft airy volumetric AO (prevents dark murky smudge at plume collar)
         float pu = clamp((vertexPosition.y - 0.95) / 0.70, 0.0, 1.0);
-        float ao = mix(0.58, 1.0, smoothstep(0.0, 0.82, rad)) * mix(0.72, 1.0, smoothstep(0.0, 0.40, pu));
+        float ao = mix(0.62, 1.0, smoothstep(0.0, 0.82, rad)) * mix(0.74, 1.0, smoothstep(0.0, 0.40, pu));
 
-        litColor = alb * (ambShade * 0.92 + SUN * wrap * 1.12) * ao
-            + SUN * alb * backScatter * 1.42 * (0.28 + 0.72 * u) * (0.45 + 0.55 * ao)
-            + SUN * spec * 0.46 * (0.35 + 0.65 * u) * ao;
+        litColor = alb * (ambShade * 0.94 + SUN * wrap * 1.08) * ao
+            + SUN * alb * backScatter * 1.32 * (0.28 + 0.72 * u) * (0.45 + 0.55 * ao)
+            + SUN * spec * 0.40 * (0.35 + 0.65 * u) * ao;
         alFactor = 1.0 - 0.30 * smoothstep(0.74, 1.0, u);
     } else {
-        vec3 alb = mix(vec3(0.28, 0.34, 0.16), vec3(0.64, 0.54, 0.32), h);
-        litColor = alb * (ambShade * 0.85 + SUN * wrap * 0.92);
+        // Distinct olive-bamboo to golden-reed cane stalk so stems anchor plumes cleanly into the grass
+        vec3 alb = mix(vec3(0.34, 0.42, 0.19), vec3(0.74, 0.65, 0.39), h);
+        litColor = alb * (ambShade * 0.96 + SUN * wrap * 0.96);
         alFactor = 1.0;
     }
 

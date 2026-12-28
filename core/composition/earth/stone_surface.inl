@@ -87,10 +87,19 @@ static void EarthStone_EmitFace(Vector3 a, Vector3 b, Vector3 c, float variation
     EarthStone_Vertex(c, n, Vector3Add(c, offset), 0.82f);
 }
 
+static Shader s_earthFractureShader;
+
+static Shader EarthFracture_Shader(void)
+{
+    if (!s_earthFractureShader.id)
+        s_earthFractureShader = ResourceManager_LoadShader("core/shaders/earth_fracture.vs",
+                                                          "core/shaders/earth_fracture.fs");
+    return s_earthFractureShader;
+}
+
 static Shader EarthFracture_Begin(void)
 {
-    Shader shader = ResourceManager_LoadShader("core/shaders/earth_fracture.vs",
-                                                "core/shaders/earth_fracture.fs");
+    Shader shader = EarthFracture_Shader();
     rlDrawRenderBatchActive();
     rlSetTexture(0);
     rlDisableBackfaceCulling();

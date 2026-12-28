@@ -244,6 +244,7 @@ add_executable(wuxing
     core/surface_material.c
     core/gfx_quality.c
     core/gfx_settings.c
+    core/gfx_debug.c
     core/sprite_anim.c
     core/trails/trail_system.c
     core/trails/trail_ribbon.c

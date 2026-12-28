@@ -13,9 +13,9 @@
   "ssgiEnabled": 1,
   "fogQuality": 0,
   "volumetricClouds": 0,
-  "aaMode": 1,
-  "tonemapMode": 2,
+  "aaMode": 2,
+  "tonemapMode": 0,
   "bloomEnabled": 0,
   "dofEnabled": 0,
-  "motionBlurEnabled": 1
+  "motionBlurEnabled": 0
 }

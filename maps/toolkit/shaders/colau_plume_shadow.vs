@@ -38,7 +38,7 @@ void main()
     vec3 rootLocal = tex0.xyz;
     float seed = tex0.w;
 
-    float stemH = max(tex1.x, 1.2);
+    float stemH = max(tex1.x, 0.72);
     float sc = max(tex1.y, 0.4);
     float yaw = tex1.z;
     float cYaw = cos(yaw);
@@ -50,7 +50,11 @@ void main()
     float isStrand = step(0.5, vertexTangent.w);
 
     vec3 pModel = vertexPosition * sc;
+    float hNorm = clamp(vertexPosition.y / 1.65, 0.0, 1.0);
+    float extraArch = (-0.06 + 0.34 * fract(seed * 7.31)) * sc;
+    pModel.x += hNorm * hNorm * extraArch;
     pModel.y *= (stemH / 1.65);
+    pModel.y -= hNorm * hNorm * max(extraArch, 0.0) * 0.24;
 
     vec3 localPos = RotY(pModel, cYaw, sYaw);
     float yScale = stemH / 1.65;

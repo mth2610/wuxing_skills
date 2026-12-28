@@ -168,6 +168,6 @@ void main()
     }
 
     v_macroPatch = macroTrig.x * 0.55 + macroTrig.y * 0.45;
-    v_fadeAlpha = bladeColor.a;
+    v_fadeAlpha = float(u_geometryLod) * 4.0 + float(s_cachedGrassTier);
     gl_Position = mvp * vec4(local, 1.0);
 }

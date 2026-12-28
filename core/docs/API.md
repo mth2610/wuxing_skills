@@ -981,6 +981,9 @@ _Inline helpers / macros only — see header._
 ### `core/composition/visual_composer.h`
 ```c
   void VFX_Compose_PrewarmCombat(void);
+  Shader VFX_Compose_GetEarthCrackFieldShader(void);
+  Shader VFX_Compose_GetEarthCrackParticleShader(void);
+  Shader VFX_Compose_GetEarthFractureShader(void);
   Shader VFX_Compose_GetShockwaveShader(void);
   Shader VFX_Compose_GetShockRingShader(void);
   Shader VFX_Compose_GetSlashShader(void);

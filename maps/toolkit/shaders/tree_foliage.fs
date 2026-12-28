@@ -8,6 +8,7 @@
 #include "maps/toolkit/shaders/map_shadow.glsl"
 #include "environment/shaders/cloud_shadow.glsl"
 #include "environment/shaders/hemisphere_lighting.glsl"
+#include "environment/shaders/aerial_perspective.glsl"
 
 in vec3 fragPosition;
 in vec3 fragNormal;
@@ -31,6 +32,8 @@ uniform vec3 u_viewPos;
 uniform float u_treeSnowAmount;
 uniform float u_iblEnabled;
 uniform vec4  u_iblSH[9];
+uniform int   u_gfxDebugView;
+uniform int   u_gfxDebugFlags;
 
 out vec4 finalColor;
 
@@ -111,8 +114,8 @@ void main()
     float distSq = max(dot(toCam, toCam), 1e-6);
     if (isFoliage) {
         tex = textureGrad(u_treeFoliageAtlas, fragTexCoord, uvDx, uvDy);
-        // Preserve the silhouette as the atlas filters down to its coarser mips.
-        float cutoff = mix(0.40, 0.22, clamp(distSq * (1.0 / 4900.0), 0.0, 1.0));
+        // Alpha-coverage-preserving mipmaps hold silhouette density cleanly across mips.
+        float cutoff = mix(0.38, 0.30, clamp(distSq * (1.0 / 4900.0), 0.0, 1.0));
         if (tex.a < cutoff)
             discard;
     }
@@ -130,8 +133,8 @@ void main()
     if (!gl_FrontFacing) {
         if (isFoliage) {
             // Keep outward canopy-dome normal coherent across thin leaves so overlapping
-            // foliage forms one sculpted 3D crown; lightly attenuate underside bounce.
-            leafBackAtten = 0.88;
+            // foliage forms one sculpted 3D crown; preserve readable underside bounce.
+            leafBackAtten = 0.94;
         } else {
             N = -N;
         }
@@ -149,10 +152,10 @@ void main()
         vec3 organicShift = mix(vec3(0.88, 1.04, 0.96), vec3(1.12, 1.04, 0.80), crownNoise);
         albedo *= mix(vec3(1.0), organicShift, 0.36);
 
-        // Deep 3D Canopy volumetric shell occlusion (cool emerald shadowed interior -> sunlit outer crown).
-        // Lift the interior floor subtly at mountain distances so far groves sit smoothly inside haze.
+        // 3D Canopy volumetric shell occlusion (readable cool-emerald shadowed interior -> sunlit outer crown).
+        // Keep underside canopy bounce open so large trees show layered leaf clusters instead of black blobs.
         float farCoreLift = smoothstep(4900.0, 28900.0, distSq) * 0.14;
-        ao = mix(0.32 + farCoreLift, 1.12, smoothstep(0.05, 0.90, canopyShell)) * leafBackAtten;
+        ao = mix(0.48 + farCoreLift, 1.10, smoothstep(0.05, 0.90, canopyShell)) * leafBackAtten;
 
         // Progressive chlorophyll senescence: lush -> golden amber -> parched russet straw
         if (dryness > 0.02) {
@@ -268,7 +271,7 @@ void main()
         } else if (sssAmt > 0.005 || (isFoliage && sssDistFade > 0.001)) {
             vec3 leafSssTint = mix(albedo * vec3(1.30, 1.28, 0.88), albedo * vec3(1.18, 0.94, 0.62), dryness);
             vec3 sssTint = mix(leafSssTint, vec3(0.68, 0.88, 1.0), snowMask);
-            float leafTransmit = isFoliage ? (max(-ndlRaw, 0.0) * 0.36 * directVis * sssDistFade * (1.0 - dryness * 0.65)) : 0.0;
+            float leafTransmit = isFoliage ? (max(-ndlRaw, 0.0) * 0.44 * directVis * sssDistFade * (1.0 - dryness * 0.65)) : 0.0;
             sss = u_lightColor * sssTint * ((backLit * 0.54 + rimDot * 0.22) * sssAmt * directVis)
                 + albedo * u_lightColor * leafTransmit;
         }
@@ -285,10 +288,10 @@ void main()
             float waxyMask = (1.0 - dryness * 0.72) * (1.0 - snowMask * 0.85) * smoothstep(0.0, 0.35, ndlRaw);
             float spec = specPow * 0.28 + rimDot * 0.20;
             if (individualBlade) {
-                // Broad waxy cuticle lobe across sunlit crown shells, faded before subpixel shimmer.
-                float distanceFade = 1.0 - smoothstep(144.0, 1225.0, distSq);
-                float strength = fragTexCoord.y < 0.5 ? 0.06 : 0.22;
-                spec = h8 * h4 * strength * distanceFade + rimDot * 0.08 * distanceFade;
+                // Broad waxy cuticle lobe across sunlit crown shells, faded early to prevent sky-edge shimmer.
+                float distanceFade = 1.0 - smoothstep(100.0, 784.0, distSq);
+                float strength = fragTexCoord.y < 0.5 ? 0.06 : 0.14;
+                spec = h8 * h4 * strength * distanceFade + rimDot * 0.06 * distanceFade;
             }
             surfaceSpec = u_lightColor * (spec * waxyMask * directVis * (0.42 + 0.58 * canopyShell));
         }
@@ -316,7 +319,10 @@ void main()
         vec3 shIrr = WuxiaPBR_EvalSH9(N, u_iblSH);
         hemi = mix(hemi, max(hemi * 0.68, shIrr), 0.38);
     }
-    vec3 lit = albedo * (hemi + u_lightColor * (ndl * directVis)) * ao + sss + surfaceSpec + sparkle + emberGlow;
+    if ((u_gfxDebugFlags & 1) != 0) ao = 1.0;
+    if (u_gfxDebugView == 17) albedo = vec3(0.5);
+    vec3 effDirectLight = ((u_gfxDebugFlags & 2) != 0) ? vec3(0.0) : u_lightColor;
+    vec3 lit = albedo * (hemi + effDirectLight * (ndl * directVis)) * ao + (((u_gfxDebugFlags & 2) != 0) ? vec3(0.0) : (sss + surfaceSpec + sparkle)) + emberGlow;
 
     if (distSq < 1600.0) {
         if (u_clusteredEnabled > 0.5) {
@@ -331,13 +337,22 @@ void main()
         }
     }
 
-    // Match distant terrain aerial perspective (map_surface.fs) so hillside trees sit inside the
-    // mountain atmosphere instead of reading as dark or bright cutouts against hazy slopes.
-    if (u_aerialHaze.a > 0.001 && distSq > 3600.0) {
+    // Unified 3-layer atmospheric perspective matching terrain & village architecture
+    if (u_aerialHaze.a > 0.001 && distSq > 1156.0 && u_gfxDebugView != 17) {
         float camDist = sqrt(distSq);
-        float air = 1.0 - exp(-max(camDist - 60.0, 0.0) * 0.00185);
-        lit = mix(lit, u_aerialHaze.rgb, air * u_aerialHaze.a);
+        lit = Environment_ApplyAerialPerspective(
+            lit, camDist, fragPosition.y, u_aerialHaze.rgb, u_aerialHaze.a * 0.90, 0.0);
     }
 
+    if (u_gfxDebugView != 0 && u_gfxDebugView != 17 && u_gfxDebugView != 5 && u_gfxDebugView != 16) {
+        if (u_gfxDebugView == 1) lit = vec3(1.0);
+        else if (u_gfxDebugView == 2) lit = albedo;
+        else if (u_gfxDebugView == 3) lit = N * 0.5 + 0.5;
+        else if (u_gfxDebugView == 4) lit = albedo * u_lightColor * (ndl * directVis);
+        else if (u_gfxDebugView == 6) lit = surfaceSpec + sss;
+        else if (u_gfxDebugView == 7) lit = vec3(shadow);
+        else if (u_gfxDebugView == 9) lit = vec3(ao);
+        else if (u_gfxDebugView == 10) lit = vec3(canopyShell, leafRank, isFoliage ? 1.0 : 0.2);
+    }
     finalColor = vec4(lit, 1.0);
 }

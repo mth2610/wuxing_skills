@@ -681,7 +681,7 @@ int MapFlora_GenerateMeadowPlacements(
         float flowAngle = -16.0f + macroSwirl + wave1 * 22.0f + eddy * 14.0f + patchAngleOffset;
 
         float hash = Nature_Hash01((unsigned int)i * 747796405u ^ ((unsigned int)cellX * 19349663u) ^ ((unsigned int)cellZ * 83492791u));
-        clump->rotationDeg = flowAngle + (hash - 0.5f) * 38.0f;
+        clump->rotationDeg = flowAngle + (hash - 0.5f) * 16.0f;
 
         float localHeight = clump->height;
         float localRadius = clump->radius;
@@ -744,21 +744,26 @@ int MapFlora_GenerateMeadowPlacements(
         {
             const MapGrassTier tier = config.grassTierFn(cx, cz, moistureVal, taper, config.grassTierUserData);
             clump->tier = (unsigned char)tier;
-            const float localVar = fminf(1.0f, fmaxf(0.0f, 0.45f * heightNorm + 0.35f * stratum + 0.20f * clumpCore));
+            // Meso-clump correlated height variation (Voronoi patchHash2 + clumpCore) so tufts in
+            // the same 1.5-3m clump share coherent stature instead of per-tuft salt-and-pepper chatter.
+            const float localVar = fminf(1.0f, fmaxf(0.0f, 0.44f * patchHash2 + 0.28f * clumpCore + 0.16f * stratum + 0.12f * heightNorm));
+            const float edgeHeightMul = config.edgeTaperFn ? (0.48f + 0.52f * taper) : 1.0f;
+            const float edgeRadMul = config.edgeTaperFn ? (0.76f + 0.24f * taper) : 1.0f;
+            const float moistMul = config.moistureFn ? (0.86f + 0.24f * moistureVal) : 1.0f;
             if (tier == MAP_GRASS_TIER_SHORT)
             {
-                clump->height = 0.11f + 0.10f * localVar;
-                clump->radius = 0.24f + 0.10f * (0.5f * biome + 0.5f * clumpCore);
+                clump->height = (0.10f + 0.095f * localVar) * edgeHeightMul * moistMul;
+                clump->radius = (0.24f + 0.09f * (0.5f * biome + 0.5f * clumpCore)) * edgeRadMul;
             }
             else if (tier == MAP_GRASS_TIER_TALL)
             {
-                clump->height = 0.64f + 0.30f * localVar;
-                clump->radius = 0.18f + 0.08f * (0.5f * biome + 0.5f * clumpCore);
+                clump->height = (0.56f + 0.28f * localVar) * edgeHeightMul * moistMul;
+                clump->radius = (0.19f + 0.08f * (0.5f * biome + 0.5f * clumpCore)) * edgeRadMul;
             }
             else if (tier == MAP_GRASS_TIER_MEDIUM)
             {
-                clump->height = 0.30f + 0.19f * localVar;
-                clump->radius = 0.21f + 0.09f * (0.5f * biome + 0.5f * clumpCore);
+                clump->height = (0.28f + 0.18f * localVar) * edgeHeightMul * moistMul;
+                clump->radius = (0.22f + 0.09f * (0.5f * biome + 0.5f * clumpCore)) * edgeRadMul;
             }
             if (config.flowerClusters && config.flowerClusterCount > 0 && tier != MAP_GRASS_TIER_SHORT)
             {
@@ -1138,7 +1143,13 @@ MapFloraSystem MapProp_CreateFloraSystem(
             if (placements)
             {
                 unsigned int cRng = 0x6a1f29u;
-                Color baseTint = (style.coLauPlumeTint.a > 0) ? style.coLauPlumeTint : (Color){228, 230, 223, 255};
+                Color baseTint = (style.coLauPlumeTint.a > 0) ? style.coLauPlumeTint : (Color){222, 218, 204, 255};
+                static const Color kReedPalette[4] = {
+                    {224, 202, 158, 255}, // Warm Golden-Straw Wheat
+                    {206, 194, 170, 255}, // Dusty Taupe / Buff Reed
+                    {232, 222, 198, 255}, // Soft Champagne Ivory
+                    {222, 226, 218, 255}, // Sunlit Silver-Mist
+                };
                 int idx = 0;
                 for (int p = 0; p < srcCount && idx < plumeCount; p++)
                 {
@@ -1147,16 +1158,23 @@ MapFloraSystem MapProp_CreateFloraSystem(
                     if (r > density && (srcCount - p) > (plumeCount - idx))
                         continue;
 
-                    Color tint = baseTint;
-                    float tintDice = Nature_Random01(&cRng);
-                    if (tintDice > 0.82f)
-                        tint = (Color){242, 232, 206, 255}; // Warm Champagne Silk
-                    else if (tintDice > 0.58f)
-                        tint = (Color){236, 238, 232, 255}; // Silver-Mist White
+                    // Meso-cluster (~2.4m cell) correlated palette + subtle per-stem variation
+                    // so stems within a tussock harmonize while neighboring stands vary naturally.
+                    const int cx = (int)floorf(mp->position.x * 0.42f);
+                    const int cz = (int)floorf(mp->position.z * 0.42f);
+                    const float mesoVal = Nature_Hash01((unsigned int)((cx * 73856093u) ^ (cz * 19349663u) ^ 0x91E10DA5u));
+                    const float microJitter = (Nature_Random01(&cRng) - 0.5f) * 0.22f;
+                    const float palPos = fminf(0.999f, fmaxf(0.0f, mesoVal + microJitter));
+                    Color palCol = kReedPalette[(int)(palPos * 4.0f)];
+                    Color tint = ColorLerp(baseTint, palCol, 0.78f);
 
-                    // Natural riverbank reed plume height: ~1.38m - 1.80m with fuller feathery volume
-                    float h = 1.38f + 0.42f * Nature_Random01(&cRng);
-                    float sc = 1.06f + 0.34f * (mp->radius / 0.30f);
+                    // Respect authored 3-level Macro/Meso/Micro stem stature (young shoots 0.85m .. proud cores 1.95m)
+                    float h = (mp->height >= 0.75f)
+                        ? fminf(2.05f, mp->height * (0.94f + 0.14f * Nature_Random01(&cRng)))
+                        : (1.12f + 0.72f * Nature_Random01(&cRng));
+                    float stature01 = fminf(1.0f, fmaxf(0.0f, (h - 0.82f) / 1.12f));
+                    float sc = (0.72f + 0.52f * stature01) * (0.88f + 0.24f * (mp->radius / 0.28f));
+                    sc = fminf(1.36f, fmaxf(0.68f, sc));
 
                     placements[idx++] = (MapCoLauPlacement){
                         .position = mp->position,

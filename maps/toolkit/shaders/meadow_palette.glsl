@@ -13,10 +13,10 @@
 //
 // Colour-space note: values are returned unchanged. Whether the caller treats them as linear
 // or display-referred is decided by the consuming shader, not here.
-const vec3  MEADOW_PALETTE_DEEP_MOSS    = vec3(0.072, 0.165, 0.078);
-const vec3  MEADOW_PALETTE_LUSH_CLOVER  = vec3(0.145, 0.285, 0.105);
-const vec3  MEADOW_PALETTE_SUNLIT_GOLD  = vec3(0.295, 0.365, 0.140);
-const vec3  MEADOW_PALETTE_DRY_CREST    = vec3(0.415, 0.365, 0.175);
+const vec3  MEADOW_PALETTE_DEEP_MOSS    = vec3(0.118, 0.205, 0.068);
+const vec3  MEADOW_PALETTE_LUSH_CLOVER  = vec3(0.188, 0.268, 0.088);
+const vec3  MEADOW_PALETTE_SUNLIT_GOLD  = vec3(0.280, 0.318, 0.106);
+const vec3  MEADOW_PALETTE_DRY_CREST    = vec3(0.365, 0.338, 0.128);
 
 const float MEADOW_PALETTE_CLOVER_EDGE0 = 0.14;
 const float MEADOW_PALETTE_CLOVER_EDGE1 = 0.42;
@@ -60,6 +60,6 @@ vec3 MeadowGround(vec3 soil, vec3 canopy, float roots, float colony,
     vec3 matched = canopy * (dot(soil, luma) / max(dot(canopy, luma), 0.001));
     // Subtle mossy under-turf bed AO directly beneath dense foreground tufts
     // so gaps between blades read as shaded meadow thatch instead of bright bare clay.
-    float turfBedAO = mix(1.0, 0.82, clamp(roots * liveTurf, 0.0, 1.0) * (1.0 - farMix * 0.85));
+    float turfBedAO = mix(1.0, 0.76, clamp(roots * liveTurf, 0.0, 1.0) * (1.0 - farMix * 0.85));
     return mix(soil, matched, weight) * turfBedAO;
 }

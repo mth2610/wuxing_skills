@@ -49,6 +49,8 @@ static int s_waterLocScatterCoeff = -1;
 static int s_waterLocCausticsStrength = -1;
 static int s_waterLocCausticsScale = -1;
 static int s_waterLocFoamThreshold = -1;
+static int s_waterLocGfxDebugView = -1;
+static int s_waterLocGfxDebugFlags = -1;
 static int s_waterLocCausticTex = -1;
 static int s_waterLocCameraDepthTex = -1;
 static int s_waterLocSsrTex = -1;
@@ -101,6 +103,11 @@ static const float kNatureWindBendPerMps = 0.10f;
 // Shared interaction field represents grass canopy, not the airborne source.
 static const float kNatureWindSampleHeight = 0.25f;
 static Texture2D s_natureInteractionTexture = {0};
+static Texture2D s_naturePrevInteractionTexture = {0};
+static Color s_naturePrevInteractionPixels[NATURE_INTERACTION_PIXEL_COUNT];
+static Vector2 s_naturePrevInteractionCenter = {0};
+static bool s_naturePrevInteractionReady = false;
+static bool s_naturePrevInteractionUploaded = false;
 static Color s_natureInteractionPixels[NATURE_INTERACTION_PIXEL_COUNT];
 static Color s_natureInteractionScratch[NATURE_INTERACTION_PIXEL_COUNT];
 // Float-backed normalized bend [0..1] prevents high-FPS uint8 truncation snap-back.
@@ -338,6 +345,8 @@ typedef struct
     int seismicOriginDir;
     int seismicParams;
     int seismicProfile;
+    int gfxDebugView;
+    int gfxDebugFlags;
 
     // Trạng thái đã upload gần nhất trên shader này để tránh gọi lại SetShaderValue dư thừa
     unsigned int lastVisibleFrameId;
@@ -394,6 +403,8 @@ static NatureShaderLocs *Nature_GetCachedLocsMutable(Shader shader)
     locs->sssParams = GetShaderLocation(shader, "u_sssParams");
     locs->useTexture = GetShaderLocation(shader, "u_useTexture");
     locs->alphaCutoff = GetShaderLocation(shader, "u_alphaCutoff");
+    locs->gfxDebugView = GetShaderLocation(shader, "u_gfxDebugView");
+    locs->gfxDebugFlags = GetShaderLocation(shader, "u_gfxDebugFlags");
     locs->alphaCoverage = GetShaderLocation(shader, "u_alphaCoverage");
     locs->grassTipSoftening = GetShaderLocation(shader, "u_grassTipSoftening");
     locs->interactionEnabled = GetShaderLocation(shader, "u_interactionEnabled");
@@ -823,6 +834,20 @@ static void Nature_InitInteraction(void)
         SetTextureFilter(s_natureInteractionTexture, TEXTURE_FILTER_BILINEAR);
         SetTextureWrap(s_natureInteractionTexture, TEXTURE_WRAP_CLAMP);
     }
+    memcpy(s_naturePrevInteractionPixels, s_natureInteractionPixels, sizeof(s_natureInteractionPixels));
+    Image prevImg = {.data = s_naturePrevInteractionPixels,
+                     .width = NATURE_INTERACTION_RESOLUTION,
+                     .height = NATURE_INTERACTION_RESOLUTION, .mipmaps = 1,
+                     .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+    s_naturePrevInteractionTexture = LoadTextureFromImage(prevImg);
+    s_naturePrevInteractionReady = (s_naturePrevInteractionTexture.id != 0);
+    s_naturePrevInteractionUploaded = false;
+    s_naturePrevInteractionCenter = s_natureInteractionCenter;
+    if (s_naturePrevInteractionReady)
+    {
+        SetTextureFilter(s_naturePrevInteractionTexture, TEXTURE_FILTER_BILINEAR);
+        SetTextureWrap(s_naturePrevInteractionTexture, TEXTURE_WRAP_CLAMP);
+    }
 }
 
 // Fast row-wise 2D grid scroll for float arrays (fills uncovered margins with fillVal)
@@ -919,7 +944,7 @@ static void Nature_ScrollAndDecayInteraction(Vector2 newCenter, float dt)
     if (!isfinite(newCenter.x) || !isfinite(newCenter.y)) return;
     const int shiftX = Nature_SafeGridShift(newCenter.x, s_natureInteractionCenter.x, invCellSize);
     const int shiftY = Nature_SafeGridShift(newCenter.y, s_natureInteractionCenter.y, invCellSize);
-    const float decay = (dt > 0.0f) ? expf(-dt * 2.15f) : 1.0f;
+    const float decay = (dt > 0.0f) ? expf(-dt * 1.45f) : 1.0f; // Smooth ~0.8s grass rebound after parting
     const float kClearThreshold = 1.5f / 255.0f;
     const Color empty = Nature_EmptyInteractionPixel();
 
@@ -1119,6 +1144,20 @@ void MapProp_BeginNatureInteraction(Vector3 focus, float dt)
     if (!s_natureInteractionReady)
         return;
 
+    // Snapshot previous frame's interaction field for TAA vegetation motion vectors
+    // before scrolling/decaying the live buffer.
+    if (s_naturePrevInteractionReady)
+    {
+        s_naturePrevInteractionCenter = s_natureInteractionCenter;
+        if (!s_naturePrevInteractionUploaded ||
+            memcmp(s_naturePrevInteractionPixels, s_natureInteractionPixels, sizeof(s_natureInteractionPixels)) != 0)
+        {
+            memcpy(s_naturePrevInteractionPixels, s_natureInteractionPixels, sizeof(s_natureInteractionPixels));
+            UpdateTexture(s_naturePrevInteractionTexture, s_naturePrevInteractionPixels);
+            s_naturePrevInteractionUploaded = true;
+        }
+    }
+
     const float cellSize = kNatureInteractionWorldSize / NATURE_INTERACTION_RESOLUTION;
     const float invCellSize = (float)NATURE_INTERACTION_RESOLUTION / kNatureInteractionWorldSize;
     const Vector2 snappedCenter = {
@@ -1168,6 +1207,25 @@ void MapProp_AddNatureInteractor(Vector3 position, float radius, float strength)
         return;
     s_natureInteractorAddedThisFrame = true;
 
+    static Vector2 s_lastInteractorXZ = {0};
+    static bool s_hasLastInteractorXZ = false;
+    Vector2 velDir = {0.0f, 0.0f};
+    float velWeight = 0.0f;
+    if (s_hasLastInteractorXZ)
+    {
+        const float mdx = position.x - s_lastInteractorXZ.x;
+        const float mdz = position.z - s_lastInteractorXZ.y;
+        const float mDist = hypotf(mdx, mdz);
+        if (mDist > 0.015f && mDist < 4.0f)
+        {
+            velDir.x = mdx / mDist;
+            velDir.y = mdz / mDist;
+            velWeight = fminf(0.55f, mDist * 3.5f);
+        }
+    }
+    s_lastInteractorXZ = (Vector2){position.x, position.z};
+    s_hasLastInteractorXZ = true;
+
     const float radiusSq = radius * radius;
     const float invRadius = 1.0f / radius;
     const float strengthNorm = fminf(strength * (1.0f / kNatureInteractionMaxBend), 1.0f);
@@ -1201,8 +1259,13 @@ void MapProp_AddNatureInteractor(Vector3 position, float radius, float strength)
             s_natureInteractionBend[idx] = bend;
             Color *pixel = &s_natureInteractionPixels[idx];
             const float inverseDistance = (distance > 0.0001f) ? (1.0f / distance) : 0.0f;
-            pixel->r = (unsigned char)((dx * inverseDistance * 0.5f + 0.5f) * 255.0f + 0.5f);
-            pixel->g = (unsigned char)((dz * inverseDistance * 0.5f + 0.5f) * 255.0f + 0.5f);
+            // Blend radial parting with character travel direction so grass sweeps naturally along strides
+            float pushX = dx * inverseDistance + velDir.x * velWeight;
+            float pushZ = dz * inverseDistance + velDir.y * velWeight;
+            const float pLen = hypotf(pushX, pushZ);
+            if (pLen > 0.0001f) { pushX /= pLen; pushZ /= pLen; }
+            pixel->r = (unsigned char)((pushX * 0.5f + 0.5f) * 255.0f + 0.5f);
+            pixel->g = (unsigned char)((pushZ * 0.5f + 0.5f) * 255.0f + 0.5f);
             pixel->b = encodedBend;
             pixel->a = 255;
 
@@ -1800,7 +1863,12 @@ void MapProp_ClearNatureInteraction(void)
     }
     if (s_natureInteractionReady)
         UnloadTexture(s_natureInteractionTexture);
+    if (s_naturePrevInteractionReady)
+        UnloadTexture(s_naturePrevInteractionTexture);
     s_natureInteractionTexture = (Texture2D){0};
+    s_naturePrevInteractionTexture = (Texture2D){0};
+    s_naturePrevInteractionReady = false;
+    s_naturePrevInteractionUploaded = false;
     s_natureInteractionUploadValid = false;
     s_natureInteractionDirty = false;
     s_natureInteractionScrolled = false;
@@ -2219,6 +2287,8 @@ static Shader Water_GetShader(void)
         s_waterLocCausticsStrength = GetShaderLocation(s_waterShader, "u_causticsStrength");
         s_waterLocCausticsScale = GetShaderLocation(s_waterShader, "u_causticsScale");
         s_waterLocFoamThreshold = GetShaderLocation(s_waterShader, "u_foamThreshold");
+        s_waterLocGfxDebugView = GetShaderLocation(s_waterShader, "u_gfxDebugView");
+        s_waterLocGfxDebugFlags = GetShaderLocation(s_waterShader, "u_gfxDebugFlags");
         s_waterLocCausticTex = GetShaderLocation(s_waterShader, "u_causticTex");
         s_waterLocCameraDepthTex = GetShaderLocation(s_waterShader, "u_cameraDepthTex");
         s_waterLocSsrTex = GetShaderLocation(s_waterShader, "u_ssrTex");
@@ -2708,9 +2778,26 @@ static void Nature_UpdateShader(Shader shader, float time, Vector2 windDirection
         }
     }
 
+    if (GfxDebug_Get()->freezeWind)
+    {
+        time = 0.0f;
+        windStrength = 0.0f;
+    }
+
     if (firstUploadThisFrame)
     {
         locs->lastVisibleFrameId = s_natureRenderFrameId;
+
+        if (locs->gfxDebugView >= 0)
+        {
+            int dv = (int)GfxDebug_GetView();
+            SetShaderValue(shader, locs->gfxDebugView, &dv, SHADER_UNIFORM_INT);
+        }
+        if (locs->gfxDebugFlags >= 0)
+        {
+            int df = (int)GfxDebug_GetShaderFlags();
+            SetShaderValue(shader, locs->gfxDebugFlags, &df, SHADER_UNIFORM_INT);
+        }
 
         Environment_BindCloudShadowShader(shader);
         if (locs->time >= 0)
@@ -2976,7 +3063,112 @@ static float Nature_CasterSeismicAmplitude(void)
     return (profile.w > 0.5f && params.z > 0.0001f) ? params.z : 0.0f;
 }
 
+// ============================================================================
+// DYNAMIC VEGETATION VELOCITY PASS QUEUE (TAA Motion Vectors)
+// ============================================================================
+#define NATURE_VEL_MAX_MEADOWS 8
+#define NATURE_VEL_MAX_COLAU   8
+#define NATURE_VEL_TIME_SLOTS  16
+
+typedef struct
+{
+    MapMeadowSurface *meadow;
+    Vector3 worldOffset;
+    float time;
+    float prevTime;
+    Vector2 windDirection;
+    float windStrength;
+    Vector4 tuftBands;
+    Vector2 fadeRange;
+    Vector3 camPos;
+    bool bandBatched;
+    bool compactNow;
+} NatureVelMeadowEntry;
+
+typedef struct
+{
+    MapCoLauField *fields;
+    int fieldCount;
+    Vector3 worldOffset;
+    float time;
+    float prevTime;
+    Vector2 windDirection;
+    float windStrength;
+} NatureVelCoLauEntry;
+
+typedef struct
+{
+    const void *key;
+    float lastTime;
+    unsigned int lastFrame;
+} NatureVelTimeSlot;
+
+static NatureVelMeadowEntry s_velMeadowQueue[NATURE_VEL_MAX_MEADOWS];
+static int s_velMeadowCount = 0;
+static NatureVelCoLauEntry s_velCoLauQueue[NATURE_VEL_MAX_COLAU];
+static int s_velCoLauCount = 0;
+static NatureVelTimeSlot s_velTimeSlots[NATURE_VEL_TIME_SLOTS];
+static unsigned int s_velFrameSerial = 1;
+
+static float Nature_ResolveVelPrevTime(const void *key, float currTime)
+{
+    if (!key || !isfinite(currTime))
+        return currTime;
+    if (GfxDebug_Get()->freezeWind)
+        return currTime;
+    int freeSlot = -1;
+    for (int i = 0; i < NATURE_VEL_TIME_SLOTS; ++i)
+    {
+        if (s_velTimeSlots[i].key == key)
+        {
+            float prev = s_velTimeSlots[i].lastTime;
+            float dt = currTime - prev;
+            s_velTimeSlots[i].lastTime = currTime;
+            s_velTimeSlots[i].lastFrame = s_velFrameSerial;
+            if (!isfinite(prev) || dt < 0.0f || dt > 0.5f)
+                return currTime;
+            return prev;
+        }
+        if (freeSlot < 0 && s_velTimeSlots[i].key == NULL)
+            freeSlot = i;
+    }
+    int slot = (freeSlot >= 0) ? freeSlot : 0;
+    if (freeSlot < 0)
+    {
+        unsigned int oldest = s_velTimeSlots[0].lastFrame;
+        for (int i = 1; i < NATURE_VEL_TIME_SLOTS; ++i)
+        {
+            if (s_velTimeSlots[i].lastFrame < oldest)
+            {
+                oldest = s_velTimeSlots[i].lastFrame;
+                slot = i;
+            }
+        }
+    }
+    s_velTimeSlots[slot].key = key;
+    s_velTimeSlots[slot].lastTime = currTime;
+    s_velTimeSlots[slot].lastFrame = s_velFrameSerial;
+    return currTime;
+}
+
+void MapProp_BeginVelocityFrame(void)
+{
+    s_velMeadowCount = 0;
+    s_velCoLauCount = 0;
+    s_velFrameSerial++;
+    if (s_velFrameSerial == 0)
+        s_velFrameSerial = 1;
+}
+
 #include "maps/toolkit/map_props_meadow.inl"
 #include "maps/toolkit/map_props_flowers.inl"
 #include "maps/toolkit/map_props_colau.inl"
 #include "maps/toolkit/map_props_water.inl"
+
+void MapProp_DrawDynamicVelocityPass(Matrix currViewProjNoJitter, Matrix prevViewProjNoJitter)
+{
+    for (int i = 0; i < s_velMeadowCount; ++i)
+        NatureParametric_DrawVelocity(&s_velMeadowQueue[i], currViewProjNoJitter, prevViewProjNoJitter);
+    for (int i = 0; i < s_velCoLauCount; ++i)
+        CoLau_DrawVelocity(&s_velCoLauQueue[i], currViewProjNoJitter, prevViewProjNoJitter);
+}

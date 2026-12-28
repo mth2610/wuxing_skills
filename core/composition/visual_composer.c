@@ -124,8 +124,24 @@ void VFX_Compose_PrewarmCombat(void)
     Shockwave_InitShader();
     VFXSlash_EnsureShader();
     GuidingWind_InitResources();
+    EarthFracture_Shader();
+    EarthCrack_EnsureGpuResources();
+    // A normal recast overlaps the previous field's hold/fade.
+    if (s_ecFieldSh.shader.id && s_earthCrackNoiseTex.id) {
+        EarthCrack_EnsureFieldTex(0);
+        EarthCrack_EnsureFieldTex(1);
+    }
+    SurfaceFreeze_EnsureGpuResources();
+    if (s_sfrzSh.shader.id && s_sfrzIceTex.id) {
+        SurfaceFreeze_EnsureFieldTex(0);
+        SurfaceFreeze_EnsureFieldTex(1);
+    }
 }
 
+Shader VFX_Compose_GetSurfaceFreezeShader(void) { return s_sfrzSh.shader; }
+Shader VFX_Compose_GetEarthCrackFieldShader(void) { return s_ecFieldSh.shader; }
+Shader VFX_Compose_GetEarthCrackParticleShader(void) { return s_ecPartSh.shader; }
+Shader VFX_Compose_GetEarthFractureShader(void) { return s_earthFractureShader; }
 Shader VFX_Compose_GetShockwaveShader(void) { return s_shockwaveDisc.shader; }
 Shader VFX_Compose_GetShockRingShader(void) { return VFX_Compose_GetShockwaveShader(); }
 Shader VFX_Compose_GetSlashShader(void) { return s_slashShader; }
@@ -442,6 +458,20 @@ void VFX_Compose_UnloadRefraction(void)
 {
     VC_VolumetricEnergyBurst_Unload();
     VC_RaymarchShockwave_Unload();
+    // ResourceManager owns the immutable noise textures and programs.
+    VFX_SurfaceFreeze_KillAll();
+    for (int i = 0; i < VC_SF_FIELD_SLOTS; ++i) {
+        SurfaceFreezeFieldSlot *slot = &s_sfrzFields[i];
+        if (slot->tex.id) UnloadTexture(slot->tex);
+        slot->tex = (Texture2D){0};
+        slot->texReady = false;
+    }
+    for (int i = 0; i < VC_EARTH_CRACK_FIELD_SLOTS; ++i) {
+        EarthCrackFieldSlot *slot = &s_earthCrackFields[i];
+        if (slot->tex.id) UnloadTexture(slot->tex);
+        slot->tex = (Texture2D){0};
+        slot->texReady = false;
+    }
 }
 
 /* Screen-space VFX producers that must submit their particle streams before the

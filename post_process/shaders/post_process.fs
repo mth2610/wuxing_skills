@@ -58,6 +58,7 @@ uniform float u_gtaoEnabled;
 uniform float u_gtaoStrength;
 uniform vec3  u_gtaoTint;      // Multi-bounce occlusion tint (0 = legacy neutral black)
 uniform float u_writeLumaAlpha; // 1.0 when feeding FXAA ldrTex, 0.0 when writing swapchain directly
+uniform int   u_gfxDebugView;
 
 out vec4 finalColor;
 
@@ -134,11 +135,13 @@ vec3 AgX_Tonemap(vec3 val) {
         -0.0980208811401368,  1.15190312990417,   -0.0980434501171241,
         -0.0990297440797205, -0.0989611768448433,  1.15107367264116
     );
-    vec3 v = max(agxMat * max(val, vec3(0.0)), vec3(1e-6));
+    // Calibrate exposure and display curve for UNORM display-referred swapchain
+    // (avoid double-gamma pow(2.2) shadow crush while keeping AgX pastel roll-off).
+    vec3 v = max(agxMat * max(val * 1.35, vec3(0.0)), vec3(1e-6));
     v = clamp((log2(v) - (-12.47393)) / (4.026069 - (-12.47393)), 0.0, 1.0);
     v = AgX_DefaultContrastApprox(v);
     v = clamp(agxMatInv * v, 0.0, 1.0);
-    return pow(v, vec3(2.2));
+    return pow(v, vec3(1.72));
 }
 
 // AAA Phase 7 — ACES 2.0 Inspired Hue-Preserving Filmic Curve (soft highlight desaturation)
@@ -153,32 +156,33 @@ vec3 ACES2_Tonemap(vec3 x) {
         -0.53108,  1.10813, -0.07276,
         -0.07367, -0.00605,  1.07602
     );
-    vec3 v = max(rrtMat * max(x, vec3(0.0)), vec3(0.0));
+    // Stephen Hill RRT+ODT fit outputs linear display light; calibrate mid-grey (1.88x)
+    // and display transfer (0.96) for crisp contrast and rich saturation on UNORM swapchain.
+    vec3 v = max(rrtMat * max(x * 1.88, vec3(0.0)), vec3(0.0));
     vec3 a = v * (v + 0.0245786) - 0.000090537;
     vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
-    vec3 mapped = odtMat * (a / max(b, vec3(1e-5)));
-    return clamp(mapped, 0.0, 1.0);
+    vec3 mapped = clamp(odtMat * (a / max(b, vec3(1e-5))), 0.0, 1.0);
+    return pow(mapped, vec3(0.96));
 }
 
 vec3 toneMapScene(vec3 x) {
     x = max(x, vec3(0.0));
-    if (u_tonemapMode == 1) return AgX_Tonemap(x);
-    if (u_tonemapMode == 2) return ACES2_Tonemap(x);
-    // A common scale rolls off bright clouds and water before ACES. Anchor
-    // the shoulder above diffuse white and leave saturated spell energy alone.
+    // Apply highlight roll-off and shadow toe recovery consistently BEFORE
+    // selecting the tone curve so ACES, AgX and ACES 2.0 all preserve shadow detail.
     if (u_highlightProtection > 0.0) {
         float p = Peak(x);
         float neutral = smoothstep(0.55, 0.88, min(x.r, min(x.g, x.b)) / max(p, 1e-5));
         float excess = max(p - 1.0, 0.0);
         float rolled = 1.0 + excess / (1.0 + 0.45 * u_highlightProtection * neutral * excess);
         x *= rolled / max(p, 1.0);
-        // Open the filmic toe for shaded surfaces while preserving black,
-        // RGB ratios and authored midtones. Fade the gain out before white.
-        float toeInput = p / 0.14;
-        float toe = 0.45 * u_highlightProtection * (1.0 - smoothstep(0.16, 0.48, p))
+        // Open the filmic toe for deep shaded cavities while preserving crisp midtone contrast.
+        float toeInput = p / 0.10;
+        float toe = 0.28 * u_highlightProtection * (1.0 - smoothstep(0.10, 0.32, p))
                   / (1.0 + toeInput * toeInput);
         x *= 1.0 + toe;
     }
+    if (u_tonemapMode == 1) return AgX_Tonemap(x);
+    if (u_tonemapMode == 2) return ACES2_Tonemap(x);
     vec3 perChannel = acesFilmic(x);
     if (u_hueRestore <= 0.0) return perChannel;
 
@@ -270,11 +274,13 @@ void main() {
             float lobe = max(-hitMin, hitMax);
 
             float sharp = clamp(u_rcasSharpness, 0.0, 1.0);
-            float edgeDamp = 1.0 - 0.86 * smoothstep(0.12, 0.34, mx4 - mn4);
+            // Dampen high-frequency micro-contrast (grass blades, fine bamboo) so RCAS sharpens
+            // broad architectural/rock edges instead of boosting sub-pixel foliage noise.
+            float edgeDamp = 1.0 - 0.90 * smoothstep(0.06, 0.24, mx4 - mn4);
             // Reuse perceptual luma peak (luma 1.35 -> 0.73, luma 3.0 -> 0.857) instead of 5 RGB Peak() calls.
             float hdrDamp = 1.0 - smoothstep(0.73, 0.86, max(mx4, pc));
             float darkDamp = smoothstep(0.03, 0.10, pc);
-            lobe = clamp(lobe, -0.110 * sharp * edgeDamp * hdrDamp * darkDamp, 0.0);
+            lobe = clamp(lobe, -0.095 * sharp * edgeDamp * hdrDamp * darkDamp, 0.0);
 
             float pOut = clamp((pc + lobe * (pn + ps + pe + pw)) / max(1.0 + 4.0 * lobe, 0.30), 0.0, 0.995);
             float lOut = (0.5 * pOut) / max(1.0 - pOut, 1e-4);
@@ -305,12 +311,22 @@ void main() {
     }
     sceneCol = SafeHDR(sceneCol);
 
-    // 1c. GTAO: a linear interpolation between unoccluded and tinted
-    // occlusion. Do not apply (1-AO) twice in the tinted branch.
+    // Debug view: raw GTAO visibility buffer (mode 9) when GTAO is active
+    if (u_gfxDebugView == 9 && u_gtaoEnabled > 0.5) {
+        float aoDbg = clamp(SafeFloat(textureLod(u_gtaoTex, uv, 0.0).r, 1.0), 0.0, 1.0);
+        finalColor = vec4(vec3(aoDbg), 1.0);
+        return;
+    }
+
+    // 1c. GTAO: ambient-biased multi-bounce occlusion. Attenuate on strongly sunlit
+    // surfaces so GTAO does not darken direct sunlight or crush fine foliage tufts.
     if (u_gtaoEnabled > 0.5 && u_gtaoStrength > 0.0001) {
         float ao = clamp(SafeFloat(textureLod(u_gtaoTex, uv, 0.0).r, 1.0), 0.0, 1.0);
-        float occ = (1.0 - ao) * clamp(u_gtaoStrength, 0.0, 1.0);
-        sceneCol *= mix(vec3(1.0), clamp(u_gtaoTint, 0.0, 1.0), occ);
+        float sceneLuma = dot(sceneCol, LUMA_COEFF);
+        float ambientBias = 1.0 - 0.58 * smoothstep(0.16, 0.68, sceneLuma);
+        float occ = (1.0 - ao) * clamp(u_gtaoStrength, 0.0, 1.0) * ambientBias;
+        vec3 bounceTint = mix(vec3(0.28, 0.30, 0.28), clamp(u_gtaoTint, 0.0, 1.0), 0.85);
+        sceneCol *= mix(vec3(1.0), bounceTint, occ);
     }
 
     // Bright pass and composite must share the same exposure range. Keep

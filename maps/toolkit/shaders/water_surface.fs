@@ -107,6 +107,8 @@ uniform vec4 u_obstacle8;
 uniform vec4 u_obstacle9;
 uniform vec4 u_obstacle10;
 uniform vec4 u_obstacle11;
+uniform int  u_gfxDebugView;
+uniform int  u_gfxDebugFlags;
 
 out vec4 finalColor;
 
@@ -318,53 +320,53 @@ void main()
         }
         waveFacet = clamp(oceanSurfCrest * 0.65, 0.0, 1.0);
     } else {
-        // Pre-normalized wave train directions (zero normalize() calls)
-        vec2 d0 = normFlowDir * 0.9805807 + perpFlow * 0.1961161;
-        vec2 d1 = normFlowDir * 0.9805807 - perpFlow * 0.1961161;
-        vec2 warp = vec2(sin(fragWorldXZ.y * 0.45 + t * 0.55), cos(fragWorldXZ.x * 0.45 - t * 0.45)) * 0.35;
+        // 3 multi-directional frequency octaves (broad slow swell, angled mid chop, distance-faded capillary ripple)
+        // breaking up repetitive parallel stripes so the river reads as liquid glass instead of a tiled surface.
+        vec2 d0 = normFlowDir * 0.9135455 + perpFlow * 0.4067366; // +24 deg broad swell
+        vec2 d1 = normFlowDir * 0.8290376 - perpFlow * 0.5591929; // -34 deg cross mid-wave
+        vec2 warp = vec2(sin(fragWorldXZ.y * 0.28 + t * 0.36), cos(fragWorldXZ.x * 0.26 - t * 0.31)) * 0.55;
         vec2 pw = fragWorldXZ + warp;
 
         if (distSq < 900.0) {
-            vec2 d2 = normFlowDir * 0.9955424 + perpFlow * 0.0943145;
-            vec2 d3 = normFlowDir * 0.9955424 - perpFlow * 0.0943145;
-            vec4 pWave = vec4(
-                dot(pw, d0) * (u_waveScale * 1.1) - t * 2.8,
-                dot(pw, d1) * (u_waveScale * 1.6) - t * 3.5,
-                dot(pw, d2) * (u_waveScale * 2.2) - t * 4.4,
-                dot(pw, d3) * (u_waveScale * 2.9) - t * 5.4
+            vec2 d2 = normFlowDir * 0.5591929 + perpFlow * 0.8290376; // +56 deg angled fine ripple
+            float fineFade = 1.0 - smoothstep(144.0, 625.0, distSq);
+            vec3 pWave = vec3(
+                dot(pw, d0) * (u_waveScale * 0.62) - t * 1.45,
+                dot(pw, d1) * (u_waveScale * 1.28) - t * 2.35,
+                dot(pw, d2) * (u_waveScale * 2.15) - t * 3.40
             );
-            vec4 cosP = cos(pWave);
-            vec4 sinP = sin(pWave);
-            waveFacet = dot(sinP, vec4(0.42, 0.30, 0.18, 0.10));
-            slope = (d0 * (cosP.x * 0.38) + d1 * (cosP.y * 0.32) + d2 * (cosP.z * 0.18) + d3 * (cosP.w * 0.12))
-                  * (u_waveScale * u_waveHeight * 1.45 * shoreFade);
+            vec3 cosP = cos(pWave);
+            vec3 sinP = sin(pWave);
+            waveFacet = sinP.x * 0.50 + sinP.y * 0.34 + sinP.z * (0.16 * fineFade);
+            slope = (d0 * (cosP.x * 0.34) + d1 * (cosP.y * 0.30) + d2 * (cosP.z * 0.16 * fineFade))
+                  * (u_waveScale * u_waveHeight * 1.25 * shoreFade);
         } else {
             vec2 pWave = vec2(
-                dot(pw, d0) * (u_waveScale * 1.1) - t * 2.8,
-                dot(pw, d1) * (u_waveScale * 1.6) - t * 3.5
+                dot(pw, d0) * (u_waveScale * 0.62) - t * 1.45,
+                dot(pw, d1) * (u_waveScale * 1.28) - t * 2.35
             );
             vec2 cosP = cos(pWave);
             vec2 sinP = sin(pWave);
-            waveFacet = dot(sinP, vec2(0.58, 0.42));
-            slope = (d0 * (cosP.x * 0.52) + d1 * (cosP.y * 0.44))
-                  * (u_waveScale * u_waveHeight * 1.45 * shoreFade);
+            waveFacet = dot(sinP, vec2(0.60, 0.40));
+            slope = (d0 * (cosP.x * 0.42) + d1 * (cosP.y * 0.36))
+                  * (u_waveScale * u_waveHeight * 1.15 * shoreFade);
         }
 
-        if (distSq < 900.0 && (u_detailStrength * shoreFade * detailDistFade) >= 0.015) {
+        if (distSq < 625.0 && (u_detailStrength * shoreFade * detailDistFade) >= 0.010) {
             const vec2 eps = vec2(0.065, 0.0);
-            float detScale = u_detailScale * 0.72;
+            float detScale = u_detailScale * 0.62;
             vec2 detDx0 = xzDx * detScale;
             vec2 detDy0 = xzDy * detScale;
             vec2 detailSlope;
 
             if (effFlowLenSq > 0.000025) {
-                float flowProgress = mod(u_time, 3600.0) * 0.48;
+                float flowProgress = mod(u_time, 3600.0) * 0.38;
                 float phase0 = fract(flowProgress);
                 float phase1 = fract(flowProgress + 0.5);
                 float flowWeight = abs(2.0 * phase0 - 1.0);
 
                 vec2 baseUV = fragWorldXZ * detScale;
-                vec2 flowAdvect = flowVel * 1.45;
+                vec2 flowAdvect = flowVel * 1.25;
                 vec2 uv0 = baseUV - flowAdvect * phase0;
                 float n0 = textureGrad(texture0, uv0, detDx0, detDy0).r;
                 vec2 s0 = vec2(textureGrad(texture0, uv0 + eps.xy, detDx0, detDy0).r,
@@ -385,7 +387,8 @@ void main()
                 detailSlope = vec2(textureGrad(texture0, detailUv0 + eps.xy, detDx0, detDy0).r,
                                    textureGrad(texture0, detailUv0 + eps.yx, detDx0, detDy0).r) - d0_val;
             }
-            slope += detailSlope * (u_detailStrength * 0.45 * shoreFade * detailDistFade);
+            float nearDetFade = 1.0 - smoothstep(100.0, 625.0, distSq);
+            slope += detailSlope * (u_detailStrength * 0.24 * shoreFade * detailDistFade * nearDetFade);
         }
     }
 
@@ -533,6 +536,10 @@ void main()
     slope += interactSlope * shoreFade;
     float slopeLenSq = dot(slope, slope);
     vec3 normal = vec3(-slope.x, 1.0, -slope.y) * inversesqrt(1.0 + slopeLenSq);
+    if ((u_gfxDebugFlags & 4) != 0) {
+        normal = vec3(0.0, 1.0, 0.0);
+        slopeLenSq = 0.0;
+    }
 
     // ── 2. DEPTH & BATHYMETRY ESTIMATION ─────────────────────────────────────
     float waterDepth = 0.0;
@@ -609,24 +616,24 @@ void main()
     vec3 absorptionCoeff = max(u_absorption, vec3(0.52, 0.18, 0.10));
     vec3 transmittance = exp(-absorptionCoeff * opticalPath);
 
-    // ── 4. WATER CAUSTICS (Refracted Dual-Layer Photon Focusing) ─────────────
-    float depthFadeCaustic = smoothstep(0.008, 0.12, waterDepth) * (1.0 - smoothstep(0.95, 1.70, waterDepth) * 0.55);
+    // ── 4. WATER CAUSTICS (Strictly Shallow Refracted Photon Focusing) ───────
+    float depthFadeCaustic = smoothstep(0.012, 0.14, waterDepth) * (1.0 - smoothstep(0.42, 0.88, waterDepth));
     vec3 causticLight = vec3(0.0);
     float inlandCausticWeight = 1.0 - surfWeight;
-    if (inlandCausticWeight > 0.001 && distSq < 400.0 && depthFadeCaustic * u_causticsStrength > 0.001) {
+    if (inlandCausticWeight > 0.001 && distSq < 324.0 && depthFadeCaustic * u_causticsStrength > 0.001) {
         vec2 causticRefract = normal.xz * clamp(waterDepth * 0.25, 0.015, 0.18);
-        vec2 causticBase = fragWorldXZ + causticRefract - normFlowDir * (t * 0.45);
-        float cScale0 = u_causticsScale * 0.32;
-        float cScale1 = u_causticsScale * 0.45;
-        vec2 causticUv0 = causticBase * cScale0 + fract(vec2(t * 0.025, t * 0.018));
-        vec2 causticUv1 = causticBase * cScale1 + fract(vec2(-t * 0.020, t * 0.032)) + vec2(2.3, 3.7);
+        vec2 causticBase = fragWorldXZ + causticRefract - normFlowDir * (t * 0.42);
+        float cScale0 = u_causticsScale * 0.30;
+        float cScale1 = u_causticsScale * 0.43;
+        vec2 causticUv0 = causticBase * cScale0 + fract(vec2(t * 0.022, t * 0.016));
+        vec2 causticUv1 = causticBase * cScale1 + fract(vec2(-t * 0.018, t * 0.028)) + vec2(2.3, 3.7);
         float c0 = textureGrad(u_causticTex, causticUv0, xzDx * cScale0, xzDy * cScale0).r;
         float c1 = textureGrad(u_causticTex, causticUv1, xzDx * cScale1, xzDy * cScale1).r;
         float causticMin = min(c0, c1) * 2.2;
         float causticWave = causticMin * sqrt(max(causticMin, 0.0));
 
-        float causticIntensity = smoothstep(0.40, 0.82, causticWave) *
-                                 u_causticsStrength * 0.34 * depthFadeCaustic * inlandCausticWeight;
+        float causticIntensity = smoothstep(0.44, 0.84, causticWave) *
+                                 u_causticsStrength * 0.22 * depthFadeCaustic * inlandCausticWeight;
         causticLight = effectiveLight * (causticIntensity * transmittance);
     }
 
@@ -657,15 +664,15 @@ void main()
     float daySkyScale = clamp(dot(u_ambientColor, vec3(0.3333)) * 2.4, 0.14, 1.0);
     float nightBlend = clamp(u_nightFactor, 0.0, 1.0);
 
-    vec3 inlandZenith = mix(vec3(0.16, 0.38, 0.66) * daySkyScale, u_ambientColor * 1.12, 0.62);
-    vec3 inlandHorizon = mix(u_ambientColor * 1.18 + vec3(0.08, 0.09, 0.11) * daySkyScale,
-                             effectiveLight * 0.78, 0.26 + 0.42 * sunAzimuth * sunAzimuth);
+    vec3 inlandZenith = mix(vec3(0.24, 0.46, 0.72) * daySkyScale, u_ambientColor * 1.24, 0.56);
+    vec3 inlandHorizon = mix(u_ambientColor * 1.28 + vec3(0.14, 0.16, 0.19) * daySkyScale,
+                             effectiveLight * 0.84, 0.24 + 0.38 * sunAzimuth * sunAzimuth);
     vec3 oceanZenith = mix(vec3(0.02, 0.04, 0.09), vec3(0.10, 0.36, 0.64), daySkyScale);
     vec3 oceanHorizon = mix(vec3(0.24, 0.50, 0.68) * daySkyScale, effectiveLight * 0.55, 0.14 * sunAzimuth);
     vec3 skyZenith = mix(inlandZenith, oceanZenith, oceanMode);
     vec3 skyHorizon = mix(inlandHorizon, oceanHorizon, oceanMode);
     if (dot(u_hazeColor, vec3(1.0)) > 0.001) {
-        skyHorizon = mix(skyHorizon, u_hazeColor * (1.0 - 0.35 * nightBlend), 0.58);
+        skyHorizon = mix(skyHorizon, u_hazeColor * (1.06 - 0.35 * nightBlend), 0.64);
     }
     skyZenith  = mix(skyZenith,  vec3(0.015, 0.032, 0.072), nightBlend * 0.75);
     skyHorizon = mix(skyHorizon, vec3(0.055, 0.095, 0.165), nightBlend * 0.55);
@@ -875,5 +882,20 @@ void main()
         alpha = mix(alpha, coastalAlpha, horizonWeight);
     }
 
+    if (u_gfxDebugView != 0 && u_gfxDebugView != 16) {
+        if (u_gfxDebugView == 1) { finalColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+        if (u_gfxDebugView == 3) { finalColor = vec4(normal * 0.5 + 0.5, 1.0); return; }
+        if (u_gfxDebugView == 13) {
+            float dNorm = clamp(waterDepth / max(u_maxDepth, 0.35), 0.0, 1.0);
+            finalColor = vec4(dNorm, 1.0 - dNorm, shoreFade, 1.0);
+            return;
+        }
+        if (u_gfxDebugView == 14) { finalColor = vec4(vec3(fresnel), 1.0); return; }
+        if (u_gfxDebugView == 15) { finalColor = vec4(reflectedSky, 1.0); return; }
+        if (u_gfxDebugView == 17) {
+            finalColor = vec4(mix(vec3(0.35), reflectedSky, reflectWeight), alpha);
+            return;
+        }
+    }
     finalColor = vec4(color, alpha);
 }

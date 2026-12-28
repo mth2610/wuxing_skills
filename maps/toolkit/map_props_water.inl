@@ -1645,7 +1645,17 @@ void MapProp_DrawWaterOverlay(const MapWaterSurface *water, float time)
     if (shader.id == 0)
         return;
 
+    if (GfxDebug_Get()->freezeWind)
+        time = 0.0f;
     BeginShaderMode(shader);
+    if (s_waterLocGfxDebugView >= 0) {
+        int dv = (int)GfxDebug_GetView();
+        SetShaderValue(shader, s_waterLocGfxDebugView, &dv, SHADER_UNIFORM_INT);
+    }
+    if (s_waterLocGfxDebugFlags >= 0) {
+        int df = (int)GfxDebug_GetShaderFlags();
+        SetShaderValue(shader, s_waterLocGfxDebugFlags, &df, SHADER_UNIFORM_INT);
+    }
     if (s_waterLocTime >= 0)
         SetShaderValue(shader, s_waterLocTime, &time, SHADER_UNIFORM_FLOAT);
     if (s_waterLocWaveHeight >= 0)

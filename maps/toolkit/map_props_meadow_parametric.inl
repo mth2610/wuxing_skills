@@ -161,6 +161,19 @@ static NatureMeadowView NatureParametric_View(const MapMeadowSurface *meadow)
     }
 
     view.bands = (Vector4){midDist, view.lodDistance, nearBlend, farBlend};
+    static int s_lockLodEnv = -2;
+    if (s_lockLodEnv == -2)
+    {
+        const char *lockEnv = getenv("WUXING_DEBUG_LOCK_GRASS_LOD");
+        s_lockLodEnv = (lockEnv && lockEnv[0] >= '0' && lockEnv[0] <= '2' && lockEnv[1] == '\0')
+                           ? (lockEnv[0] - '0') : -1;
+    }
+    if (s_lockLodEnv == 0)
+        view.bands = (Vector4){1.0e6f, 1.0e6f, 0.0f, 0.0f};
+    else if (s_lockLodEnv == 1)
+        view.bands = (Vector4){0.001f, 1.0e6f, 0.0f, 0.0f};
+    else if (s_lockLodEnv == 2)
+        view.bands = (Vector4){0.001f, 0.001f, 0.0f, 0.0f};
     return view;
 }
 
@@ -1907,4 +1920,248 @@ static void NatureParametric_DrawBand(MapMeadowSurface *meadow, int band, Shader
         rlvkDrawVertexArrayElementsIndirect(data->indirectSsbo, (unsigned int)(band * 20));
     else
         rlDrawVertexArrayElementsInstanced(0, mesh->indexCount, NULL, instanceCount);
+}
+
+// ============================================================================
+// PARAMETRIC MEADOW VELOCITY PASS (TAA Vegetation Motion Vectors)
+// ============================================================================
+static Shader s_natureVelShader = {0};
+static unsigned int s_natureVelShaderId = 0;
+static int s_natureVelCurrVpLoc = -1, s_natureVelPrevVpLoc = -1;
+static int s_natureVelPrevTimeLoc = -1;
+static int s_natureVelPrevInterMapLoc = -1, s_natureVelPrevInterCenterLoc = -1, s_natureVelPrevInterEnLoc = -1;
+static int s_natureVelParamLoc = -1, s_natureVelParamColsLoc = -1;
+static int s_natureVelBladeCountLoc = -1, s_natureVelCanonicalLoc = -1, s_natureVelCanonicalBladesLoc = -1;
+static int s_natureVelGeomLodLoc = -1, s_natureVelWorldOffLoc = -1, s_natureVelCompactLoc = -1;
+static int s_natureVelWindDetailLoc = -1, s_natureVelTuftBandsLoc = -1, s_natureVelTuftLodLoc = -1;
+static int s_natureVelTuftCamLoc = -1, s_natureVelFadeLoc = -1;
+static int s_natureVelVisIdsLoc = -1, s_natureVelVisOffLoc = -1, s_natureVelGpuIndLoc = -1;
+static int s_natureVelBladeOffLoc = -1, s_natureVelTuftOffLoc = -1;
+static int s_natureVelWindCacheLoc = -1, s_natureVelInterMapLoc = -1;
+
+static Shader NatureParametric_VelShader(void)
+{
+    if (s_natureVelShader.id == 0 || s_natureVelShaderId != s_natureVelShader.id)
+    {
+        if (s_natureVelShader.id == 0)
+        {
+            const char *vs = rlvkDrawVertexArrayElementsIndirect != NULL
+                ? "maps/toolkit/shaders/nature_velocity_parametric.vs"
+                : "maps/toolkit/shaders/nature_velocity_parametric_gl.vs";
+            s_natureVelShader = ResourceManager_LoadShader(vs, "maps/toolkit/shaders/nature_velocity.fs");
+        }
+        if (s_natureVelShader.id == 0 || !s_natureVelShader.locs || s_natureVelShader.id == rlGetShaderIdDefault())
+            return s_natureVelShader;
+
+        s_natureVelCurrVpLoc = GetShaderLocation(s_natureVelShader, "u_currViewProjNoJitter");
+        s_natureVelPrevVpLoc = GetShaderLocation(s_natureVelShader, "u_prevViewProjNoJitter");
+        s_natureVelPrevTimeLoc = GetShaderLocation(s_natureVelShader, "u_prevTime");
+        s_natureVelPrevInterMapLoc = GetShaderLocation(s_natureVelShader, "u_prevInteractionMap");
+        s_natureVelPrevInterCenterLoc = GetShaderLocation(s_natureVelShader, "u_prevInteractionCenter");
+        s_natureVelPrevInterEnLoc = GetShaderLocation(s_natureVelShader, "u_prevInteractionEnabled");
+        s_natureVelParamLoc = GetShaderLocation(s_natureVelShader, "u_bladeParameters");
+        s_natureVelParamColsLoc = GetShaderLocation(s_natureVelShader, "u_bladeParameterColumns");
+        s_natureVelBladeCountLoc = GetShaderLocation(s_natureVelShader, "u_bladesPerTuft");
+        s_natureVelCanonicalLoc = GetShaderLocation(s_natureVelShader, "u_canonicalBladeData");
+        s_natureVelCanonicalBladesLoc = GetShaderLocation(s_natureVelShader, "u_canonicalBlades");
+        s_natureVelGeomLodLoc = GetShaderLocation(s_natureVelShader, "u_geometryLod");
+        s_natureVelWorldOffLoc = GetShaderLocation(s_natureVelShader, "u_worldOffset");
+        s_natureVelCompactLoc = GetShaderLocation(s_natureVelShader, "u_compactTuftSubmission");
+        s_natureVelWindDetailLoc = GetShaderLocation(s_natureVelShader, "u_windFieldDetail");
+        s_natureVelTuftBandsLoc = GetShaderLocation(s_natureVelShader, "u_tuftLodBands");
+        s_natureVelTuftLodLoc = GetShaderLocation(s_natureVelShader, "u_tuftLodLevel");
+        s_natureVelTuftCamLoc = GetShaderLocation(s_natureVelShader, "u_tuftLodCamera");
+        s_natureVelFadeLoc = GetShaderLocation(s_natureVelShader, "u_tuftFadeRange");
+        s_natureVelVisIdsLoc = GetShaderLocation(s_natureVelShader, "u_visibleTuftIds");
+        s_natureVelVisOffLoc = GetShaderLocation(s_natureVelShader, "u_visibleTuftOffset");
+        s_natureVelGpuIndLoc = GetShaderLocation(s_natureVelShader, "u_gpuIndirect");
+        s_natureVelBladeOffLoc = GetShaderLocation(s_natureVelShader, "u_bladeOffset");
+        s_natureVelTuftOffLoc = GetShaderLocation(s_natureVelShader, "u_chunkTuftOffset");
+        s_natureVelWindCacheLoc = GetShaderLocation(s_natureVelShader, "u_windCacheMap");
+        s_natureVelInterMapLoc = GetShaderLocation(s_natureVelShader, "u_interactionMap");
+        s_natureVelShader.locs[SHADER_LOC_VERTEX_POSITION] = GetShaderLocationAttrib(s_natureVelShader, "vertexPosition");
+        s_natureVelShader.locs[SHADER_LOC_MATRIX_MVP] = GetShaderLocation(s_natureVelShader, "mvp");
+        (void)Nature_GetCachedLocs(s_natureVelShader);
+        s_natureVelShaderId = s_natureVelShader.id;
+    }
+    return s_natureVelShader;
+}
+
+static void NatureParametric_DrawVelocity(const NatureVelMeadowEntry *entry,
+                                          Matrix currVP, Matrix prevVP)
+{
+    if (!entry || !entry->meadow || !entry->meadow->ready || !entry->meadow->parametric)
+        return;
+    Shader shader = NatureParametric_VelShader();
+    if (shader.id == 0 || shader.id == rlGetShaderIdDefault() || !shader.locs)
+        return;
+
+    MapMeadowSurface *meadow = entry->meadow;
+    NatureParametricMeadow *data = meadow->parametric;
+
+    Nature_BeginWindReceiverShader(shader);
+    Nature_UpdateShader(shader, entry->time, entry->windDirection, entry->windStrength,
+                        meadow->textured, meadow->alphaCutoff, NATURE_WIND_RESPONSE_GRASS);
+
+    if (s_natureVelCurrVpLoc >= 0) SetShaderValueMatrix(shader, s_natureVelCurrVpLoc, currVP);
+    if (s_natureVelPrevVpLoc >= 0) SetShaderValueMatrix(shader, s_natureVelPrevVpLoc, prevVP);
+    if (s_natureVelPrevTimeLoc >= 0) SetShaderValue(shader, s_natureVelPrevTimeLoc, &entry->prevTime, SHADER_UNIFORM_FLOAT);
+
+    const unsigned int defTex = rlGetTextureIdDefault();
+    if (s_natureVelWindCacheLoc >= 0)
+    {
+        int u1 = 1;
+        rlActiveTextureSlot(u1);
+        rlEnableTexture(s_natureMacroTexture.id ? s_natureMacroTexture.id : defTex);
+        SetShaderValue(shader, s_natureVelWindCacheLoc, &u1, SHADER_UNIFORM_INT);
+    }
+    if (s_natureVelInterMapLoc >= 0)
+    {
+        int u2 = 2;
+        rlActiveTextureSlot(u2);
+        rlEnableTexture(s_natureInteractionTexture.id ? s_natureInteractionTexture.id : defTex);
+        SetShaderValue(shader, s_natureVelInterMapLoc, &u2, SHADER_UNIFORM_INT);
+    }
+    int prevInterEn = s_naturePrevInteractionReady ? 1 : 0;
+    if (s_natureVelPrevInterEnLoc >= 0)
+        SetShaderValue(shader, s_natureVelPrevInterEnLoc, &prevInterEn, SHADER_UNIFORM_INT);
+    if (s_natureVelPrevInterCenterLoc >= 0)
+        SetShaderValue(shader, s_natureVelPrevInterCenterLoc, &s_naturePrevInteractionCenter, SHADER_UNIFORM_VEC2);
+    if (s_natureVelPrevInterMapLoc >= 0)
+    {
+        int u3 = 3;
+        rlActiveTextureSlot(u3);
+        rlEnableTexture(s_naturePrevInteractionTexture.id ? s_naturePrevInteractionTexture.id : defTex);
+        SetShaderValue(shader, s_natureVelPrevInterMapLoc, &u3, SHADER_UNIFORM_INT);
+    }
+
+    if (s_natureVelTuftBandsLoc >= 0) SetShaderValue(shader, s_natureVelTuftBandsLoc, &entry->tuftBands, SHADER_UNIFORM_VEC4);
+    if (s_natureVelTuftCamLoc >= 0)   SetShaderValue(shader, s_natureVelTuftCamLoc, &entry->camPos, SHADER_UNIFORM_VEC3);
+    if (s_natureVelFadeLoc >= 0)      SetShaderValue(shader, s_natureVelFadeLoc, &entry->fadeRange, SHADER_UNIFORM_VEC2);
+    if (s_natureVelWorldOffLoc >= 0)  SetShaderValue(shader, s_natureVelWorldOffLoc, &entry->worldOffset, SHADER_UNIFORM_VEC3);
+
+    Matrix model = MatrixTranslate(entry->worldOffset.x, entry->worldOffset.y, entry->worldOffset.z);
+    model = MatrixMultiply(model, rlGetMatrixTransform());
+    Matrix mvp = MatrixMultiply(MatrixMultiply(model, rlGetMatrixModelview()), rlGetMatrixProjection());
+    SetShaderValueMatrix(shader, shader.locs[SHADER_LOC_MATRIX_MVP], mvp);
+
+    int canonical = data->canonical ? 1 : 0;
+    if (s_natureVelCanonicalLoc >= 0) SetShaderValue(shader, s_natureVelCanonicalLoc, &canonical, SHADER_UNIFORM_INT);
+    if (s_natureVelCanonicalBladesLoc >= 0) SetShaderValue(shader, s_natureVelCanonicalBladesLoc, &data->canonicalBlades, SHADER_UNIFORM_INT);
+    if (s_natureVelParamColsLoc >= 0) SetShaderValue(shader, s_natureVelParamColsLoc, &data->parameterColumns, SHADER_UNIFORM_INT);
+
+    rlActiveTextureSlot(0);
+    rlEnableTexture(data->parameters.id);
+    int u0 = 0;
+    if (s_natureVelParamLoc >= 0) SetShaderValue(shader, s_natureVelParamLoc, &u0, SHADER_UNIFORM_INT);
+
+    rlDisableBackfaceCulling();
+
+    // Draw near & mid animated bands (LOD 0 + curve band + LOD 1); distant LOD 2 is sub-pixel sway.
+    if (entry->bandBatched && data->canonical)
+    {
+        int compactVal = 1;
+        if (s_natureVelCompactLoc >= 0) SetShaderValue(shader, s_natureVelCompactLoc, &compactVal, SHADER_UNIFORM_INT);
+        int u6 = 6;
+        rlActiveTextureSlot(u6);
+        rlEnableTexture(data->visibleIds.id);
+        if (s_natureVelVisIdsLoc >= 0) SetShaderValue(shader, s_natureVelVisIdsLoc, &u6, SHADER_UNIFORM_INT);
+        int gpuOn = data->gpuCullReady ? 1 : 0;
+        if (s_natureVelGpuIndLoc >= 0) SetShaderValue(shader, s_natureVelGpuIndLoc, &gpuOn, SHADER_UNIFORM_INT);
+        if (data->gpuCullReady) rlBindShaderBuffer(data->visibleIdsSsbo, 0);
+        rlActiveTextureSlot(0);
+
+        // Draw near animated bands (LOD 0 + curve band) where blade sway spans > 0.5 px;
+        // mid/far sub-pixel blades rely on analytical camera reprojection + YCoCg clipping.
+        const int bands[2] = {0, NATURE_CURVE_BAND};
+        unsigned int activeVao = 0;
+        for (int b = 0; b < 2; ++b)
+        {
+            const int band = bands[b];
+            const int count = data->bandCount[band];
+            if (count <= 0) continue;
+            const int lod = (band == NATURE_CURVE_BAND) ? 0 : band;
+            const NatureTuftTemplate *mesh = &data->templates[band == NATURE_CURVE_BAND ? NATURE_CURVE_TEMPLATE : band];
+            if (s_natureVelTuftLodLoc >= 0) SetShaderValue(shader, s_natureVelTuftLodLoc, &lod, SHADER_UNIFORM_INT);
+            int blades = mesh->blades;
+            if (s_natureVelBladeCountLoc >= 0) SetShaderValue(shader, s_natureVelBladeCountLoc, &blades, SHADER_UNIFORM_INT);
+            if (s_natureVelGeomLodLoc >= 0) SetShaderValue(shader, s_natureVelGeomLodLoc, &lod, SHADER_UNIFORM_INT);
+            if (s_natureVelWindDetailLoc >= 0)
+            {
+                int wd = (lod == 0 && GfxQuality_Get() >= GFX_MED) ? 1 : 0;
+                SetShaderValue(shader, s_natureVelWindDetailLoc, &wd, SHADER_UNIFORM_INT);
+            }
+            int bandBase = data->bandBase[band];
+            if (s_natureVelVisOffLoc >= 0) SetShaderValue(shader, s_natureVelVisOffLoc, &bandBase, SHADER_UNIFORM_INT);
+            if (activeVao != mesh->vao)
+            {
+                rlEnableVertexArray(mesh->vao);
+                activeVao = mesh->vao;
+            }
+            if (data->gpuCullReady)
+                rlvkDrawVertexArrayElementsIndirect(data->indirectSsbo, (unsigned int)(band * 20));
+            else
+                rlDrawVertexArrayElementsInstanced(0, mesh->indexCount, NULL, count);
+        }
+        if (activeVao != 0) rlDisableVertexArray();
+    }
+    else
+    {
+        int gpuOff = 0;
+        if (s_natureVelGpuIndLoc >= 0) SetShaderValue(shader, s_natureVelGpuIndLoc, &gpuOff, SHADER_UNIFORM_INT);
+        int compactVal = entry->compactNow ? 1 : 0;
+        if (s_natureVelCompactLoc >= 0) SetShaderValue(shader, s_natureVelCompactLoc, &compactVal, SHADER_UNIFORM_INT);
+        if (entry->compactNow)
+        {
+            int u6 = 6;
+            rlActiveTextureSlot(u6);
+            rlEnableTexture(data->visibleIds.id);
+            if (s_natureVelVisIdsLoc >= 0) SetShaderValue(shader, s_natureVelVisIdsLoc, &u6, SHADER_UNIFORM_INT);
+            rlActiveTextureSlot(0);
+        }
+        unsigned int activeVao = 0;
+        for (int c = 0; c < meadow->chunkCount; ++c)
+        {
+            if (!meadow->chunks[c].visibleThisFrame) continue;
+            for (int lod = 0; lod < 2; ++lod)
+            {
+                int count = entry->compactNow ? data->ranges[c].visibleCount[lod] : data->ranges[c].count;
+                if (count <= 0) continue;
+                const NatureTuftTemplate *mesh = &data->templates[lod];
+                if (s_natureVelTuftLodLoc >= 0) SetShaderValue(shader, s_natureVelTuftLodLoc, &lod, SHADER_UNIFORM_INT);
+                int blades = mesh->blades;
+                if (s_natureVelBladeCountLoc >= 0) SetShaderValue(shader, s_natureVelBladeCountLoc, &blades, SHADER_UNIFORM_INT);
+                if (s_natureVelGeomLodLoc >= 0) SetShaderValue(shader, s_natureVelGeomLodLoc, &lod, SHADER_UNIFORM_INT);
+                if (s_natureVelWindDetailLoc >= 0)
+                {
+                    int wd = (lod == 0 && GfxQuality_Get() >= GFX_MED) ? 1 : 0;
+                    SetShaderValue(shader, s_natureVelWindDetailLoc, &wd, SHADER_UNIFORM_INT);
+                }
+                if (!(data->canonical && entry->compactNow))
+                {
+                    if (s_natureVelBladeOffLoc >= 0) SetShaderValue(shader, s_natureVelBladeOffLoc, &data->ranges[c].offset[lod], SHADER_UNIFORM_INT);
+                    if (s_natureVelTuftOffLoc >= 0) SetShaderValue(shader, s_natureVelTuftOffLoc, &data->ranges[c].tuftOffset, SHADER_UNIFORM_INT);
+                }
+                if (entry->compactNow && s_natureVelVisOffLoc >= 0)
+                    SetShaderValue(shader, s_natureVelVisOffLoc, &data->ranges[c].visibleOffset[lod], SHADER_UNIFORM_INT);
+                if (activeVao != mesh->vao)
+                {
+                    rlEnableVertexArray(mesh->vao);
+                    activeVao = mesh->vao;
+                }
+                rlDrawVertexArrayElementsInstanced(0, mesh->indexCount, NULL, count);
+            }
+        }
+        if (activeVao != 0) rlDisableVertexArray();
+    }
+
+    static const int usedUnits[5] = {0, 1, 2, 3, 6};
+    for (int u = 0; u < 5; ++u)
+    {
+        rlActiveTextureSlot(usedUnits[u]);
+        rlDisableTexture();
+    }
+    rlActiveTextureSlot(0);
+    rlEnableBackfaceCulling();
+    Nature_EndWindReceiverShader();
 }

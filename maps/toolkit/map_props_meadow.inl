@@ -585,13 +585,22 @@ static void Nature_PrepareClumpContext(const MapMeadowPlacement *clump, MapMeado
                               ? ctx->tierSpec.rootTint : style.rootColor;
     const Color effTip = (ctx->grassTier != MAP_GRASS_TIER_AUTO && ctx->tierSpec.tipTint.a > 0)
                              ? ctx->tierSpec.tipTint : style.tipColor;
-    const float baseTone = 0.96f + ctx->colorField * 0.08f + (ctx->clumpHashVal - 0.5f) * 0.14f;
+    // Meso-clump (~1.8m cell) correlated tone so neighboring tufts share cohesive coloration
+    // instead of high-frequency per-tuft salt-and-pepper contrast.
+    const float mfx = floorf(clump->position.x * 0.55f);
+    const float mfz = floorf(clump->position.z * 0.55f);
+    const uint32_t mhx = (isfinite(mfx) && (double)mfx >= INT32_MIN && (double)mfx <= INT32_MAX)
+        ? (uint32_t)(int32_t)mfx : 0u;
+    const uint32_t mhz = (isfinite(mfz) && (double)mfz >= INT32_MIN && (double)mfz <= INT32_MAX)
+        ? (uint32_t)(int32_t)mfz : 0u;
+    const float mesoTone = Nature_Hash01((unsigned int)((mhx * 73856093u) ^ (mhz * 19349663u) ^ 0x517CC1B7u));
+    const float baseTone = 0.97f + ctx->colorField * 0.055f + (mesoTone - 0.5f) * 0.07f + (ctx->clumpHashVal - 0.5f) * 0.03f;
     ctx->baseRootR = (int)(effRoot.r * baseTone * 1.02f + 2.0f);
     ctx->baseRootG = (int)(effRoot.g * baseTone * 1.03f + 4.0f);
     ctx->baseRootB = (int)(effRoot.b * baseTone * 1.01f + 2.0f);
-    ctx->baseTipR = (int)(effTip.r * baseTone * 0.94f);
-    ctx->baseTipG = (int)(effTip.g * baseTone * 0.98f);
-    ctx->baseTipB = (int)(effTip.b * baseTone * 0.95f);
+    ctx->baseTipR = (int)(effTip.r * baseTone * 0.96f);
+    ctx->baseTipG = (int)(effTip.g * baseTone * 0.99f);
+    ctx->baseTipB = (int)(effTip.b * baseTone * 0.96f);
 
     if (!ctx->isReed && !ctx->isPampas && !ctx->biomeForm && ctx->botanical > 0.0f)
         ctx->canopy = MeadowCanopyColor(MeadowHabitat(clump->position.x, clump->position.z));
@@ -1128,7 +1137,7 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
                          : (archetype == 3 && bladeId == 0);
         const Color styleRefRoot = (isTiered && ctx->tierSpec.rootTint.a > 0) ? ctx->tierSpec.rootTint : style.rootColor;
         const Color styleRefTip = (isTiered && ctx->tierSpec.tipTint.a > 0) ? ctx->tierSpec.tipTint : style.tipColor;
-        const float bladeJitter = (bHash - 0.5f) * 0.05f;
+        const float bladeJitter = (bHash - 0.5f) * 0.026f;
         int rR = ctx->baseRootR + (int)(styleRefRoot.r * bladeJitter);
         int rG = ctx->baseRootG + (int)(styleRefRoot.g * bladeJitter);
         int rB = ctx->baseRootB + (int)(styleRefRoot.b * bladeJitter);
@@ -1151,67 +1160,68 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
                 {
                     if (ctx->grassTier == MAP_GRASS_TIER_SHORT)
                     {
-                        tR = (int)(tR * 0.88f);
-                        tG = (int)(tG * 0.96f);
-                        tB = (int)(tB * 1.08f);
+                        tR = (int)(tR * 0.92f);
+                        tG = (int)(tG * 0.97f);
+                        tB = (int)(tB * 1.05f);
                     }
                     else if (ctx->grassTier == MAP_GRASS_TIER_TALL)
                     {
-                        tR = (int)(tR * 1.15f + 6.0f);
-                        tG = (int)(tG * 1.05f);
-                        tB = (int)(tB * 0.84f);
+                        tR = (int)(tR * 1.08f + 3.0f);
+                        tG = (int)(tG * 1.03f);
+                        tB = (int)(tB * 0.90f);
                     }
                 }
                 if (isSeedhead)
                 {
-                    tR = (int)(tR * 1.38f + 22.0f);
-                    tG = (int)(tG * 1.24f + 14.0f);
-                    tB = (int)(tB * 0.72f);
+                    tR = (int)(tR * 1.16f + 8.0f);
+                    tG = (int)(tG * 1.11f + 6.0f);
+                    tB = (int)(tB * 0.84f);
                 }
             }
             else if (archetype == 0)
             {
-                tR = (int)(tR * 0.88f);
-                tG = (int)(tG * 0.95f);
-                tB = (int)(tB * 1.10f);
+                tR = (int)(tR * 0.93f);
+                tG = (int)(tG * 0.97f);
+                tB = (int)(tB * 1.05f);
             }
             else if (archetype == 2)
             {
-                tR = (int)(tR * 1.12f + 4.0f);
-                tG = (int)(tG * 1.04f);
-                tB = (int)(tB * 0.86f);
+                tR = (int)(tR * 1.06f + 2.0f);
+                tG = (int)(tG * 1.02f);
+                tB = (int)(tB * 0.92f);
             }
             else if (archetype == 3)
             {
-                tR = (int)(tR * 1.40f + 20.0f);
-                tG = (int)(tG * 1.25f + 14.0f);
-                tB = (int)(tB * 0.70f);
+                tR = (int)(tR * 1.18f + 8.0f);
+                tG = (int)(tG * 1.12f + 6.0f);
+                tB = (int)(tB * 0.82f);
             }
 
             if (bHash2 < 0.12f && bladeId < 2)
             {
-                tR = (int)(tR * 1.06f);
-                tG = (int)(tG * 1.05f);
-                tB = (int)(tB * 0.94f);
+                tR = (int)(tR * 1.04f);
+                tG = (int)(tG * 1.03f);
+                tB = (int)(tB * 0.96f);
             }
 
-            if (bHash2 < 0.14f && bladeId >= 3)
+            if (bHash2 < 0.12f && bladeId >= 3)
             {
-                rR = (int)(rR * 1.35f + 16.0f);
-                rG = (int)(rG * 1.20f + 12.0f);
-                rB = (int)(rB * 0.85f);
-                tR = (int)(tR * 1.48f + 24.0f);
-                tG = (int)(tG * 1.28f + 18.0f);
-                tB = (int)(tB * 0.78f);
+                // Subtle warm-olive dried blade variation without bright yellow-white pixel speckles
+                rR = (int)(rR * 1.06f + 3.0f);
+                rG = (int)(rG * 1.04f + 2.0f);
+                rB = (int)(rB * 0.94f);
+                tR = (int)(tR * 1.10f + 5.0f);
+                tG = (int)(tG * 1.06f + 3.0f);
+                tB = (int)(tB * 0.88f);
             }
             else if (bladeId >= 4)
             {
-                rR = (int)(rR * 0.95f);
-                rG = (int)(rG * 0.96f);
-                rB = (int)(rB * 0.95f);
-                tR = (int)(tR * 0.92f);
-                tG = (int)(tG * 0.95f);
-                tB = (int)(tB * 0.92f);
+                rR = (int)(rR * 0.97f);
+                rG = (int)(rG * 0.98f);
+                rB = (int)(rB * 0.97f);
+                tR = (int)(tR * 0.96f);
+                tG = (int)(tG * 0.97f);
+                tB = (int)(tB * 0.96f);
             }
             bladeRoot = (Color){Nature_ClampByte(rR), Nature_ClampByte(rG), Nature_ClampByte(rB), 255};
             bladeTip = (Color){Nature_ClampByte(tR), Nature_ClampByte(tG), Nature_ClampByte(tB), 255};
@@ -2492,6 +2502,22 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
         SetShaderValue(shader, s_natureTuftLodCameraLoc, &camera.position, SHADER_UNIFORM_VEC3);
         const Vector2 fadeRange = {view.drawDistance * 0.66f, view.drawDistance};
         SetShaderValue(shader, s_natureTuftFadeRangeLoc, &fadeRange, SHADER_UNIFORM_VEC2);
+        if (s_velMeadowCount < NATURE_VEL_MAX_MEADOWS)
+        {
+            s_velMeadowQueue[s_velMeadowCount++] = (NatureVelMeadowEntry){
+                .meadow = meadow,
+                .worldOffset = worldOffset,
+                .time = time,
+                .prevTime = Nature_ResolveVelPrevTime(meadow, time),
+                .windDirection = windDirection,
+                .windStrength = windStrength,
+                .tuftBands = tuftBands,
+                .fadeRange = fadeRange,
+                .camPos = camera.position,
+                .bandBatched = bandBatched,
+                .compactNow = compactNow,
+            };
+        }
     }
     if (!meadow->textured)
     {

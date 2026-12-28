@@ -411,6 +411,7 @@ typedef enum rlvkDepthCompareOp
 } rlvkDepthCompareOp;
 
 RLVKAPI unsigned int rlvkLoadTexture2DMips(int width, int height, int format, int mipmaps);
+RLVKAPI bool rlvkUploadTextureMipLevel(unsigned int id, int mipLevel, const void *rgbaData, int width, int height);
 RLVKAPI unsigned int rlvkLoadTexture2DArray(int width, int height, int layers, int format, int mipmaps);
 RLVKAPI unsigned int rlvkLoadTexture3D(int width, int height, int depth, int format, int mipmaps);
 RLVKAPI unsigned int rlvkLoadTextureCubemapEmpty(int size, int format, int mipmaps);

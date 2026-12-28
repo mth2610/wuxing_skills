@@ -35,6 +35,7 @@ uniform mat4  u_prevViewProj;        // Unjittered prevProj * prevView
 uniform vec3  u_camPos;              // World camera pos
 uniform vec3  u_camForward;          // Normalized world view forward
 uniform vec2  u_jitterUV;            // Current frame subpixel jitter offset in UV space
+uniform int   u_gfxDebugView;
 
 float Peak(vec3 c) { return max(c.r, max(c.g, c.b)); }
 bool Finite(vec3 c) { return !any(isnan(c)) && !any(isinf(c)); }
@@ -196,7 +197,8 @@ void main()
     vec3 hist = SafeColor(rawHist, curr);
     float currPeak = Peak(curr), histPeak = Peak(hist);
     float difference = Peak(abs(curr - hist));
-    if (motionMag < 0.02 && difference <= 0.0025 * max(0.5, max(currPeak, histPeak))) {
+    if (u_gfxDebugView != 11 && u_gfxDebugView != 12 &&
+        motionMag < 0.02 && difference <= 0.0025 * max(0.5, max(currPeak, histPeak))) {
         float fastAlpha = 1.0 / clamp(u_historySamples + 1.0, 2.0, 4.0);
         finalColor = vec4(mix(hist, curr, fastAlpha), alpha);
         return;
@@ -314,5 +316,20 @@ void main()
     vec3 blendedYCoCg = mix(clipped, center, alphaBlend);
     vec3 resolved = Decompress(YCoCgToRGB(blendedYCoCg));
     resolved = clamp(resolved, vec3(0.0), vec3(max(neighborhoodPeak, currPeak) * 1.15 + 0.01));
+    if (u_gfxDebugView == 11) {
+        vec2 velUV = fragTexCoord - prevUV;
+        vec2 velPx = velUV / max(histTexel, vec2(1e-6));
+        // Encode signed pixel velocity: 0.5 = zero motion, R = +X, G = +Y, B = magnitude
+        vec3 vis = vec3(clamp(0.5 + velPx.x * 0.125, 0.0, 1.0),
+                        clamp(0.5 + velPx.y * 0.125, 0.0, 1.0),
+                        clamp(length(velPx) * 0.125, 0.0, 1.0));
+        finalColor = vec4(vis, 1.0);
+        return;
+    }
+    if (u_gfxDebugView == 12) {
+        // R = current-frame authority (disocclusion/rejection), G = history retention, B = depth reactive
+        finalColor = vec4(alphaBlend, 1.0 - alphaBlend, depthReactive, 1.0);
+        return;
+    }
     finalColor = vec4(SafeColor(resolved, curr), alpha);
 }

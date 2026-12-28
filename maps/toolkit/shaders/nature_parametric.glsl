@@ -35,6 +35,7 @@ bool s_hasCachedClumpTexel = false;
 vec3 s_cachedTangent = vec3(0.0, 1.0, 0.0);
 vec3 s_cachedSide = vec3(1.0, 0.0, 0.0);
 float s_cachedHalfWidth = 0.0;
+int s_cachedGrassTier = 0;
 
 int NatureTuftId()
 {
@@ -161,10 +162,10 @@ vec3 NatureUnpackRGB(float packedColor)
 void NatureApplyCanonicalLod(vec4 p0, inout vec4 p1, inout vec4 p2, inout vec4 p3)
 {
     if (u_canonicalBladeData != 0 && u_geometryLod > 0) {
-        // Gentle width compensation so LOD 1/2 match LOD 0 fineness without coarse toothpicks
+        // Area-preserving width compensation so LOD 1/2 hold identical coverage & tonal density to LOD 0
         float bladeRatio = max(float(max(u_canonicalBlades, 1)) / float(max(u_bladesPerTuft, 1)), 1.0);
-        float widthBoost = (u_geometryLod == 2) ? 1.12 : 1.06;
-        p1.w *= pow(bladeRatio, 0.35) * widthBoost;
+        float widthBoost = (u_geometryLod == 2) ? 1.24 : 1.14;
+        p1.w *= pow(bladeRatio, 0.52) * widthBoost;
     }
 }
 
@@ -252,6 +253,7 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     bool isSeedhead = (metaInt & 2) != 0;
     int biomeForm = (metaInt >> 2) & 3; // 0=default, 1=xeric tussock, 2=alpine mat, 3=metallic sedge
     int grassTier = (metaInt >> 4) & 3; // 0=auto/legacy, 1=short turf, 2=medium meadow, 3=tall tussock
+    s_cachedGrassTier = grassTier;
 
     NatureApplyCanonicalLod(p0, p1, p2, p3);
 
@@ -409,43 +411,43 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     if (u_geometryLod < 2) {
         vec3 rawSphere = position - vec3(clump.x, clump.y - 0.04, clump.z);
         vec3 sphereDirection = rawSphere * inversesqrt(max(dot(rawSphere, rawSphere), 1e-8));
-        float upBlend = mix(0.46, 0.58, t);
+        float upBlend = mix(0.54, 0.68, t);
         vec3 rawTarget = mix(sphereDirection, vec3(0.0, 1.0, 0.0), upBlend);
         vec3 target = rawTarget * inversesqrt(max(dot(rawTarget, rawTarget), 1e-8));
-        float edgeTilt = sideSign * (0.30 * (1.0 - 0.35 * t));
+        float edgeTilt = sideSign * (0.18 * (1.0 - 0.35 * t));
         vec3 meshNormal = (geometricNormal + side * edgeTilt) * inversesqrt(1.0 + edgeTilt * edgeTilt);
-        vec3 rawFinalN = mix(meshNormal, target, mix(0.48, 0.58, t));
+        vec3 rawFinalN = mix(meshNormal, target, mix(0.60, 0.72, t));
         normal = rawFinalN * inversesqrt(max(dot(rawFinalN, rawFinalN), 1e-8));
     } else {
-        vec3 rawFastN = mix(geometricNormal, vec3(0.0, 1.0, 0.0), 0.56);
+        vec3 rawFastN = mix(geometricNormal, vec3(0.0, 1.0, 0.0), 0.68);
         normal = rawFastN * inversesqrt(max(dot(rawFastN, rawFastN), 1e-8));
     }
 
     float bladeHash = fract(float(localBlade) * 0.6180339 + p0.w * 1.73205);
-    float tierShade = (localBlade < 2) ? 1.05 : ((localBlade < 4) ? 1.00 : 0.94);
-    float nearBladeTone = (0.93 + 0.14 * bladeHash) * tierShade;
-    // Coalesce high-frequency per-blade tonal chatter into silky cohesive meadow waves beyond 10m.
+    float tierShade = (localBlade < 2) ? 1.03 : ((localBlade < 4) ? 1.00 : 0.96);
+    float nearBladeTone = (0.96 + 0.08 * bladeHash) * tierShade;
+    // Coalesce high-frequency per-blade tonal chatter smoothly starting at 5m.
     float midCohesion = 0.0;
 #ifdef NATURE_VISIBLE_TUFT_LOD
-    midCohesion = smoothstep(9.0, 24.0, distToCam);
+    midCohesion = smoothstep(5.0, 18.0, distToCam);
 #endif
-    float bladeTone = mix(nearBladeTone, 1.0, midCohesion * 0.82);
+    float bladeTone = mix(nearBladeTone, 1.0, midCohesion * 0.86);
 
     vec3 rootNorm = NatureUnpackRGB(p2.w);
     vec3 tipNorm  = NatureUnpackRGB(p3.w);
-    vec3 hueVar = mix(vec3(0.88, 1.04, 0.96), vec3(1.10, 1.04, 0.84), bladeHash);
-    hueVar = mix(hueVar, vec3(1.01, 1.03, 0.90), midCohesion * 0.78);
+    vec3 hueVar = mix(vec3(0.95, 1.02, 0.98), vec3(1.05, 1.02, 0.92), bladeHash);
+    hueVar = mix(hueVar, vec3(1.00, 1.02, 0.95), midCohesion * 0.80);
     bool green = biomeForm == 0 && tipNorm.g > tipNorm.b;
     if (green) tipNorm *= hueVar;
-    vec3 viridianMid = mix(rootNorm, tipNorm, 0.52);
-    if (green) viridianMid *= vec3(0.94, 1.06, 0.92);
+    vec3 viridianMid = mix(rootNorm, tipNorm, 0.54);
+    if (green) viridianMid *= vec3(0.99, 1.03, 0.90);
 
     float lowerMix = smoothstep(0.0, 0.42, t);
     float upperMix = smoothstep(0.30, 0.90, t);
     vec3 gradCol = mix(mix(rootNorm, viridianMid, lowerMix), tipNorm, upperMix);
 
-    // Velvety lower turf occlusion up close without crushing foreground root stems to black.
-    float baseOcclusion = mix(mix(0.76, 0.92, midCohesion), 1.0, smoothstep(0.0, 0.34, t));
+    // Sculpt rich olive-emerald lower-turf depth contrasting with sunlit tips without black crush.
+    float baseOcclusion = mix(mix(0.78, 0.90, midCohesion), 1.0, smoothstep(0.0, 0.36, t));
     vec3 smoothCol = clamp(gradCol * (baseOcclusion * bladeTone), 0.0, 1.0);
     if (biomeForm == 2 && t > 0.58) {
         float rimeT = smoothstep(0.58, 0.96, t);

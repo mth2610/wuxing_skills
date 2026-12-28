@@ -73,8 +73,10 @@ static bool s_gbufferReady = false;
 static bool s_gbufferAllocFailed = false;
 static bool s_inPrePass = false;
 static bool s_prePassPopulated = false;
+static bool s_velocityPopulated = false;
 static Shader s_prePassShader = {0};
 static Shader s_prePassSkinnedShader = {0};
+static Shader s_velClearShader = {0};
 static bool s_prePassShadersTried = false;
 static Matrix s_currViewProjNoJitter;
 static Matrix s_prevViewProjNoJitter;
@@ -92,6 +94,7 @@ static void SceneTargets_DestroyGBuffer(void)
   s_gbufferReady = false;
   s_gbufferAllocFailed = false;
   s_prePassPopulated = false;
+  s_velocityPopulated = false;
 }
 
 #define SOFT_PARTICLE_SHADER_CACHE_SIZE 24
@@ -531,7 +534,8 @@ void SceneTargets_Unload(void)
   if (ShaderValid(cameraDepthCopyShader)) UnloadShader(cameraDepthCopyShader);
   if (ShaderValid(s_prePassShader)) UnloadShader(s_prePassShader);
   if (ShaderValid(s_prePassSkinnedShader)) UnloadShader(s_prePassSkinnedShader);
-  s_prePassShader = s_prePassSkinnedShader = (Shader){0};
+  if (ShaderValid(s_velClearShader)) UnloadShader(s_velClearShader);
+  s_prePassShader = s_prePassSkinnedShader = s_velClearShader = (Shader){0};
   s_prePassShadersTried = false;
   s_hasCameraMatrices = s_hasPrevCameraMatrices = false;
   cameraDepthCopyShader = (Shader){0};
@@ -709,6 +713,8 @@ static void SceneTargets_EnsurePrePassShaders(void)
     s_prePassSkinnedShader.locs[SHADER_LOC_COLOR_DIFFUSE] = GetShaderLocation(s_prePassSkinnedShader, "colDiffuse");
     s_prePassSkinnedShader.locs[SHADER_LOC_VERTEX_TANGENT] = GetShaderLocationAttrib(s_prePassSkinnedShader, "vertexTangent");
   }
+  s_velClearShader = LoadShader("core/shaders/vel_clear.vs", "core/shaders/vel_clear.fs");
+  if (!ShaderValid(s_velClearShader)) s_velClearShader = (Shader){0};
 }
 
 bool SceneTargets_HasGBuffer(void)
@@ -725,6 +731,7 @@ bool SceneTargets_BeginPrePass(Camera3D camera)
 {
   (void)camera;
   s_prePassPopulated = false;
+  s_velocityPopulated = false;
   if (s_inScenePass || s_inPrePass || s_worldRefraction) return false;
   if (!SceneTargets_EnsureGBuffer()) return false;
   SceneTargets_EnsurePrePassShaders();
@@ -751,6 +758,58 @@ void SceneTargets_EndPrePass(void)
   rlViewport(0, 0, GetRenderWidth(), GetRenderHeight());
   s_inPrePass = false;
   s_prePassPopulated = true;
+  s_velocityPopulated = true;
+}
+
+bool SceneTargets_BeginVelocityPass(void)
+{
+  s_velocityPopulated = false;
+  if (s_inScenePass || s_inPrePass || s_worldRefraction || !s_sceneFinished) return false;
+  if (!SceneTargets_EnsureGBuffer()) return false;
+  SceneTargets_EnsurePrePassShaders();
+  if (!ShaderValid(s_velClearShader)) return false;
+
+  rlDrawRenderBatchActive();
+  rlEnableFramebuffer(s_gbufferFbo);
+  rlActiveDrawBuffers(3);
+  rlViewport(0, 0, s_targetWidth, s_targetHeight);
+  // Preserve renderTex.depth (LOAD_OP_LOAD) and zero-clear MRT color targets via 1 fullscreen quad.
+  rlDisableDepthTest();
+  rlDisableDepthMask();
+  rlDisableColorBlend();
+  rlMatrixMode(RL_PROJECTION);
+  rlPushMatrix();
+  rlLoadIdentity();
+  rlOrtho(0.0, (double)s_targetWidth, (double)s_targetHeight, 0.0, -1.0, 1.0);
+  rlMatrixMode(RL_MODELVIEW);
+  rlPushMatrix();
+  rlLoadIdentity();
+  BeginShaderMode(s_velClearShader);
+  DrawRectangle(0, 0, s_targetWidth, s_targetHeight, WHITE);
+  rlDrawRenderBatchActive();
+  EndShaderMode();
+  rlMatrixMode(RL_PROJECTION);
+  rlPopMatrix();
+  rlMatrixMode(RL_MODELVIEW);
+  rlPopMatrix();
+
+  rlEnableDepthTest();
+  rlDisableDepthMask();
+  rlDisableColorBlend();
+  s_inPrePass = true;
+  return true;
+}
+
+void SceneTargets_EndVelocityPass(void)
+{
+  if (!s_inPrePass) return;
+  rlDrawRenderBatchActive();
+  rlEnableDepthMask();
+  rlEnableColorBlend();
+  rlDisableFramebuffer();
+  rlViewport(0, 0, GetRenderWidth(), GetRenderHeight());
+  s_inPrePass = false;
+  s_velocityPopulated = true;
 }
 
 Shader SceneTargets_GetPrePassShader(void)
@@ -765,9 +824,9 @@ Shader SceneTargets_GetPrePassSkinnedShader(void)
   return s_prePassSkinnedShader;
 }
 
-Texture2D SceneTargets_GetGBufferNormalRM(void) { return s_prePassPopulated ? s_gbNormalRM : (Texture2D){0}; }
-Texture2D SceneTargets_GetGBufferVelocity(void) { return s_prePassPopulated ? s_gbVelocity : (Texture2D){0}; }
-Texture2D SceneTargets_GetGBufferFlags(void)    { return s_prePassPopulated ? s_gbFlags    : (Texture2D){0}; }
+Texture2D SceneTargets_GetGBufferNormalRM(void) { return s_prePassPopulated  ? s_gbNormalRM : (Texture2D){0}; }
+Texture2D SceneTargets_GetGBufferVelocity(void) { return s_velocityPopulated ? s_gbVelocity : (Texture2D){0}; }
+Texture2D SceneTargets_GetGBufferFlags(void)    { return s_velocityPopulated ? s_gbFlags    : (Texture2D){0}; }
 
 void SceneTargets_PublishCameraMatrices(Matrix currViewProjNoJitter, Matrix prevViewProjNoJitter, bool hasPrev)
 {

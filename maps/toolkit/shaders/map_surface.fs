@@ -14,6 +14,7 @@
 #include "maps/toolkit/shaders/map_shadow.glsl"
 
 #include "environment/shaders/cloud_shadow.glsl"
+#include "environment/shaders/aerial_perspective.glsl"
 #include "core/shaders/common/pbr_wuxia.glsl"
 #include "core/shaders/common/clustered_lights.glsl"
 uniform sampler2D u_cloudNoise;
@@ -21,6 +22,8 @@ uniform mat4 u_worldFromView;
 uniform float u_iblEnabled;
 uniform vec4  u_iblSH[9];
 uniform int u_surfaceDebug;
+uniform int u_gfxDebugView;
+uniform int u_gfxDebugFlags;
 uniform float u_surfaceNight;
 uniform vec3 u_surfaceHaze;
 #if defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
@@ -94,10 +97,10 @@ vec3 MapSurfaceHillsideLod(vec2 p, float pxSize, out float relief)
     }
     float clump = smoothstep(0.22, 0.68, stand * 0.52 + brush * 0.22 + macroRidge * 0.26);
     // Physical world-meter macro ridge & forested-canopy bump so distant cones catch real directional relief
-    float macroWeight = 1.0 - smoothstep(3.5, 9.5, pxSize);
-    float standWeight = 1.0 - smoothstep(1.2, 4.5, pxSize);
-    relief = macroRidge * 9.5 * macroWeight + stand * 3.8 * standWeight
-           + canopyBump * 0.85 * standWeight + brush * 0.34;
+    float macroWeight = 1.0 - smoothstep(6.0, 18.0, pxSize);
+    float standWeight = 1.0 - smoothstep(2.0, 8.0, pxSize);
+    relief = macroRidge * 16.5 * macroWeight + stand * 6.4 * standWeight
+           + canopyBump * 1.10 * standWeight + brush * 0.34;
     vec3 sunlitSlope = vec3(1.16, 1.10, 0.88);
     vec3 shadedGroves = vec3(0.46, 0.68, 0.60);
     return mix(sunlitSlope, shadedGroves, clump)
@@ -180,7 +183,10 @@ void main()
     float road = smoothstep(0.10, 0.86, masks.r + breakup);
     float rut = masks.g * smoothstep(0.12, 0.76, bed.x + cover * 0.65) * (1.0 - stream);
     float bank = fragSurfaceData.x;
-    float bankWet = bank * (1.0 - smoothstep(-0.25, 0.28, surfaceWorld.y + breakup));
+    // Multi-band organic riverbank shore: dark glossy wet mud at waterline -> warm damp silt/pebbles -> dry loam
+    float shoreNoise = cover * 0.22 + (bed.x - 0.5) * 0.18;
+    float bankWet = bank * (1.0 - smoothstep(-0.22, 0.22, surfaceWorld.y + shoreNoise));
+    float bankDamp = bank * (1.0 - smoothstep(0.06, 0.52, surfaceWorld.y + shoreNoise));
     float field = 0.0;
     if (u_paddyRect.y > u_paddyRect.x && u_paddyRect.w > u_paddyRect.z) {
         float pWarp = 0.55 * cover + 0.32 * (bed.x - 0.5);
@@ -215,7 +221,8 @@ void main()
     vec3 soil = fragColor.rgb * (1.0 + grain * 0.68 + cover * 0.31);
     float earth = max(parcel, (1.0 - rooted) * 0.48);
     float loose = earth * (1.0 - 0.75 * flooded) * (1.0 - 0.48 * rut);
-    soil *= 1.0 - bankWet * 0.21;
+    soil *= 1.0 - bankWet * 0.36 - bankDamp * 0.12;
+    soil = mix(soil, vec3(0.28, 0.25, 0.20) * (0.90 + 0.20 * bed.x), bankWet * 0.32);
     soil *= 1.0 + loose * (1.48 * dirt + (bed.y - 0.5) * 0.24 * fine + (bed.x - 0.5) * 0.30);
     soil = mix(soil, vec3(0.32, 0.245, 0.155) * (0.94 + 0.14 * bed.x), parcel * 0.56);
 
@@ -412,15 +419,15 @@ void main()
 #if defined(MAP_SURFACE_TERRAIN)
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, micro), chipDetail * (1.0 - regional), 0.42);
 #elif defined(MAP_SURFACE_REGION)
-    if (pxSize < 9.5)
-        litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, regMicro), 0.0, 0.56);
+    if (pxSize < 18.0)
+        litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, regMicro), 0.0, 0.72);
     // Expose weathered karst limestone outcrops & woodland ravines on mountain slopes so distant peaks don't look plastic.
     float regUp = clamp(dot(normalize(terrainNormal), u_surfaceUpView), 0.0, 1.0);
-    float slopeBand = smoothstep(0.93, 0.68, regUp);
+    float slopeBand = smoothstep(0.96, 0.74, regUp);
     if (slopeBand > 0.01) {
         float strata = MapSurfaceFbm2Oct(vec2(regP.x * 0.026 + regP.y * 0.020, surfaceWorld.y * 0.11));
-        float outcrop = smoothstep(0.36, 0.70, strata + slopeBand * 0.35);
-        vec3 rockCol = mix(vec3(0.28, 0.31, 0.30), vec3(0.54, 0.50, 0.44), strata) * colDiffuse.rgb;
+        float outcrop = smoothstep(0.32, 0.66, strata + slopeBand * 0.38);
+        vec3 rockCol = mix(vec3(0.30, 0.33, 0.32), vec3(0.56, 0.52, 0.45), strata) * colDiffuse.rgb;
         color.rgb = mix(color.rgb, rockCol, slopeBand * outcrop * 0.62);
     }
 #elif defined(MAP_SURFACE_APPROACH)
@@ -529,8 +536,17 @@ void main()
         vec3 shIrr = WuxiaPBR_EvalSH9(worldLitN, u_iblSH);
         hemi = mix(hemi, max(hemi * 0.65, shIrr), 0.40);
     }
-    vec3 direct = u_surfaceSunColor * u_surfaceShadowStrength;
-    vec3 lightMul = hemi * (0.48 + u_surfaceNight * 0.28) + direct * (ndl * shadow * 1.04);
+    vec3 direct = ((u_gfxDebugFlags & 2) != 0) ? vec3(0.0) : (u_surfaceSunColor * u_surfaceShadowStrength);
+    if (u_gfxDebugView == 17) color.rgb = vec3(0.5);
+#if defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
+    // Village walls & shaded verandas receive full sky hemisphere + warm courtyard ground bounce
+    // so pillars, wattle walls, and recessed eaves stay readable without crushing to dark brown.
+    vec3 lightMul = hemi * (0.78 + u_surfaceNight * 0.16)
+                  + u_surfaceGroundAmbient * (0.16 * (1.0 - abs(up)))
+                  + direct * (ndl * shadow * 1.02);
+#else
+    vec3 lightMul = hemi * (0.56 + u_surfaceNight * 0.24) + direct * (ndl * shadow * 1.04);
+#endif
 #if defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
     float stoneDebugMoss = 0.0;
     float stoneDebugMineral = 0.0;
@@ -566,7 +582,7 @@ void main()
         float nh4 = nh2 * nh2;
         float nh8 = nh4 * nh4;
         float nh16 = nh8 * nh8;
-        float wetSpec = (nh16 * nh16 * nh4 * nh2) * wet * 0.20;
+        float wetSpec = (nh16 * nh16 * nh4 * nh2) * wet * 0.34;
         lightMul += direct * wetSpec * shadow;
     }
     float sheen = 0.0;
@@ -577,12 +593,15 @@ void main()
         sheen = flooded * (0.09 + 0.61 * (g2 * g2));
         reflectedSky = u_surfaceHaze * mix(0.77, 0.26, u_surfaceNight);
     }
-    float steep = 1.0 - smoothstep(0.42, 0.78, up);
-    color.rgb *= mix(vec3(1.0), vec3(1.03, 0.99, 0.91), steep * 0.35);
+    float steep = 1.0 - smoothstep(0.54, 0.88, up);
+    // Expose cool weathered limestone & warm ochre strata on steep hill ridges and gullies
+    vec3 strataCol = mix(vec3(0.46, 0.48, 0.42), vec3(0.56, 0.50, 0.38), clamp(0.5 + cover * 0.9, 0.0, 1.0));
+    color.rgb = mix(color.rgb, strataCol * (0.92 + 0.16 * bed.x), steep * smoothstep(2.0, 7.5, surfaceWorld.y) * 0.68);
+    color.rgb *= mix(vec3(1.0), vec3(1.03, 0.99, 0.91), steep * 0.25);
 #elif defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
     float vertical = 1.0 - smoothstep(0.1, 0.65, abs(up));
     float damp = vertical * (1.0 - smoothstep(0.45, 1.25, surfaceWorld.y));
-    color.rgb *= mix(vec3(1.0), vec3(0.70, 0.76, 0.77), damp);
+    color.rgb *= mix(vec3(1.0), vec3(0.84, 0.87, 0.86), damp);
     float roof = smoothstep(2.6, 3.2, surfaceWorld.y) * max(up, 0.0);
     float spec9 = 0.0;
     if (shadow > 0.001) {
@@ -653,17 +672,19 @@ void main()
                           (color.rgb * pool * 1.7 + wick * 1.9);
     }
 #endif
-#if defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_APPROACH) || defined(MAP_SURFACE_TERRAIN)
-    if (surfDistSq > 3600.0) {
+    if (surfDistSq > 1156.0 && u_gfxDebugView != 17) {
         float range = sqrt(surfDistSq);
-        float air = 1.0 - exp(-(range - 60.0) * 0.00185);
-        // Layered atmospheric Rayleigh/mist perspective matching the sky horizon
-        vec3 atmoColor = mix(u_surfaceHaze * 0.78,
-                             u_surfaceSkyAmbient * 0.82 + u_surfaceHaze * 0.32,
-                             0.42 * (1.0 - u_surfaceNight));
-        finalColor.rgb = mix(finalColor.rgb, atmoColor, air * 0.86);
-    }
+        // Unified 3-layer atmospheric perspective across terrain, foothill ridges & village structures
+        vec3 atmoColor = mix(u_surfaceHaze * 0.84,
+                             u_surfaceSkyAmbient * 0.78 + u_surfaceHaze * 0.42,
+                             0.48 * (1.0 - u_surfaceNight));
+        float atmoStrength = 0.84;
+#if defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
+        atmoStrength = 0.62;
 #endif
+        finalColor.rgb = Environment_ApplyAerialPerspective(
+            finalColor.rgb, range, surfaceWorld.y, atmoColor, atmoStrength, u_surfaceNight);
+    }
     if (u_surfaceDebug != 0) {
         float slope = 1.0 - clamp(geomSunDot, 0.0, 1.0);
         if (u_surfaceDebug == 1) finalColor.rgb = color.rgb;
@@ -684,5 +705,14 @@ void main()
         if (u_surfaceDebug == 12) finalColor.rgb = mix(vec3(stoneDebugMineral), vec3(0.15, 0.35, 0.12), stoneDebugMoss);
 #endif
         if (u_surfaceDebug == 9) finalColor.rgb = vec3(visibility);
+    } else if (u_gfxDebugView != 0) {
+        if (u_gfxDebugView == 1) finalColor.rgb = vec3(0.0);
+        else if (u_gfxDebugView == 2) finalColor.rgb = color.rgb;
+        else if (u_gfxDebugView == 3) finalColor.rgb = litNormal * 0.5 + 0.5;
+        else if (u_gfxDebugView == 4) finalColor.rgb = color.rgb * direct * (ndl * shadow * 1.04);
+        else if (u_gfxDebugView == 5) finalColor.rgb = color.rgb * hemi * (0.48 + u_surfaceNight * 0.28);
+        else if (u_gfxDebugView == 6) finalColor.rgb = vec3(0.0);
+        else if (u_gfxDebugView == 7) finalColor.rgb = vec3(visibility);
+        else if (u_gfxDebugView == 8) finalColor.rgb = mix(vec3(0.15, 0.35, 0.85), vec3(0.15, 0.85, 0.25), coverage);
     }
 }

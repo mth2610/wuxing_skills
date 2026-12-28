@@ -49,7 +49,8 @@ static inline float CoLau_StemCurveX(float y, float invH)
         normY = 0.0f;
     else if (normY > 1.0f)
         normY = 1.0f;
-    return 0.36f * normY * normY * (0.55f + 0.45f * normY);
+    // Gentle organic stem bow; cluster fountain yaw + per-stem arch + live wind provide varied lean angles.
+    return 0.18f * normY * normY * (0.55f + 0.45f * normY);
 }
 
 static inline float CoLau_StemCurveZ(float y)
@@ -145,11 +146,11 @@ static bool CoLau_BuildTemplateMesh(Mesh *outMesh, int strands, int cylFacets, i
     const float invRings = 1.0f / (float)cylRings;
     const float invFacets = 6.2831853f / (float)cylFacets;
 
-    // 1. Stem Cylinder
+    // 1. Stem Cylinder — substantial cane stalk (17mm base -> 8.5mm collar) so stems stay readable emerging from grass
     for (int r = 0; r <= cylRings; r++)
     {
         float y = H * ((float)r * invRings);
-        float rad = 0.009f * (1.0f - 0.65f * (y * invH));
+        float rad = 0.017f * (1.0f - 0.50f * (y * invH));
         float axX = CoLau_StemCurveX(y, invH);
         float axZ = CoLau_StemCurveZ(y);
 
@@ -403,10 +404,10 @@ MapCoLauField MapProp_CreateCoLauField(const MapCoLauPlacement *placements, int 
             MemFree(pixels);
             return field;
         }
-        float h = (isfinite(p->height) && p->height > 0.5f) ? p->height : 2.80f;
+        float h = (isfinite(p->height) && p->height > 0.5f) ? p->height : 1.55f;
         float sc = (isfinite(p->scale) && p->scale > 0.1f) ? p->scale : 1.0f;
-        // Match shader minimums and its vertical scale (stemH * sc).
-        const float renderedH = fmaxf(h, 1.2f);
+        // Match shader minimums (young shoots down to 0.72m, mature plumes up to ~2.0m)
+        const float renderedH = fmaxf(h, 0.72f);
         const float renderedSc = fmaxf(sc, 0.4f);
         const float top = renderedH * renderedSc;
         const float bendPad = renderedH * 0.42f;
@@ -598,6 +599,19 @@ void MapProp_DrawCoLauFieldBatch(MapCoLauField *fields, int fieldCount, Vector3 
     if (drawCount <= 0)
         return;
 
+    if (s_velCoLauCount < NATURE_VEL_MAX_COLAU)
+    {
+        s_velCoLauQueue[s_velCoLauCount++] = (NatureVelCoLauEntry){
+            .fields = fields,
+            .fieldCount = fieldCount,
+            .worldOffset = worldOffset,
+            .time = time,
+            .prevTime = Nature_ResolveVelPrevTime(fields, time),
+            .windDirection = windDirection,
+            .windStrength = windStrength,
+        };
+    }
+
     if (drawCount > 1)
         CoLau_SortFieldsFrontToBack(drawOrder, drawDepth, drawCount);
 
@@ -679,6 +693,119 @@ void MapProp_DrawCoLauField(MapCoLauField *field, Vector3 worldOffset,
                             float time, Vector2 windDirection, float windStrength)
 {
     MapProp_DrawCoLauFieldBatch(field, 1, worldOffset, time, windDirection, windStrength);
+}
+
+static Shader s_coLauVelShader = {0};
+static unsigned int s_coLauVelShaderId = 0;
+static int s_coLauVelInstLoc = -1, s_coLauVelStrideLoc = -1, s_coLauVelOffsetLoc = -1;
+static int s_coLauVelCurrVpLoc = -1, s_coLauVelPrevVpLoc = -1, s_coLauVelPrevTimeLoc = -1;
+static int s_coLauVelPrevInterMapLoc = -1, s_coLauVelPrevInterCenterLoc = -1, s_coLauVelPrevInterEnLoc = -1;
+
+static Shader CoLau_GetVelShader(void)
+{
+    if (s_coLauVelShader.id == 0 || s_coLauVelShaderId != s_coLauVelShader.id)
+    {
+        if (s_coLauVelShader.id == 0)
+            s_coLauVelShader = ResourceManager_LoadShader("maps/toolkit/shaders/colau_velocity.vs",
+                                                          "maps/toolkit/shaders/colau_velocity.fs");
+        if (s_coLauVelShader.id == 0 || s_coLauVelShader.id == rlGetShaderIdDefault() || !s_coLauVelShader.locs)
+            return s_coLauVelShader;
+        s_coLauVelInstLoc = GetShaderLocation(s_coLauVelShader, "u_coLauInstances");
+        s_coLauVelStrideLoc = GetShaderLocation(s_coLauVelShader, "u_lodStride");
+        s_coLauVelOffsetLoc = GetShaderLocation(s_coLauVelShader, "u_worldOffset");
+        s_coLauVelCurrVpLoc = GetShaderLocation(s_coLauVelShader, "u_currViewProjNoJitter");
+        s_coLauVelPrevVpLoc = GetShaderLocation(s_coLauVelShader, "u_prevViewProjNoJitter");
+        s_coLauVelPrevTimeLoc = GetShaderLocation(s_coLauVelShader, "u_prevTime");
+        s_coLauVelPrevInterMapLoc = GetShaderLocation(s_coLauVelShader, "u_prevInteractionMap");
+        s_coLauVelPrevInterCenterLoc = GetShaderLocation(s_coLauVelShader, "u_prevInteractionCenter");
+        s_coLauVelPrevInterEnLoc = GetShaderLocation(s_coLauVelShader, "u_prevInteractionEnabled");
+        s_coLauVelShader.locs[SHADER_LOC_MATRIX_MVP] = GetShaderLocation(s_coLauVelShader, "mvp");
+        (void)Nature_GetCachedLocs(s_coLauVelShader);
+        s_coLauVelShaderId = s_coLauVelShader.id;
+    }
+    return s_coLauVelShader;
+}
+
+static void CoLau_DrawVelocity(const NatureVelCoLauEntry *entry, Matrix currVP, Matrix prevVP)
+{
+    if (!entry || !entry->fields || entry->fieldCount <= 0 || !s_coLauTemplateReady)
+        return;
+    Shader shader = CoLau_GetVelShader();
+    if (shader.id == 0 || shader.id == rlGetShaderIdDefault() || !shader.locs)
+        return;
+
+    Nature_RefreshFrustumCache();
+    GfxQuality quality = GfxQuality_Get();
+    float rangeScale = (quality >= GFX_HIGH) ? 1.0f : (quality == GFX_MED ? 0.84f : 0.68f);
+    float lodScale = (quality >= GFX_HIGH) ? 1.0f : (quality == GFX_MED ? 0.78f : 0.58f);
+    Vector3 camPos = camera.position;
+
+    Nature_BeginWindReceiverShader(shader);
+    Nature_UpdateShader(shader, entry->time, entry->windDirection, entry->windStrength,
+                        false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
+    if (s_coLauVelCurrVpLoc >= 0) SetShaderValueMatrix(shader, s_coLauVelCurrVpLoc, currVP);
+    if (s_coLauVelPrevVpLoc >= 0) SetShaderValueMatrix(shader, s_coLauVelPrevVpLoc, prevVP);
+    if (s_coLauVelPrevTimeLoc >= 0) SetShaderValue(shader, s_coLauVelPrevTimeLoc, &entry->prevTime, SHADER_UNIFORM_FLOAT);
+    int prevEn = s_naturePrevInteractionReady ? 1 : 0;
+    if (s_coLauVelPrevInterEnLoc >= 0) SetShaderValue(shader, s_coLauVelPrevInterEnLoc, &prevEn, SHADER_UNIFORM_INT);
+    if (s_coLauVelPrevInterCenterLoc >= 0)
+        SetShaderValue(shader, s_coLauVelPrevInterCenterLoc, &s_naturePrevInteractionCenter, SHADER_UNIFORM_VEC2);
+    if (s_coLauVelPrevInterMapLoc >= 0 && s_naturePrevInteractionReady)
+        SetShaderValueTexture(shader, s_coLauVelPrevInterMapLoc, s_naturePrevInteractionTexture);
+
+    rlDisableBackfaceCulling();
+    Matrix model = MatrixTranslate(entry->worldOffset.x, entry->worldOffset.y, entry->worldOffset.z);
+    model = MatrixMultiply(model, rlGetMatrixTransform());
+    Matrix mvp = MatrixMultiply(MatrixMultiply(model, rlGetMatrixModelview()), rlGetMatrixProjection());
+    SetShaderValueMatrix(shader, shader.locs[SHADER_LOC_MATRIX_MVP], mvp);
+    if (s_coLauVelOffsetLoc >= 0) SetShaderValue(shader, s_coLauVelOffsetLoc, &entry->worldOffset, SHADER_UNIFORM_VEC3);
+    if (s_coLauVelInstLoc >= 0)
+    {
+        int u0 = 0;
+        SetShaderValue(shader, s_coLauVelInstLoc, &u0, SHADER_UNIFORM_INT);
+    }
+
+    unsigned int activeVao = 0, activeTex = 0;
+    int activeStride = -1;
+    for (int i = 0; i < entry->fieldCount; ++i)
+    {
+        MapCoLauField *field = &entry->fields[i];
+        if (!field->ready || field->instanceCount <= 0) continue;
+        Vector3 center = Vector3Add(field->boundsCenter, entry->worldOffset);
+        Vector3 d = Vector3Subtract(camPos, center);
+        float distSq = d.x * d.x + d.y * d.y + d.z * d.z;
+        float maxDraw = field->drawDistance * rangeScale + field->boundsRadius;
+        if (distSq > maxDraw * maxDraw) continue;
+        if (!Nature_IsChunkVisibleFast(center, field->boundsRadius)) continue;
+        float lodDist = field->lodDistance * lodScale + field->boundsRadius;
+        bool isFar = (distSq > lodDist * lodDist);
+        const Mesh *mesh = ((quality == GFX_LOW) || isFar) ? &s_coLauLodMesh : &s_coLauMesh;
+        int stride = isFar ? 2 : 1;
+        int instances = (stride > 1) ? (1 + (field->instanceCount - 1) / stride) : field->instanceCount;
+        if (instances <= 0) continue;
+        if (activeStride != stride && s_coLauVelStrideLoc >= 0)
+        {
+            SetShaderValue(shader, s_coLauVelStrideLoc, &stride, SHADER_UNIFORM_INT);
+            activeStride = stride;
+        }
+        if (activeTex != field->instanceTexture.id)
+        {
+            rlActiveTextureSlot(0);
+            rlEnableTexture(field->instanceTexture.id);
+            activeTex = field->instanceTexture.id;
+        }
+        if (activeVao != mesh->vaoId)
+        {
+            rlEnableVertexArray(mesh->vaoId);
+            activeVao = mesh->vaoId;
+        }
+        rlDrawVertexArrayElementsInstanced(0, mesh->triangleCount * 3, NULL, instances);
+    }
+    if (activeVao != 0) rlDisableVertexArray();
+    rlActiveTextureSlot(0);
+    rlDisableTexture();
+    Nature_EndWindReceiverShader();
+    rlEnableBackfaceCulling();
 }
 
 void MapProp_DrawCoLauFieldShadowCasterBatch(MapCoLauField *fields, int fieldCount, Vector3 worldOffset,

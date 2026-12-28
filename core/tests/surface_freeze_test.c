@@ -77,7 +77,10 @@ static Texture2D LoadTextureFromImage(Image img) {
     t.format = img.format;
     return t;
 }
-static void GenTextureMipmaps(Texture2D *t) { (void)t; }
+static Texture2D ResourceManager_LoadTextureVariant(const char *path, bool mip, int filter, int wrap) {
+    (void)path; (void)mip; (void)filter; (void)wrap;
+    return (Texture2D){ .id = 43 };
+}
 static void SetTextureWrap(Texture2D t, int w) { (void)t; (void)w; }
 static void SetTextureFilter(Texture2D t, int f) { (void)t; (void)f; }
 static void UpdateTexture(Texture2D t, const void *pixels) { (void)t; (void)pixels; g_updateTexCalls++; }
@@ -300,9 +303,12 @@ int main(void) {
 
     VC_SurfaceFreezeInstance *radInst = &s_sfrzInstances[0];
     CHECK(radInst->waterMask < 0.01f, "Ground radial freeze has waterMask ~ 0");
-    CHECK(fabsf(radInst->gridY[0] - (0.25f + 0.015f)) < 0.002f, "Radial grid conforms to ground height");
+    CHECK(fabsf(radInst->centerY - 0.25f) < 0.002f, "Radial grid conforms to ground height");
 
+    SurfaceFreeze_EnsureFieldTex(radInst->fieldSlot);
     SurfaceFreeze_UploadFieldSlot(radInst);
+    SurfaceFreeze_UploadFieldSlot(radInst);
+    CHECK(g_updateTexCalls == 1, "Prewarmed field uploads only once across repeated draws");
     CHECK(!radInst->fieldDirty, "Radial field upload clears dirty flag");
     unsigned char arrCenter = SampleBakedChannel(0.0f, 0.0f, radInst->halfU, radInst->halfV, 0);
     unsigned char arrMid    = SampleBakedChannel(1.5f, 0.0f, radInst->halfU, radInst->halfV, 0);
@@ -326,7 +332,7 @@ int main(void) {
     int hWater = VFX_ComposeSurfaceFreezeRadial((Vector3){ 2.0f, 0.0f, 2.0f }, 2.2f, 0.6f, 1.0f);
     CHECK(hWater > 0, "Water radial freeze spawns");
     CHECK(s_sfrzInstances[1].waterMask > 0.99f, "Water freeze detects waterMask ~ 1.0");
-    CHECK(fabsf(s_sfrzInstances[1].gridY[0] - (1.10f + 0.015f)) < 0.002f,
+    CHECK(fabsf(s_sfrzInstances[1].centerY - 1.10f) < 0.002f,
           "Water freeze conforms to water surface Y");
 
     /* 3. Path A -> B freeze: oriented OBB, monotonic A -> B arrival, curved waypoints */
@@ -362,6 +368,16 @@ int main(void) {
     curveCfg.pathPointCount = 3;
     int hCurve = VFX_ComposeSurfaceFreeze(&curveCfg);
     CHECK(hCurve > 0 && s_sfrzInstances[1].spineCount == 3, "Curved pathPoints[] waypoints preserved");
+
+    curveCfg.pathPointCount = 20;
+    for (int i = 0; i < 16; ++i) curveCfg.pathPoints[i] = (Vector3){(float)i,0,0};
+    VFX_ComposeSurfaceFreeze(&curveCfg);
+    CHECK(s_sfrzInstances[2].spineCount == 16, "Oversized paths stop at the public array capacity");
+    int uploads = g_updateTexCalls;
+    SurfaceFreeze_UploadFieldSlot(&s_sfrzInstances[2]);
+    CHECK(s_sfrzFields[2].tex.id && g_updateTexCalls == uploads, "Cold slot receives a single initial upload");
+    for (int i = 0; i < VC_SF_FIELD_SLOTS; ++i) VFX_ComposeSurfaceFreeze(&curveCfg);
+    CHECK(VC_SurfaceFreeze_GetActiveCount() == VC_SF_FIELD_SLOTS, "Evicted fields no longer remain active");
 
     /* 4. Lifecycle expiration */
     for (int step = 0; step < 400; step++) {

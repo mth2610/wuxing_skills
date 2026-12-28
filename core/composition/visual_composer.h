@@ -50,6 +50,10 @@
 void VFX_Compose_PrewarmCombat(void);
 // Borrowed shader handles for render-target pipeline prewarming. Getters never
 // allocate or draw and can return a zero handle before VFX_Compose_PrewarmCombat.
+Shader VFX_Compose_GetSurfaceFreezeShader(void);
+Shader VFX_Compose_GetEarthCrackFieldShader(void);
+Shader VFX_Compose_GetEarthCrackParticleShader(void);
+Shader VFX_Compose_GetEarthFractureShader(void);
 Shader VFX_Compose_GetShockwaveShader(void);
 Shader VFX_Compose_GetShockRingShader(void);
 Shader VFX_Compose_GetSlashShader(void);

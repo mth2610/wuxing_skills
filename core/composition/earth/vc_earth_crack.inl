@@ -47,7 +47,6 @@
 #define VC_EARTH_CRACK_MAX_SEGMENTS   96
 #define VC_EARTH_CRACK_FIELD_SLOTS    8
 #define VC_EARTH_CRACK_FIELD_RES      512
-#define VC_EARTH_CRACK_NOISE_RES      512
 #define VC_EARTH_CRACK_MAX_BAKE_SEGS  512
 #define VC_EARTH_CRACK_MAX_PARTS      512
 
@@ -130,7 +129,6 @@ typedef struct {
 } EarthCrackFieldSlot;
 
 typedef struct {
-    bool      tried;
     Shader    shader;
     int       locCrackField;
     int       locRockNoise;
@@ -150,7 +148,6 @@ typedef struct {
 } EarthCrackFieldShader;
 
 typedef struct {
-    bool   tried;
     Shader shader;
     int    locPartKind;
     int    locGlowStrength;
@@ -161,14 +158,11 @@ typedef struct {
 static VC_EarthCrackInstance s_earthCrackInstances[VC_EARTH_CRACK_MAX_INSTANCES];
 static EarthCrackFieldSlot   s_earthCrackFields[VC_EARTH_CRACK_FIELD_SLOTS];
 static Texture2D             s_earthCrackNoiseTex = { 0 };
-static bool                  s_earthCrackNoiseReady = false;
 static bool                  s_earthCrackGpuInit = false;
 static EarthCrackFieldShader s_ecFieldSh = { 0 };
 static EarthCrackPartShader  s_ecPartSh = { 0 };
 // Shared static bake scratch buffers (reused on spawn upload, zero malloc)
-static unsigned char         s_ecNoiseRgba[VC_EARTH_CRACK_NOISE_RES * VC_EARTH_CRACK_NOISE_RES * 4];
 static unsigned char         s_ecBakeRgba[VC_EARTH_CRACK_FIELD_RES * VC_EARTH_CRACK_FIELD_RES * 4];
-static float                 s_ecBakeDepth[VC_EARTH_CRACK_FIELD_RES * VC_EARTH_CRACK_FIELD_RES];
 
 static VFX_EarthCrackConfig  s_liveEarthCrackConfig;
 static bool                  s_earthCrackInit = false;
@@ -237,116 +231,17 @@ static inline Vector3 EarthCrack_ToLinearVec3(Color c)
     };
 }
 
-// ── Tileable Procedural Rock Noise (512x512 RGBA8, baked once) ──────────────
-// R: 5-octave periodic FBM, G: shifted FBM, B: warped Voronoi edge (b - a),
-// A: high-frequency periodic micro-grit. Matches the WebGL2 reference exactly.
-static inline float EarthCrack_TileHash(int ix, int iy, int period, int salt)
-{
-    int wx = ((ix % period) + period) % period;
-    int wy = ((iy % period) + period) % period;
-    unsigned int h = EarthCrack_Hash((unsigned int)wx * 73856093u ^
-                                     (unsigned int)wy * 19349663u ^
-                                     (unsigned int)salt * 83492791u);
-    return (float)(h & 0xFFFFu) / 65535.0f;
-}
-
-static inline float EarthCrack_TileNoise(float u, float v, int period, int salt)
-{
-    float px = u * (float)period;
-    float py = v * (float)period;
-    int ix = (int)floorf(px);
-    int iy = (int)floorf(py);
-    float fx = px - (float)ix;
-    float fy = py - (float)iy;
-    fx = fx * fx * (3.0f - 2.0f * fx);
-    fy = fy * fy * (3.0f - 2.0f * fy);
-    float n00 = EarthCrack_TileHash(ix,     iy,     period, salt);
-    float n10 = EarthCrack_TileHash(ix + 1, iy,     period, salt);
-    float n01 = EarthCrack_TileHash(ix,     iy + 1, period, salt);
-    float n11 = EarthCrack_TileHash(ix + 1, iy + 1, period, salt);
-    float nx0 = n00 + (n10 - n00) * fx;
-    float nx1 = n01 + (n11 - n01) * fx;
-    return nx0 + (nx1 - nx0) * fy;
-}
-
-static float EarthCrack_TileFbm(float u, float v, int salt)
-{
-    float sum = 0.0f;
-    float amp = 0.50f;
-    int period = 5;
-    for (int i = 0; i < 5; i++) {
-        sum += amp * EarthCrack_TileNoise(u, v, period, salt + i * 31);
-        amp *= 0.52f;
-        period *= 2;
-    }
-    return Clamp(sum, 0.0f, 1.0f);
-}
-
-static float EarthCrack_TileVoronoiEdge(float u, float v)
-{
-    const int n = 14;
-    float px = u * (float)n;
-    float py = v * (float)n;
-    int ix = (int)floorf(px);
-    int iy = (int)floorf(py);
-    float fx = px - (float)ix;
-    float fy = py - (float)iy;
-    float a = 8.0f, b = 8.0f;
-    for (int dy = -1; dy <= 1; dy++) {
-        for (int dx = -1; dx <= 1; dx++) {
-            float ox = EarthCrack_TileHash(ix + dx, iy + dy, n, 17);
-            float oy = EarthCrack_TileHash(ix + dx, iy + dy, n, 97);
-            float rx = (float)dx + ox - fx;
-            float ry = (float)dy + oy - fy;
-            float d = sqrtf(rx * rx + ry * ry);
-            if (d < a) { b = a; a = d; }
-            else if (d < b) { b = d; }
-        }
-    }
-    return Clamp(b - a, 0.0f, 1.0f);
-}
+#include "earth_crack_raster.inl"
 
 static void EarthCrack_EnsureGpuResources(void)
 {
+    if (s_earthCrackGpuInit) return;
     s_earthCrackGpuInit = true;
+    // Fixed periodic FBM, warped Voronoi and grit are baked offline.
+    s_earthCrackNoiseTex = ResourceManager_LoadTextureVariant(
+        "assets/textures/earth_crack_noise.png", true, TEXTURE_FILTER_TRILINEAR, TEXTURE_WRAP_REPEAT);
 
-    if (!s_earthCrackNoiseReady) {
-        s_earthCrackNoiseReady = true;
-        const int res = VC_EARTH_CRACK_NOISE_RES;
-        for (int y = 0; y < res; y++) {
-            float v = (float)y / (float)res;
-            for (int x = 0; x < res; x++) {
-                float u = (float)x / (float)res;
-                float r = EarthCrack_TileFbm(u, v, 11);
-                float g = EarthCrack_TileFbm(u + 0.5f, v + 0.5f, 11);
-                float wx = (EarthCrack_TileFbm(u + 0.31f, v + 0.31f, 23) - 0.5f) * 0.06f;
-                float wy = (EarthCrack_TileFbm(u + 0.67f, v + 0.67f, 37) - 0.5f) * 0.06f;
-                float bv = EarthCrack_TileVoronoiEdge(u + wx, v + wy);
-                float a = EarthCrack_TileNoise(u, v, 128, 73);
-                int idx = (y * res + x) * 4;
-                s_ecNoiseRgba[idx + 0] = (unsigned char)Clamp(r * 255.0f + 0.5f, 0.0f, 255.0f);
-                s_ecNoiseRgba[idx + 1] = (unsigned char)Clamp(g * 255.0f + 0.5f, 0.0f, 255.0f);
-                s_ecNoiseRgba[idx + 2] = (unsigned char)Clamp(bv * 255.0f + 0.5f, 0.0f, 255.0f);
-                s_ecNoiseRgba[idx + 3] = (unsigned char)Clamp(a * 255.0f + 0.5f, 0.0f, 255.0f);
-            }
-        }
-        Image img = {
-            .data = s_ecNoiseRgba,
-            .width = res,
-            .height = res,
-            .mipmaps = 1,
-            .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8
-        };
-        s_earthCrackNoiseTex = LoadTextureFromImage(img);
-        if (s_earthCrackNoiseTex.id != 0) {
-            GenTextureMipmaps(&s_earthCrackNoiseTex);
-            SetTextureWrap(s_earthCrackNoiseTex, TEXTURE_WRAP_REPEAT);
-            SetTextureFilter(s_earthCrackNoiseTex, TEXTURE_FILTER_TRILINEAR);
-        }
-    }
-
-    if (!s_ecFieldSh.tried) {
-        s_ecFieldSh.tried = true;
+    {
         Shader sh = ResourceManager_LoadShader("core/shaders/earth_crack_field.vs",
                                                "core/shaders/earth_crack_field.fs");
         if (sh.id != 0 && sh.id != rlGetShaderIdDefault()) {
@@ -369,8 +264,7 @@ static void EarthCrack_EnsureGpuResources(void)
         }
     }
 
-    if (!s_ecPartSh.tried) {
-        s_ecPartSh.tried = true;
+    {
         Shader sh = ResourceManager_LoadShader("core/shaders/earth_crack_particle.vs",
                                                "core/shaders/earth_crack_particle.fs");
         if (sh.id != 0 && sh.id != rlGetShaderIdDefault()) {
@@ -390,7 +284,7 @@ static void EarthCrack_EnsureFieldTex(int slot)
     if (fs->texReady) return;
     fs->texReady = true;
     const int res = VC_EARTH_CRACK_FIELD_RES;
-    memset(s_ecBakeRgba, 0, sizeof(s_ecBakeRgba));
+    // Static scratch is zero at startup. Cold slots receive their final field directly.
     Image img = {
         .data = s_ecBakeRgba,
         .width = res,
@@ -415,89 +309,17 @@ static void EarthCrack_UploadFieldSlot(VC_EarthCrackInstance *inst)
         inst->fieldDirty = false;
         return;
     }
-    EarthCrack_EnsureFieldTex(slot);
     EarthCrackFieldSlot *fs = &s_earthCrackFields[slot];
-    if (fs->tex.id == 0) {
+    if (!s_ecFieldSh.shader.id || !s_earthCrackNoiseTex.id || (fs->texReady && !fs->tex.id)) {
         inst->fieldDirty = false;
         return;
     }
 
-    const int res = VC_EARTH_CRACK_FIELD_RES;
-    const int total = res * res;
-    for (int i = 0; i < total; i++) {
-        s_ecBakeDepth[i] = 1e9f;
-        int o = i * 4;
-        s_ecBakeRgba[o + 0] = 255;
-        s_ecBakeRgba[o + 1] = 255;
-        s_ecBakeRgba[o + 2] = 0;
-        s_ecBakeRgba[o + 3] = 128;
-    }
-
-    float cx = inst->fieldCenterX;
-    float cz = inst->fieldCenterZ;
-    float halfSpan = fmaxf(inst->fieldHalfSpan, 0.5f);
-    float invSpan2 = 1.0f / (halfSpan * 2.0f);
-    float pad = fmaxf(inst->fieldPad, 0.12f);
-    float invPad = 1.0f / pad;
-    float maxW = fmaxf(inst->fieldMaxHalfW, 0.04f);
-    float invMaxW = 1.0f / maxW;
-
-    for (int s = 0; s < fs->segCount; s++) {
-        const EarthCrackBakeSeg *sg = &fs->segs[s];
-        float x0 = sg->x0 - cx, z0 = sg->z0 - cz;
-        float x1 = sg->x1 - cx, z1 = sg->z1 - cz;
-        float bx = x1 - x0, bz = z1 - z0;
-        float bLenSq = bx * bx + bz * bz;
-        float invBLenSq = (bLenSq > 1e-7f) ? (1.0f / bLenSq) : 0.0f;
-
-        float minX = fminf(x0, x1) - pad;
-        float maxX = fmaxf(x0, x1) + pad;
-        float minZ = fminf(z0, z1) - pad;
-        float maxZ = fmaxf(z0, z1) + pad;
-
-        int ix0 = (int)floorf(((minX * invSpan2) + 0.5f) * (float)res);
-        int ix1 = (int)ceilf (((maxX * invSpan2) + 0.5f) * (float)res);
-        int iz0 = (int)floorf(((minZ * invSpan2) + 0.5f) * (float)res);
-        int iz1 = (int)ceilf (((maxZ * invSpan2) + 0.5f) * (float)res);
-        if (ix0 < 0) ix0 = 0;
-        if (iz0 < 0) iz0 = 0;
-        if (ix1 >= res) ix1 = res - 1;
-        if (iz1 >= res) iz1 = res - 1;
-
-        unsigned char plateB = (unsigned char)Clamp(sg->plate * 255.0f + 0.5f, 0.0f, 255.0f);
-
-        for (int iz = iz0; iz <= iz1; iz++) {
-            float pz = ((((float)iz + 0.5f) / (float)res) - 0.5f) * (halfSpan * 2.0f);
-            float dz0 = pz - z0;
-            int row = iz * res;
-            for (int ix = ix0; ix <= ix1; ix++) {
-                float px = ((((float)ix + 0.5f) / (float)res) - 0.5f) * (halfSpan * 2.0f);
-                float dx0 = px - x0;
-                float h = (dx0 * bx + dz0 * bz) * invBLenSq;
-                if (h < 0.0f) h = 0.0f;
-                else if (h > 1.0f) h = 1.0f;
-                float rx = dx0 - bx * h;
-                float rz = dz0 - bz * h;
-                float dSq = rx * rx + rz * rz;
-                if (dSq >= pad * pad) continue;
-                float d = sqrtf(dSq);
-                float w = sg->w0 + (sg->w1 - sg->w0) * h;
-                float sdf = d - w;
-                int idx = row + ix;
-                if (sdf < s_ecBakeDepth[idx]) {
-                    s_ecBakeDepth[idx] = sdf;
-                    float t = sg->t0 + (sg->t1 - sg->t0) * h;
-                    int o = idx * 4;
-                    s_ecBakeRgba[o + 0] = (unsigned char)Clamp(d * invPad * 255.0f + 0.5f, 0.0f, 255.0f);
-                    s_ecBakeRgba[o + 1] = (unsigned char)Clamp(t * 255.0f + 0.5f, 0.0f, 255.0f);
-                    s_ecBakeRgba[o + 2] = (unsigned char)Clamp(w * invMaxW * 255.0f + 0.5f, 0.0f, 255.0f);
-                    s_ecBakeRgba[o + 3] = plateB;
-                }
-            }
-        }
-    }
-
-    UpdateTexture(fs->tex, s_ecBakeRgba);
+    EarthCrack_RasterField(fs->segs, fs->segCount, inst->fieldCenterX, inst->fieldCenterZ,
+                           fmaxf(inst->fieldHalfSpan, 0.5f), fmaxf(inst->fieldPad, 0.12f),
+                           fmaxf(inst->fieldMaxHalfW, 0.04f), s_ecBakeRgba);
+    if (fs->texReady) UpdateTexture(fs->tex, s_ecBakeRgba);
+    else EarthCrack_EnsureFieldTex(slot);
     inst->fieldDirty = false;
 }
 
@@ -2216,21 +2038,32 @@ static void EarthCrack_DrawFieldParticles(const VC_EarthCrackInstance *inst,
     (void)cam;
 }
 
-static void EarthCrack_EmitFieldGrid(const VC_EarthCrackInstance *inst)
+static void EarthCrack_SampleFieldGrid(const VC_EarthCrackInstance *inst, float ys[17][17])
 {
     const int grid = 16;
     float cx = inst->fieldCenterX;
     float cz = inst->fieldCenterZ;
     float hs = inst->fieldHalfSpan;
     float step = (hs * 2.0f) / (float)grid;
-    float ys[17][17];
+    // The coarse terrain mesh interpolates the uplifted shoulders over the
+    // mouth. Clear that envelope without feeding the pit back into its receiver.
+    float lift = 0.008f + Clamp(inst->config.depth * 0.31f, 0.004f, 0.064f);
     for (int gz = 0; gz <= grid; gz++) {
         float wz = (cz - hs) + (float)gz * step;
         for (int gx = 0; gx <= grid; gx++) {
             float wx = (cx - hs) + (float)gx * step;
-            ys[gz][gx] = EarthFracture_ReceiverY(wx, wz) + 0.012f;
+            ys[gz][gx] = EarthFracture_ReceiverY(wx, wz) + lift;
         }
     }
+}
+
+static void EarthCrack_EmitFieldGrid(const VC_EarthCrackInstance *inst, float ys[17][17])
+{
+    const int grid = 16;
+    float cx = inst->fieldCenterX, cz = inst->fieldCenterZ, hs = inst->fieldHalfSpan;
+    float step = (hs * 2.0f) / (float)grid;
+    rlCheckRenderBatchLimit(grid * grid * 4);
+    rlColor4ub(255, 255, 255, 255);
     rlBegin(RL_QUADS);
     for (int gz = 0; gz < grid; gz++) {
         float lz0 = -hs + (float)gz * step;
@@ -2242,8 +2075,6 @@ static void EarthCrack_EmitFieldGrid(const VC_EarthCrackInstance *inst)
             float lx1 = lx0 + step;
             float wx0 = cx + lx0;
             float wx1 = cx + lx1;
-            rlCheckRenderBatchLimit(4);
-            rlColor4ub(255, 255, 255, 255);
             rlTexCoord2f(lx0, lz0); rlVertex3f(wx0, ys[gz][gx],         wz0);
             rlTexCoord2f(lx0, lz1); rlVertex3f(wx0, ys[gz + 1][gx],     wz1);
             rlTexCoord2f(lx1, lz1); rlVertex3f(wx1, ys[gz + 1][gx + 1], wz1);
@@ -2325,9 +2156,12 @@ void VC_EarthCrack_Draw3D(Camera3D cam)
             };
             float fieldParams[4] = { inst->fieldHalfSpan, inst->fieldPad, inst->fieldMaxHalfW, visualDepth };
             float timing[4]      = { inst->timer, spreadDur, openDur, lifeAlpha };
-            float styleParams[4] = { glowStrength, (float)GetTime(), shockOn, fmaxf(cfg->length, 0.6f) };
+            float styleParams[4] = { glowStrength, inst->timer, shockOn, fmaxf(cfg->length, 0.6f) };
             float passBody[4]    = { 0.0f, warpAmp, texelW, inst->fieldScale };
             float passEmit[4]    = { 1.0f, warpAmp, texelW, inst->fieldScale };
+
+            float heights[17][17];
+            EarthCrack_SampleFieldGrid(inst, heights);
 
             // Pass 1: Unified parallax-marched rock chasm + molten/Qi interior + AO + shock ring
             {
@@ -2353,7 +2187,7 @@ void VC_EarthCrack_Draw3D(Camera3D cam)
                     if (s_ecFieldSh.locPassParams >= 0)  SetShaderValue(s_ecFieldSh.shader, s_ecFieldSh.locPassParams, passBody, SHADER_UNIFORM_VEC4);
                     if (s_ecFieldSh.locShockOrigin >= 0) SetShaderValue(s_ecFieldSh.shader, s_ecFieldSh.locShockOrigin, &shockOrigin, SHADER_UNIFORM_VEC2);
                     rlSetTexture(fs->tex.id);
-                    EarthCrack_EmitFieldGrid(inst);
+                    EarthCrack_EmitFieldGrid(inst, heights);
                     rlDrawRenderBatchActive();
                     rlSetTexture(0);
                     EndShaderMode();
@@ -2387,7 +2221,7 @@ void VC_EarthCrack_Draw3D(Camera3D cam)
                     if (s_ecFieldSh.locPassParams >= 0)  SetShaderValue(s_ecFieldSh.shader, s_ecFieldSh.locPassParams, passEmit, SHADER_UNIFORM_VEC4);
                     if (s_ecFieldSh.locShockOrigin >= 0) SetShaderValue(s_ecFieldSh.shader, s_ecFieldSh.locShockOrigin, &shockOrigin, SHADER_UNIFORM_VEC2);
                     rlSetTexture(fs->tex.id);
-                    EarthCrack_EmitFieldGrid(inst);
+                    EarthCrack_EmitFieldGrid(inst, heights);
                     rlDrawRenderBatchActive();
                     rlSetTexture(0);
                     EndShaderMode();

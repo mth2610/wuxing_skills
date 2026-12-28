@@ -57,6 +57,23 @@ void main()
     if (distSq < 900.0) {
         lit += VFXLights_Accumulate(v_worldPos, N, lit * 0.4);
     }
+    if (u_aerialHaze.a > 0.001 && distSq > 1156.0 && u_gfxDebugView != 17) {
+        lit = Environment_ApplyAerialPerspective(
+            lit, v_distToCam, v_worldPos.y, u_aerialHaze.rgb, u_aerialHaze.a * 0.76, 0.0);
+    }
 
+    if (u_gfxDebugView != 0 && u_gfxDebugView != 16) {
+        if (u_gfxDebugView == 1) lit = vec3(1.0);
+        else if (u_gfxDebugView == 2) lit = v_color;
+        else if (u_gfxDebugView == 3) lit = N * 0.5 + 0.5;
+        else if (u_gfxDebugView == 7) lit = vec3(shadowVis);
+        else if (u_gfxDebugView == 10) {
+            vec2 cell = floor(v_worldPos.xz * 2.0);
+            float idHash = fract(52.9829189 * fract(dot(cell, vec2(0.06711056, 0.00583715))));
+            lit = vec3(idHash, fract(idHash * 3.7), 1.0 - idHash);
+        } else if (u_gfxDebugView == 17) {
+            lit = vec3(0.5) * mix(0.68, 1.06, shadowVis);
+        }
+    }
     finalColor = vec4(lit, 1.0);
 }

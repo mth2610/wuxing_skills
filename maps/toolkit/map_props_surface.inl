@@ -48,6 +48,8 @@ MapSurfaceShader MapSurface_LoadShader(const char *defines, bool batch)
         .cloud = cloud,
         .worldFromView = GetShaderLocation(shader, "u_worldFromView"),
         .debug = GetShaderLocation(shader, "u_surfaceDebug"),
+        .gfxDebugView = GetShaderLocation(shader, "u_gfxDebugView"),
+        .gfxDebugFlags = GetShaderLocation(shader, "u_gfxDebugFlags"),
         .night = GetShaderLocation(shader, "u_surfaceNight"),
         .haze = GetShaderLocation(shader, "u_surfaceHaze"),
         .lamp = GetShaderLocation(shader, "u_lamp"),
@@ -81,6 +83,14 @@ void MapSurface_Begin(MapSurfaceShader receiver, const MapSurfaceLightingState *
         SetShaderValueMatrix(receiver.shader, receiver.worldFromView, MatrixInvert(transform));
     if (receiver.debug >= 0)
         SetShaderValue(receiver.shader, receiver.debug, &debugView, SHADER_UNIFORM_INT);
+    if (receiver.gfxDebugView >= 0) {
+        int dv = (int)GfxDebug_GetView();
+        SetShaderValue(receiver.shader, receiver.gfxDebugView, &dv, SHADER_UNIFORM_INT);
+    }
+    if (receiver.gfxDebugFlags >= 0) {
+        int df = (int)GfxDebug_GetShaderFlags();
+        SetShaderValue(receiver.shader, receiver.gfxDebugFlags, &df, SHADER_UNIFORM_INT);
+    }
     if (receiver.night >= 0)
         SetShaderValue(receiver.shader, receiver.night, &lighting->night, SHADER_UNIFORM_FLOAT);
     if (receiver.haze >= 0) {
