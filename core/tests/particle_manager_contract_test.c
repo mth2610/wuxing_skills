@@ -22,7 +22,7 @@ int main(void)
     int bad = 0;
     bad += !Has("core/particles/particle_manager.c", "ParticleManager_GPUCanRun");
     bad += !Has("core/particles/particle_manager.c", "PARTICLE_SIM_GPU_ONLY && !gpuOK");
-    bad += !Has("core/particles/particle_manager.c", "ParticleManager_Update(float dt) { if (!s_initialized) return; UpdateParticles(dt); GpuParticleSystem_Update(dt);");
+    bad += !Has("core/particles/particle_manager.c", "ParticleManager_Update(float dt) { if (!s_initialized || !isfinite(dt) || dt < 0.0f) return; UpdateParticles(dt); GpuParticleSystem_Update(dt);");
     bad += !Has("core/particles/particle_manager.c", "void ParticleManager_DrawBody(Camera3D c, Texture2D t)");
     bad += !Has("core/particles/particle_manager.c", "void ParticleManager_DrawEmission(Camera3D c, Texture2D t)");
     bad += !Has("core/particles/particle_manager.c", "GpuParticleSystem_Draw(c, ParticleSystem_DefaultSprite());");
@@ -39,6 +39,11 @@ int main(void)
     bad += !Has("core/particles/gpu/particle_gpu_backend.c", "rlDisableDepthMask();");
     bad += !Has("core/particles/gpu/particle_gpu_backend.c", "rlDisableDepthTest();");
     bad += !Has("core/particles/shaders/gpu/particle_gpu.fs", "SoftParticle_Factor(u_softFade)");
+    bad += !Has("core/composition/fire/vc_surface_burn.inl", "FVol_EmitGuidedParticles(");
+    bad += Has("core/composition/fire/vc_surface_burn.inl", "Burn_EmitQuad(");
+    bad += !Has("core/composition/fire/flame_volume.inl", "ParticleManager_SpawnSurfaceOverlay(pc, surfaceOwner)");
+    bad += !Has("core/particles/particle_system.c", "(p->renderMode == PS_SURFACE_OVERLAY) != (layerFilter >= PS_LAYER_OVERLAY)");
+    bad += !Has("main.c", "ParticleManager_DrawSurfaceOverlays(camera, globalParticleTex)");
     printf("particle manager contract: %s\n", bad ? "FAIL" : "PASS");
     return bad ? 1 : 0;
 }

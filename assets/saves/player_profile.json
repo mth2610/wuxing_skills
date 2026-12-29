@@ -45,8 +45,8 @@
   "stone_4": 0,
   "pvpMatchesToday": 0,
   "pvpDayStamp": 0,
-  "slot_0": "GLTBC_TIEM_LONG_VAT_DUNG",
-  "slot_1": "GLTBC_KIEN_LONG_TAI_DIEN",
+  "slot_0": "HBCP_DIEM_SUONG",
+  "slot_1": "HBCP_PHAT_TUYET",
   "slot_2": "HBCP_HAN_LUU_SONG_CHUONG",
   "slot_3": "HBCP_HOI_PHONG_NHIEP_TUYET",
   "slot_4": "HBCP_BANG_HA_HOP_AN",
@@ -313,5 +313,5 @@
   "sk_unl_KMKP_THU_PHONG_BO": 1,
   "sk_lvl_KMKP_THU_PHONG_BO": 1,
   "sk_xp_KMKP_THU_PHONG_BO": 54,
-  "integrityHash": 3695437026
+  "integrityHash": 3172380208
 }

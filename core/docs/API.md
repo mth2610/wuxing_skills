@@ -259,6 +259,8 @@ _Inline helpers / macros only — see header._
 ```c
   void InitParticleSystem(void);
   void ParticleSystem_SpawnLegacy(ParticleConfig config);
+  void ParticleSystem_ClearSurfaceOverlay(int owner);
+  void ParticleSystem_DrawSurfaceOverlays(Camera3D camera, Texture2D texture);
   void ParticleSystem_SpawnFromEmitter(ParticleConfig config, int emitterId, int renderMode);
   int ParticleSystem_GetSurfaceSamples(int emitterId, ParticleSurfaceSample *outSamples, int maxSamples);
   int ParticleSystem_CountSurfaceSamples(int emitterId);
@@ -312,6 +314,9 @@ _Inline helpers / macros only — see header._
   void ParticleManager_Draw(Camera3D camera, Texture2D fallbackTexture);
   void ParticleManager_DrawBody(Camera3D camera, Texture2D fallbackTexture);
   void ParticleManager_DrawEmission(Camera3D camera, Texture2D fallbackTexture);
+  void ParticleManager_SpawnSurfaceOverlay(ParticleConfig config, int owner);
+  void ParticleManager_ClearSurfaceOverlay(int owner);
+  void ParticleManager_DrawSurfaceOverlays(Camera3D camera, Texture2D fallbackTexture);
   bool ParticleManager_HasEmissionParticles(void);
   void ParticleManager_GetStats(ParticleManagerStats *outStats);
   void ParticleManager_SpawnCompatibility(ParticleConfig config);
@@ -1180,6 +1185,19 @@ _Inline helpers / macros only — see header._
   int VFX_MistVeil_GetParams(VFX_MistVeilConfig *cfg, VFX_ParamDef *outParams, int maxParams);
   const char *VFX_MistVeilPreset_Name(VFX_MistVeilPreset preset);
   void VFX_ComposeMistVeilConfig(Vector3 source, Vector3 target, const VFX_MistVeilConfig *cfg);
+  VFX_ColdAirflowConfig VFX_ColdAirflow_DefaultConfig(void);
+  VFX_ColdAirflowConfig *VFX_ColdAirflow_GetLiveConfig(void);
+  void VFX_ColdAirflow_ApplyPreset(VFX_ColdAirflowConfig *cfg, VFX_ColdAirflowPreset preset);
+  const char *VFX_ColdAirflowMode_Name(VFX_ColdAirflowMode mode);
+  const char *VFX_ColdAirflowPreset_Name(VFX_ColdAirflowPreset preset);
+  int VFX_ColdAirflow_GetParams(VFX_ColdAirflowConfig *cfg, VFX_ParamDef *outParams, int maxParams);
+  int VFX_ComposeColdAirflow(const VFX_ColdAirflowConfig *cfg);
+  void VFX_ColdAirflow_UpdateSocket(int handle, Vector3 pos, Vector3 vel);
+  void VFX_ColdAirflow_Stop(int handle);
+  void VFX_KillColdAirflow(int handle);
+  void VFX_ColdAirflow_KillAll(void);
+  int VC_ColdAirflow_GetActiveCount(void);
+  void VC_ColdAirflow_Update(float dt);
   VFX_CrystalDesc VFX_Crystal_DefaultDesc(VFX_CrystalStyle style);
   const char *VFX_CrystalStyle_Name(VFX_CrystalStyle style);
   int VFX_Crystal_Spawn(const VFX_CrystalDesc *desc);

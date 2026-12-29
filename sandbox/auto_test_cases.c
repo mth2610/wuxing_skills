@@ -3234,10 +3234,10 @@ static AutoTestResult AutoTest_HanBangCombat(int frame, char *reason, int size)
     // The custom bank may be installed one clip at a time. Verify both the
     // selected clip and its playback phase when the palm reaches contact.
     static const char *const fallback[] = {
-      "cross_punch", "hook_punch", "standing_2h_magic_attack_02", "wide_arm_spell_casting",
-      "standing_2h_magic_attack_05", "two_hand_spell_casting", "standing_2h_cast_spell_01"
+      "cross_punch", "hk_hkmala_000117_02", "kf_tai_g_482_2", "sweep_kick_a_to_b",
+      "nghich_long_tran_dia", "two_hand_spell_casting", "standing_2h_cast_spell_01"
     };
-    static const float fallbackPhase[] = {.57f, .52f, .58f, .71f, .60f, .47f, .685f};
+    static const float fallbackPhase[] = {.570f, .315f, .460f, .225f, .570f, .470f, .685f};
     static const float customSecs[] = {.60f, .85f, 1.10f, 1.20f, 1.50f, .75f, 1.30f};
     char clip[PROFILE_SKILL_NAME_LEN];
     snprintf(clip, sizeof(clip), "%s", name);

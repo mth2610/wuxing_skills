@@ -303,6 +303,68 @@ static void FVol_UpdateEmitterForce(VC_FlameEmitter *emitter)
     }
 }
 
+// Procedural fire only needs the curves and force field. Avoid loading
+// unrelated flipbook sheets when warming the combat surface effects.
+static void FVol_EnsureFlameDynamics(void)
+{
+    static bool ready;
+    if (ready) return;
+    ready = true;
+    // Buoyancy: fast while hot, slowing as it cools. Constant rise reads as a
+    // jet; this is what gives the licking, unsteady motion.
+    FloatCurve_AddStop(&s_fvolRise, 0.0f, 1.35f);
+    FloatCurve_AddStop(&s_fvolRise, 0.35f, 1.0f);
+    FloatCurve_AddStop(&s_fvolRise, 1.0f, 0.35f);
+
+    FloatCurve_AddStop(&s_fvolFade, 0.0f, 0.0f);
+    FloatCurve_AddStop(&s_fvolFade, 0.08f, 1.0f);
+    FloatCurve_AddStop(&s_fvolFade, 0.6f, 0.8f);
+    FloatCurve_AddStop(&s_fvolFade, 1.0f, 0.0f);
+
+    // Cooling. Stays near full heat for the first third — combustion does not
+    // start fading the instant fuel ignites — then falls away, which is what
+    // walks the sprite down the black-body ramp into soot.
+    FloatCurve_AddStop(&s_fvolCool, 0.0f, 1.0f);
+    FloatCurve_AddStop(&s_fvolCool, 0.30f, 0.92f);
+    FloatCurve_AddStop(&s_fvolCool, 0.65f, 0.45f);
+    FloatCurve_AddStop(&s_fvolCool, 1.0f, 0.05f);
+
+    // Narrows as it rises — a flame tapers, unlike smoke which only expands.
+    FloatCurve_AddStop(&s_fvolGrow, 0.0f, 0.70f);
+    FloatCurve_AddStop(&s_fvolGrow, 0.25f, 1.00f);
+    FloatCurve_AddStop(&s_fvolGrow, 0.60f, 0.75f);
+    FloatCurve_AddStop(&s_fvolGrow, 1.0f, 0.35f);
+
+    ForceField_AddLayer(&s_fvolFld, (ForceLayer){
+                                        .type = FORCE_GRAVITY_DIR,
+                                        .direction = {0.0f, 1.0f, 0.0f},
+                                        .strength = 1.0f, // meter-scale: real gravity is 9.81
+                                    });
+    // Turbulence is what makes the licks unsteady. Without it the flame is a
+    // smooth plume and reads as a gas burner.
+    // noiseScale/noiseSpeed are NOT optional. Left at 0 the curl field samples
+    // one fixed point for every particle and never advances, which is not
+    // turbulence at all — it is a single constant force shoving the whole flame
+    // in one arbitrary direction.
+    ForceField_AddLayer(&s_fvolFld, (ForceLayer){
+                                        .type = FORCE_NOISE_CURL,
+                                        .strength = 0.7f,
+                                        .noiseScale = 2.2f, // ~0.45 m features: lick-sized, not grain-sized
+                                        .noiseSpeed = 1.1f,
+                                    });
+    // Moderate drag. Too little and the lick never stops climbing; too much and
+    // it stalls immediately and the flame collapses into a ball — which is what
+    // 2.6 did, combined with too short a lifetime.
+    // Terminal velocity is buoyancy/drag = 1.0/1.8 = 0.55 m/s. THAT is the
+    // number that decides whether a 1 m flame reads as fire or as a blowtorch,
+    // and it is invisible in the source unless you divide — see
+    // core/tests/flame_motion_test.c.
+    ForceField_AddLayer(&s_fvolFld, (ForceLayer){
+                                        .type = FORCE_DRAG,
+                                        .strength = 1.8f,
+                                    });
+}
+
 static void FVol_InitShared(void)
 {
     if (s_fvolInit)
@@ -460,60 +522,7 @@ static void FVol_InitShared(void)
     ColorGradient_AddStop(&s_fvolBodyGrad, 0.78f, (Color){92, 46, 34, 90}); // cooling
     ColorGradient_AddStop(&s_fvolBodyGrad, 1.00f, (Color){44, 40, 38, 0});  // meets smoke
 
-    // Buoyancy: fast while hot, slowing as it cools. Constant rise reads as a
-    // jet; this is what gives the licking, unsteady motion.
-    FloatCurve_AddStop(&s_fvolRise, 0.0f, 1.35f);
-    FloatCurve_AddStop(&s_fvolRise, 0.35f, 1.0f);
-    FloatCurve_AddStop(&s_fvolRise, 1.0f, 0.35f);
-
-    FloatCurve_AddStop(&s_fvolFade, 0.0f, 0.0f);
-    FloatCurve_AddStop(&s_fvolFade, 0.08f, 1.0f);
-    FloatCurve_AddStop(&s_fvolFade, 0.6f, 0.8f);
-    FloatCurve_AddStop(&s_fvolFade, 1.0f, 0.0f);
-
-    // Cooling. Stays near full heat for the first third — combustion does not
-    // start fading the instant fuel ignites — then falls away, which is what
-    // walks the sprite down the black-body ramp into soot.
-    FloatCurve_AddStop(&s_fvolCool, 0.0f, 1.0f);
-    FloatCurve_AddStop(&s_fvolCool, 0.30f, 0.92f);
-    FloatCurve_AddStop(&s_fvolCool, 0.65f, 0.45f);
-    FloatCurve_AddStop(&s_fvolCool, 1.0f, 0.05f);
-
-    // Narrows as it rises — a flame tapers, unlike smoke which only expands.
-    FloatCurve_AddStop(&s_fvolGrow, 0.0f, 0.70f);
-    FloatCurve_AddStop(&s_fvolGrow, 0.25f, 1.00f);
-    FloatCurve_AddStop(&s_fvolGrow, 0.60f, 0.75f);
-    FloatCurve_AddStop(&s_fvolGrow, 1.0f, 0.35f);
-
-    ForceField_AddLayer(&s_fvolFld, (ForceLayer){
-                                        .type = FORCE_GRAVITY_DIR,
-                                        .direction = {0.0f, 1.0f, 0.0f},
-                                        .strength = 1.0f, // meter-scale: real gravity is 9.81
-                                    });
-    // Turbulence is what makes the licks unsteady. Without it the flame is a
-    // smooth plume and reads as a gas burner.
-    // noiseScale/noiseSpeed are NOT optional. Left at 0 the curl field samples
-    // one fixed point for every particle and never advances, which is not
-    // turbulence at all — it is a single constant force shoving the whole flame
-    // in one arbitrary direction.
-    ForceField_AddLayer(&s_fvolFld, (ForceLayer){
-                                        .type = FORCE_NOISE_CURL,
-                                        .strength = 0.7f,
-                                        .noiseScale = 2.2f, // ~0.45 m features: lick-sized, not grain-sized
-                                        .noiseSpeed = 1.1f,
-                                    });
-    // Moderate drag. Too little and the lick never stops climbing; too much and
-    // it stalls immediately and the flame collapses into a ball — which is what
-    // 2.6 did, combined with too short a lifetime.
-    // Terminal velocity is buoyancy/drag = 1.0/1.8 = 0.55 m/s. THAT is the
-    // number that decides whether a 1 m flame reads as fire or as a blowtorch,
-    // and it is invisible in the source unless you divide — see
-    // core/tests/flame_motion_test.c.
-    ForceField_AddLayer(&s_fvolFld, (ForceLayer){
-                                        .type = FORCE_DRAG,
-                                        .strength = 1.8f,
-                                    });
-
+    FVol_EnsureFlameDynamics();
     s_fvolInit = true;
 }
 
@@ -1730,6 +1739,12 @@ void VFX_Fire_Warmup(void)
     FVol_InitShared();
 }
 
+// Both the standalone emitter and burning surfaces use this particle builder.
+// A stationary surface has no moving anchor and owns its late draw by cast ID.
+static void FVol_EmitGuidedParticles(Vector3 pos, const VFX_FireConfig *cfg,
+                                      const Vector3 *anchor, Vector3 sceneWind, float sceneWindSpeed,
+                                      float life, int spawnNow, unsigned int *sequence, int surfaceOwner);
+
 int VFX_ComposeFireEx(Vector3 pos, const VFX_FireConfig *cfg)
 {
     if (!cfg) cfg = &s_liveFireConfig;
@@ -1875,8 +1890,18 @@ int VFX_ComposeFireEx(Vector3 pos, const VFX_FireConfig *cfg)
     }
     if (spawnNow <= 0) return (int)(slot - s_guidedFirePool) + 1;
 
+    static unsigned int s_seedCounter;
+    FVol_EmitGuidedParticles(pos, cfg, &slot->anchorPos, sceneWind, sceneWindSpeed,
+                             life, spawnNow, &s_seedCounter, 0);
+    return spawnNow;
+}
+
+static void FVol_EmitGuidedParticles(Vector3 pos, const VFX_FireConfig *cfg,
+                                      const Vector3 *anchor, Vector3 sceneWind, float sceneWindSpeed,
+                                      float life, int spawnNow, unsigned int *sequence, int surfaceOwner)
+{
     // Direct particle radius from user configuration (meter-scale)
-    float drawRadius = (cfg->particleRadius > 0.01f) ? cfg->particleRadius : 0.22f;
+    float drawRadius = surfaceOwner ? cfg->particleRadius : (cfg->particleRadius > 0.01f ? cfg->particleRadius : 0.22f);
 
     // Resolve mode texture and volumeSheet
     Texture2D pTex = s_fvolProceduralNoiseTex;
@@ -1945,10 +1970,9 @@ int VFX_ComposeFireEx(Vector3 pos, const VFX_FireConfig *cfg)
         effectiveLife = fminf(life, 1.2f);
     }
 
-    static unsigned int s_seedCounter = 0;
     for (int i = 0; i < spawnNow; ++i) {
-        s_seedCounter++;
-        float phase = fmodf((float)s_seedCounter * 0.6180339f, 1.0f);
+        ++*sequence;
+        float phase = fmodf((float)*sequence * 0.6180339f, 1.0f);
         float ang = phase * 2.0f * PI;
 
         // 4. Calculate spawn position based on Emitter Shape
@@ -2084,14 +2108,14 @@ int VFX_ComposeFireEx(Vector3 pos, const VFX_FireConfig *cfg)
         pc.facingAspect = facingAspect;
 
         if (cfg->attachment == VFX_FIRE_ATTACH_ANCHORED) {
-            pc.followTarget = &slot->anchorPos;
+            pc.followTarget = anchor;
             pc.followStrength = 1.0f;
             pc.followCurve = &s_anchoredFollowCurve;
             pc.windInfluence = 0.04f;
             pc.drag = 5.0f;
             pc.physics.dynamics = &s_anchoredDynamics;
         } else if (cfg->attachment == VFX_FIRE_ATTACH_SURFACE_CLING) {
-            pc.followTarget = &slot->anchorPos;
+            pc.followTarget = anchor;
             pc.followStrength = 0.85f;
             pc.windInfluence = 0.15f;
             pc.drag = 3.5f;
@@ -2123,17 +2147,28 @@ int VFX_ComposeFireEx(Vector3 pos, const VFX_FireConfig *cfg)
             pc.spriteAnimRate = 0.85f + 0.30f * fmodf(phase * 11.1f, 1.0f);
         }
 
-        SpawnParticle(pc);
+        if (surfaceOwner) {
+            // The surface supplies stationary roots. Keep the shared rise,
+            // curl and cooling without allocating a motion field per root.
+            pc.forceField = &s_fvolFld;
+            // Broad, overlapping bases pass into narrower, turning wisps.
+            pc.facingAspect = 0.76f + phase * 0.49f;
+            pc.rotation = (phase - 0.5f) * 0.52f;
+            pc.angularVelocity = sinf(ang * 3.0f) * 0.65f;
+            ParticleManager_SpawnSurfaceOverlay(pc, surfaceOwner);
+        } else {
+            SpawnParticle(pc);
+        }
 
         // 6. Secondary Effect: Shed Sparks / Embers fluttering from flame tips
-        if (cfg->emitSparks && (s_seedCounter % 6 == 0)) {
+        if (cfg->emitSparks && (*sequence % 6 == 0)) {
             ParticleConfig sc = {0};
             sc.position = Vector3Add(p, (Vector3){0.0f, drawRadius * 0.8f, 0.0f});
             if (cfg->attachment == VFX_FIRE_ATTACH_ANCHORED) {
                 float sparkSpd = 0.38f + fmodf(phase * 3.7f, 0.32f);
                 sc.velocity = (Vector3){cosf(ang) * 0.06f, sparkSpd * (cfg->riseMultiplier > 0.1f ? cfg->riseMultiplier : 1.0f), sinf(ang) * 0.06f};
                 sc.lifetime = effectiveLife * 0.60f;
-                sc.followTarget = &slot->anchorPos;
+                sc.followTarget = anchor;
                 sc.followStrength = 0.95f;
                 sc.windInfluence = 0.06f;
                 sc.drag = 4.0f;
@@ -2159,9 +2194,14 @@ int VFX_ComposeFireEx(Vector3 pos, const VFX_FireConfig *cfg)
             sc.physics.receiveMotionFields = true;
             sc.physics.spatialMotionOnly = true;
             sc.render.blendMode = VFX_BLEND_ADDITIVE;
-            SpawnParticle(sc);
+            if (surfaceOwner) {
+                sc.velocity.y *= 2.0f;
+                sc.lifetime = life;
+                sc.physics.dynamics = &s_freeDynamics;
+                ParticleManager_SpawnSurfaceOverlay(sc, surfaceOwner);
+            } else {
+                SpawnParticle(sc);
+            }
         }
     }
-
-    return spawnNow;
 }

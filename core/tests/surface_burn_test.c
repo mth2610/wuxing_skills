@@ -5,7 +5,8 @@
 #include <string.h>
 #include "core/composition/fire/surface_burn.h"
 
-static int queries, snapshots, depths;
+static int queries, snapshots, depths, released, ticks;
+static void ParticleManager_ClearSurfaceOverlay(int owner) { released = owner; }
 static float Clamp(float v, float lo, float hi) { return fminf(fmaxf(v, lo), hi); }
 static float MapManager_GetGroundHeightAt(float x, float z)
 {
@@ -16,8 +17,29 @@ static void SceneTargets_RequestSceneSnapshot(void) { ++snapshots; }
 static void SceneTargets_RequestFullResolutionDepth(void) { ++depths; }
 #include "core/composition/fire/surface_burn_field.inl"
 
+static void Burn_EmitGuided(SurfaceBurn *b, float dt)
+{
+    assert(dt > 0 && dt <= 0.066f && b->id > 0);
+    ++ticks;
+}
+
+static int birthsInTwoSeconds(int hz)
+{
+    BurnSite s = {.arrival = 0.47f, .phase = 0.28f};
+    int births = 0;
+    for (int i = 1; i <= 2 * hz; ++i) {
+        float t = (float)i / hz;
+        births += Burn_SiteBirths(&s, t, 1.0f / hz, 6.2f);
+        if (t <= s.arrival) assert(births == 0);
+        assert(s.credit >= 0.0f && s.credit < 1.0f);
+    }
+    return births;
+}
+
 int main(void)
 {
+    int slow = birthsInTwoSeconds(30), fast = birthsInTwoSeconds(144);
+    assert(slow > 0 && slow - fast <= 1 && fast - slow <= 1);
     VFX_SurfaceBurnConfig cfg = VFX_SurfaceBurn_DefaultConfig();
     VFX_ParamDef controls[16];
     int n = VFX_SurfaceBurn_GetParams(&cfg, controls, 16);
@@ -41,7 +63,25 @@ int main(void)
     }
     int firstQueries = queries;
     VC_SurfaceBurn_Update(0.1f);
-    assert(queries == firstQueries && snapshots == 2 && depths == 2);
+    assert(queries == firstQueries && snapshots == 2 && depths == 2 && ticks == 1);
+    // A fixed seed must reproduce the flame layout regardless of cast handle.
+    int repeat = VFX_ComposeSurfaceBurnRadial(a, 2.0f, &cfg);
+    assert(s_burns[1].count == disc->count);
+    for (int i = 0; i < disc->count; ++i) {
+        BurnSite p = disc->sites[i], q = s_burns[1].sites[i];
+        assert(p.base.x == q.base.x && p.base.z == q.base.z);
+        assert(p.phase == q.phase && p.scale == q.scale && p.arrival == q.arrival);
+    }
+    VFX_KillSurfaceBurn(repeat);
+    assert(released == repeat);
+    VFX_SurfaceBurnConfig coals = cfg;
+    coals.flameHeight = 0.0f;
+    firstQueries = queries;
+    int charOnly = VFX_ComposeSurfaceBurnPath(a, b, 0.75f, &coals);
+    assert(charOnly > 0 && s_burns[1].count == 0 && queries == firstQueries + 16);
+    VC_SurfaceBurn_Update(0.05f);
+    assert(ticks == 2);
+    VFX_KillSurfaceBurn(charOnly);
     cfg.climbHeight = 0;
     int lane = VFX_ComposeSurfaceBurnPath(a, b, 0.75f, &cfg);
     SurfaceBurn *path = &s_burns[1];
@@ -59,7 +99,9 @@ int main(void)
     assert(VC_SurfaceBurn_GetActiveCount() == 1);
     VFX_ComposeSurfaceBurnPath(a, a, 0.5f, &cfg);
     assert(path->length == 0 && isfinite(path->axisU.x) && path->width == 0.5f);
-    for (int i = 0; i < VC_BURN_CAPACITY; ++i) VFX_ComposeSurfaceBurn(&cfg);
+    // Two slots are active. Fill the pool, then evict the oldest once.
+    for (int i = 0; i < VC_BURN_CAPACITY - 1; ++i) VFX_ComposeSurfaceBurn(&cfg);
+    assert(released == radial);
     VFX_KillSurfaceBurn(radial);
     assert(VC_SurfaceBurn_GetActiveCount() == VC_BURN_CAPACITY);
     int prior = snapshots;

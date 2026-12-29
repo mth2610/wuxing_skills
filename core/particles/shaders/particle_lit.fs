@@ -26,6 +26,7 @@ uniform vec2 u_resolution;
 
 #include "core/shaders/common/soft_particle.glsl"
 #include "core/shaders/common/vfx_composite.glsl"
+#include "core/shaders/common/guided_fire_tongue.glsl"
 #include "core/shaders/common/noise.glsl"
 #include "core/shaders/common/lighting.glsl"
 
@@ -415,39 +416,13 @@ void main()
         float age = fragColor.g;
         float rnd = fragColor.b;
         float t = u_time * (u_heatGain > 0.0 ? u_heatGain : 2.5);
-        float x = (fragTexCoord.x - 0.5) * 2.0;
-        float y = 1.0 - fragTexCoord.y; // Raylib top-to-bottom UV correction
-        float distort = (u_motionWarp > 0.0) ? u_motionWarp : 0.40;
-
-        float w1 = texture(texture0, vec2(x * 0.175 + rnd * 1.25, y * 0.225 - t * 0.069)).r - 0.5;
-        x += w1 * distort * 2.2 * smoothstep(0.0, 0.8, y);
-        float n = texture(texture0, vec2(x * 0.41 + rnd * 0.9 + w1 * 0.5, y * 0.275 - t * 0.125 + w1 * 0.25)).r;
-        float d = texture(texture0, vec2(x * 0.69 + rnd * 0.4 + 1.1, y * 0.5 - t * 0.1625)).r;
-        x += (n - 0.5) * distort * 1.3 * y;
-
-        float by = clamp(y * (1.0 / 0.24), 0.0, 1.0);
-        float oneMinusBy = 1.0 - by;
-        float rb = sqrt(max(1.0 - oneMinusBy * oneMinusBy, 0.0));
-        float width = 0.8 * pow(max(1.0 - y, 0.0), 0.8) * rb;
-        float field = max(1.0 - abs(x) / max(width, 1e-3), -1.0) * 0.9 +
-                      (n - 0.5) * 1.6 * (0.3 + y) + w1 * 0.6 * y + (d - 0.5) * 0.35;
-
-        if (field < -0.4) discard;
-
+        vec2 tongue = GuidedFire_Tongue(texture0, vec2(fragTexCoord.x, 1.0 - fragTexCoord.y),
+                                        t, rnd, age, u_motionWarp > 0.0 ? u_motionWarp : 0.40,
+                                        u_smokeGain > 0.0 ? u_smokeGain : 0.5);
         float soft = (u_softFade > 0.0) ? SoftParticle_Factor(u_softFade) : 1.0;
-        // Unwarped quad-border fade prevents domain-warped noise from clipping at square UV edges
-        float edgeMask = smoothstep(0.0, 0.18, fragTexCoord.x) * smoothstep(1.0, 0.82, fragTexCoord.x) *
-                         smoothstep(0.0, 0.16, 1.0 - y);
-        float fade = smoothstep(0.0, 0.08, age) * (1.0 - smoothstep(0.75, 1.0, age)) *
-                     smoothstep(0.0, 0.06, y) * edgeMask;
-        float softVal = (u_smokeGain > 0.0) ? u_smokeGain : 0.5;
-        float density = smoothstep(0.05, 0.05 + softVal * 0.5, field);
-        float glow = smoothstep(-0.4, 0.1, field) * 0.18;
-        float mask = clamp(density + glow, 0.0, 1.0) * fade * 0.58 * fragColor.a * soft;
+        float mask = tongue.x * fragColor.a * soft;
         if (mask < 0.004) discard;
-
-        float hf = smoothstep(0.05, 0.96, field) * (1.0 - y * 0.72) + (d - 0.5) * 0.36 - age * 0.20;
-        float heat = clamp(hf, 0.0, 1.0) * smoothstep(-0.08, 0.45, field);
+        float heat = tongue.y;
         float fl = 0.88 + 0.12 * sin(u_time * 14.0 + rnd * 60.0);
 
         vec3 rampCol = texture(u_rampLUT, vec2(clamp(heat, 0.0, 1.0), 0.5)).rgb;
@@ -724,14 +699,44 @@ void main()
             : texture(u_normalTex, sampleUV);
         vec3 smokeN = ParticleNormalWorldFromBasis(ParticleNormalXY(normalSample), V, quadT, quadB);
 
+        vec3 L = ParticleLightDir();
         float wrap;
-        vec3 envLit = ParticleLightTerm(smokeN, V, ParticleLightDir(), wrap);
+        vec3 envLit = ParticleLightTerm(smokeN, V, L, wrap);
         float lightY = dot(envLit, vec3(0.2126, 0.7152, 0.0722));
         float ao = mix(0.35, 1.0, texelColor.g);
         float bakedLight = 0.75 + 2.0 * texelColor.r;
-        vec3 carrier = vtxColor.rgb * (ao * bakedLight);
-        float strength = (u_lightingStrength > 0.0) ? u_lightingStrength : 1.0;
-        vec3 shaded = carrier * mix(1.0, lightY, strength);
+        float strength = clamp(u_lightingStrength, 0.0, 1.0);
+
+        vec3 shaded;
+        if (u_heatGain > 1.01)
+        {
+            // Opt-in luminous white-vapor / frost-puff shading on EOO + BC5 normal:
+            // preserves 3D puff relief via a bounded lighting floor so white mist
+            // never collapses to black soot under night lighting, while u_bgLuma
+            // deepens internal shadow folds toward u_smokeTint on bright white plates.
+            float bg = (u_resolution.x > 0.0) ? texture(u_bgLuma, gl_FragCoord.xy / u_resolution).r : 0.0;
+            float brightBg = smoothstep(0.18, 0.65, bg);
+            float relief = clamp(ao * (0.58 + 1.15 * texelColor.r), 0.0, 1.0);
+            float ndotl = clamp(dot(smokeN, L) * 0.5 + 0.5, 0.0, 1.0);
+            float litFactor = clamp(mix(relief, relief * (0.72 + 0.42 * ndotl), 0.65), 0.0, 1.0);
+            float darkMix = mix(0.28, 0.72, brightBg);
+            vec3 shadowTone = mix(vtxColor.rgb * 0.88, u_smokeTint, darkMix);
+            vec3 litTone = vtxColor.rgb * mix(1.16, 1.04, brightBg);
+            vec3 frostBody = mix(shadowTone, litTone, smoothstep(0.12, 0.86, litFactor));
+
+            float envFloor = mix(0.76, 1.12, clamp(lightY, 0.0, 1.0));
+            shaded = frostBody * mix(1.0, envFloor, strength * 0.55);
+
+            float rim = (1.0 - smoothstep(0.25, 0.85, texelColor.a)) * smoothstep(0.05, 0.45, texelColor.a);
+            float fwd = max(dot(-V, L), 0.0);
+            float scatter = (u_heatGain - 1.0) * (0.20 * rim + 0.18 * fwd * fwd) * mix(1.0, 0.25, brightBg);
+            shaded += vtxColor.rgb * scatter;
+        }
+        else
+        {
+            vec3 carrier = vtxColor.rgb * (ao * bakedLight);
+            shaded = carrier * mix(1.0, lightY, strength);
+        }
         finalColor = VFX_ResolveBody(shaded, 1.0, alpha);
         return;
     }

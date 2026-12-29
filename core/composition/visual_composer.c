@@ -134,6 +134,7 @@ void VFX_Compose_PrewarmCombat(void)
     }
     SurfaceBurn_EnsureResources();
     SurfaceFreeze_EnsureGpuResources();
+    ColdAirflow_EnsureResources();
     if (s_sfrzSh.shader.id && s_sfrzIceTex.id) {
         SurfaceFreeze_EnsureFieldTex(0);
         SurfaceFreeze_EnsureFieldTex(1);
@@ -297,6 +298,7 @@ void VFX_Compose_UpdateProducers(float dt)
     VC_Tsunami_Update(dt);
     VC_FreezePatch_Update(dt);
     VC_SurfaceFreeze_Update(dt);
+    VC_ColdAirflow_Update(dt);
     VC_SurfaceBurn_Update(dt);
     VC_VolumetricQiCharge_Update(dt);
     VC_VolumetricEnergyBurst_Update(dt);
@@ -465,6 +467,7 @@ void VFX_Compose_UnloadRefraction(void)
     // ResourceManager owns the immutable noise textures and programs.
     VFX_SurfaceBurn_KillAll();
     VFX_SurfaceFreeze_KillAll();
+    VFX_ColdAirflow_KillAll();
     for (int i = 0; i < VC_SF_FIELD_SLOTS; ++i) {
         SurfaceFreezeFieldSlot *slot = &s_sfrzFields[i];
         if (slot->tex.id) UnloadTexture(slot->tex);

@@ -230,6 +230,8 @@ static int s_nextFree[MAX_PARTICLES];
 static int s_activeIds[MAX_PARTICLES];
 static int s_drawIds[MAX_PARTICLES]; /* Rendering must not reorder simulation. */
 static int s_activeCount = 0;
+static int s_overlayCount;
+enum { PS_LAYER_OVERLAY = 2, PS_LAYER_SPARKS = 3 };
 static int s_slotListIndex[MAX_PARTICLES];
 
 // Cờ theo dõi trạng thái dữ liệu giữa các pass render trong cùng 1 frame
@@ -258,6 +260,7 @@ static inline void Particle_Deactivate(int idx)
     EmissionChildren_Release(g_Particles[idx].children);
     g_Particles[idx].children = (EmissionChildrenHandle){0};
   }
+  if (g_Particles[idx].renderMode == PS_SURFACE_OVERLAY) --s_overlayCount;
   g_Particles[idx].active = false;
 
   int lastId = s_activeIds[s_activeCount - 1];
@@ -335,6 +338,7 @@ void InitParticleSystem(void)
   s_nextFree[MAX_PARTICLES - 1] = MAX_PARTICLES;
   s_freeHead = 0;
   s_activeCount = 0;
+  s_overlayCount = 0;
   s_depthSortDirty = true;
   for (int i = 0; i < MAX_PARTICLES; i++)
   {
@@ -370,6 +374,8 @@ static inline unsigned char PS_Byte(float value)
 
 void ParticleSystem_SpawnFromEmitter(ParticleConfig config, int emitterId, int renderMode)
 {
+  // Leave the majority of the shared pool available for combat.
+  if (renderMode == PS_SURFACE_OVERLAY && s_overlayCount >= MAX_PARTICLES / 4) return;
   ParticleConfig_Unify(&config);
   if (s_freeHead >= MAX_PARTICLES || !PS_FiniteVector(config.position) ||
       !PS_FiniteVector(config.velocity) || !isfinite(config.lifetime) || config.lifetime <= 0.0f ||
@@ -409,6 +415,7 @@ void ParticleSystem_SpawnFromEmitter(ParticleConfig config, int emitterId, int r
   p->maxLifetime = config.lifetime > 1e-6f ? config.lifetime : 1e-6f;
   p->emitterId = emitterId;
   p->renderMode = renderMode;
+  if (renderMode == PS_SURFACE_OVERLAY) ++s_overlayCount;
 
   p->forceField = config.forceField;
   p->forceAxisOrigin = config.forceAxisOrigin;
@@ -1645,6 +1652,12 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
   for (int a = 0; a < s_activeCount; a++)
   {
     ParticleInternal *p = &g_Particles[s_drawIds[a]];
+    if ((p->renderMode == PS_SURFACE_OVERLAY) != (layerFilter >= PS_LAYER_OVERLAY))
+      continue;
+    // Split embers from tongues to avoid a blend change for each spark.
+    if (layerFilter >= PS_LAYER_OVERLAY &&
+        (p->blendMode == VFX_BLEND_ADDITIVE) != (layerFilter == PS_LAYER_SPARKS))
+      continue;
     if (layerFilter == 0 && p->blendMode != VFX_BLEND_ALPHA)
       continue;
     if (layerFilter == 1 && p->blendMode == VFX_BLEND_ALPHA)
@@ -2238,12 +2251,13 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
     }
   }
 
+  if (layerFilter >= PS_LAYER_OVERLAY) { rlSetTexture(0); return; }
   // Second pass: Draw Particle Ribbon Trails
   int trailBlend = -1;
   for (int a = 0; a < s_activeCount; a++)
   {
     ParticleInternal *p = &g_Particles[s_drawIds[a]];
-    if (p->renderMode == 3)
+    if (p->renderMode == 3 || p->renderMode == PS_SURFACE_OVERLAY)
       continue;
     if (p->trailLength > 0 && p->trailHistoryCount >= 2)
     {
@@ -2401,6 +2415,28 @@ static void DrawParticlesLayer(Camera3D camera, Texture2D texture, int layerFilt
   rlSetTexture(0);
 }
 
+void ParticleSystem_ClearSurfaceOverlay(int owner)
+{
+  if (!s_overlayCount) return;
+  for (int i = s_activeCount - 1; i >= 0; --i) {
+    int id = s_activeIds[i];
+    const ParticleInternal *p = &g_Particles[id];
+    if (p->renderMode == PS_SURFACE_OVERLAY && p->emitterId == owner)
+      Particle_Deactivate(id);
+  }
+}
+
+void ParticleSystem_DrawSurfaceOverlays(Camera3D camera, Texture2D texture)
+{
+  if (!s_overlayCount) return;
+  rlDrawRenderBatchActive();
+  rlDisableDepthMask();
+  DrawParticlesLayer(camera, texture, PS_LAYER_OVERLAY);
+  DrawParticlesLayer(camera, texture, PS_LAYER_SPARKS);
+  rlDrawRenderBatchActive();
+  rlEnableDepthMask();
+}
+
 void DrawParticles(Camera3D camera, Texture2D texture)
 {
   DrawParticlesLayer(camera, texture, -1);
@@ -2464,7 +2500,7 @@ bool ParticleSystem_HasAdditiveParticles(void)
   for (int i = 0; i < s_activeCount; ++i)
   {
     const ParticleInternal *p = &g_Particles[s_activeIds[i]];
-    if (p->blendMode == VFX_BLEND_ALPHA || p->renderMode == 3)
+    if (p->blendMode == VFX_BLEND_ALPHA || p->renderMode == 3 || p->renderMode == PS_SURFACE_OVERLAY)
       continue;
     if (p->trailOnly && !(p->trailLength > 0 && p->trailHistoryCount >= 2))
       continue;

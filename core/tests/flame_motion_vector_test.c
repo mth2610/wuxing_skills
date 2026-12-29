@@ -101,10 +101,10 @@ static void Test_EngineContracts(void)
           "particle_lit.fs declares u_motionTex");
     CHECK(FileContains("core/particles/shaders/particle_lit.fs", "clamp(fragColor.b, 0.0, 1.0)"),
           "particle_lit.fs unpacks subframeT from fragColor.b");
-    CHECK(FileContains("core/particles/shaders/particle_lit.fs", "uvA_warped"),
-          "particle_lit.fs computes forward advection uvA_warped");
-    CHECK(FileContains("core/particles/shaders/particle_lit.fs", "uvB_warped"),
-          "particle_lit.fs computes backward advection uvB_warped");
+    CHECK(FileContains("core/particles/shaders/particle_lit.fs", "cellBaseA + clamp(localUV - flowUV * (subframeT * warpScale)"),
+          "particle_lit.fs computes forward advection in cell A");
+    CHECK(FileContains("core/particles/shaders/particle_lit.fs", "cellBaseB + clamp(localUV + flowUV * ((1.0 - subframeT) * warpScale)"),
+          "particle_lit.fs computes backward advection in cell B");
 
     CHECK(FileContains("core/composition/fire/flame_volume.inl", "s_fvolMotionTex"),
           "flame_volume.inl stores s_fvolMotionTex");

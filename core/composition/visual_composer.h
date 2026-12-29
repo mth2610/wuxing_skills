@@ -1092,6 +1092,92 @@ int                 VFX_MistVeil_GetParams(VFX_MistVeilConfig *cfg, VFX_ParamDef
 const char         *VFX_MistVeilPreset_Name(VFX_MistVeilPreset preset);
 void                VFX_ComposeMistVeilConfig(Vector3 source, Vector3 target, const VFX_MistVeilConfig *cfg);
 
+// ── Particle-Driven Cold Airflow / Hàn Khí System ───────────────────────────
+// Pure-particle, zero-raymarch, zero-ribbon cold airflow primitive driven by a
+// single 8x8 dust-puff flipbook (VFX_SURFACE_SMOKE_PUFF_LIGHT_NIAGARA + BC5 normal):
+//   1. Braided velocity-sheared core filaments (eliminates discrete beads)
+//   2. Billowing volumetric mist shoulders (normal-lit white frost depth)
+//   3. Katabatic ground-crawling cold fog (heavy downward sink + floor slide)
+//   4. Spatially distributed curl-fluttering white snowflakes (zero clumping)
+typedef enum VFX_ColdAirflowMode {
+    VFX_COLD_AIRFLOW_MODE_PATH_STREAM = 0,  // Braided helical cold-air stream along source -> target / pathPoints
+    VFX_COLD_AIRFLOW_MODE_ARC_SWEEP,        // Sweeping crescent fan of sheared cold vapor across an angular arc
+    VFX_COLD_AIRFLOW_MODE_VORTEX_CONVERGE,  // 360-deg inward-spiralling cold cyclone hugging the ground
+    VFX_COLD_AIRFLOW_MODE_VORTEX_ORBIT,     // Orbiting white cold-mist halo wrapping around a caster or point
+    VFX_COLD_AIRFLOW_MODE_RADIAL_BLOOM,     // Radial burst that sinks katabatically and creeps across terrain
+    VFX_COLD_AIRFLOW_MODE_LIMB_WAKE,        // Continuous caller-updated socket stream (hands / feet / weapons)
+    VFX_COLD_AIRFLOW_MODE_COUNT
+} VFX_ColdAirflowMode;
+
+typedef enum VFX_ColdAirflowPreset {
+    VFX_COLD_AIRFLOW_PRESET_PALM_CURRENT = 0,   // Hàn Lưu: braided forward cold-air river (PATH_STREAM)
+    VFX_COLD_AIRFLOW_PRESET_CRESCENT_SWEEP,     // Phất Tuyết: sweeping diagonal crescent mist + snow (ARC_SWEEP)
+    VFX_COLD_AIRFLOW_PRESET_FROST_CYCLONE,      // Hồi Phong: 360-deg converging cold vortex (VORTEX_CONVERGE)
+    VFX_COLD_AIRFLOW_PRESET_MOON_HALO,          // Bão Nguyệt: serene orbiting cold-mist halo (VORTEX_ORBIT)
+    VFX_COLD_AIRFLOW_PRESET_EARTH_SLAM_BLOOM,   // Hợp Ấn: heavy katabatic floor-crawling blast (RADIAL_BLOOM)
+    VFX_COLD_AIRFLOW_PRESET_LIMB_STREAM,        // Thủ Pháp: continuous hand/foot cold-vapor wake (LIMB_WAKE)
+    VFX_COLD_AIRFLOW_PRESET_COUNT
+} VFX_ColdAirflowPreset;
+
+typedef struct VFX_ColdAirflowConfig {
+    VFX_ColdAirflowPreset  preset;
+    VFX_ColdAirflowMode    mode;
+
+    // Endpoints / Curved Spine (world meters)
+    Vector3 source;
+    Vector3 target;
+    Vector3 forward;                // Optional heading axis for ARC_SWEEP (zero derives from target - source)
+    Vector3 pathPoints[16];         // Optional curved waypoints (>= 2 overrides straight source -> target)
+    int     pathPointCount;
+
+    // Spatial Geometry (meters & degrees)
+    float   radius;                 // Stream tube radius (PATH) or ring/sweep radius (ARC/VORTEX/BLOOM)
+    float   strandRadius;           // Helical braid offset radius around spine (meters)
+    float   arcSpanDeg;             // Angular sweep span for ARC_SWEEP (degrees, 30..360)
+    int     strandCount;            // Braided helical filaments (1..3; default 2)
+    float   helixTurns;             // Revolutions along path or per second for rings/vortices
+
+    // Timing & Kinematics (seconds, m/s)
+    float   emitDuration;           // Active emission window (seconds; <= 0 = caller-controlled for LIMB_WAKE)
+    float   particleLifetime;       // Base puff lifetime (seconds)
+    float   flowSpeed;              // Longitudinal stream / radial burst speed (m/s)
+    float   swirlSpeed;             // Tangential swirl velocity (m/s)
+    float   drag;                   // Air drag s^-1 (snap-to-hang deceleration)
+    float   katabaticSink;          // Downward cold-air gravity acceleration (m/s^2, positive = sinks)
+    float   stretchStrength;        // Velocity-aligned puff elongation (0.0..0.85)
+    float   curlStrength;           // Divergence-free 3D curl turbulence gain
+
+    // Particle Density & Layered Mix
+    float   density;                // Master puff emission rate multiplier (0.25..2.5)
+    float   puffRadius;             // Base puff quad radius (meters, 0.12..0.75)
+    float   opacity;                // Peak puff alpha (0.15..0.85)
+    float   shoulderRatio;          // [0..1] soft billowing isotropic puffs rolling off the sheared core
+    float   katabaticRatio;         // [0..1] heavy floor-hugging ground-crawl mist layer
+    float   snowRatio;              // [0..1] curl-fluttering spatially-distributed snowflakes
+
+    // White-First Frost Palette (alpha=0 uses pure white + cool alabaster-silver shadow defaults)
+    Color   tintColor;
+    Color   shadowColor;
+    float   backlitStrength;        // Forward Mie scattering rim gain (0..2.2)
+    bool    collideGround;          // Let katabatic layer flatten & creep across terrain height
+    bool    driveWindField;         // Couple a subtle matching Wind/MotionField wake when spawned
+    int     seed;                   // Deterministic RNG seed (0 = auto-unique)
+} VFX_ColdAirflowConfig;
+
+VFX_ColdAirflowConfig  VFX_ColdAirflow_DefaultConfig(void);
+VFX_ColdAirflowConfig *VFX_ColdAirflow_GetLiveConfig(void);
+void                   VFX_ColdAirflow_ApplyPreset(VFX_ColdAirflowConfig *cfg, VFX_ColdAirflowPreset preset);
+const char            *VFX_ColdAirflowMode_Name(VFX_ColdAirflowMode mode);
+const char            *VFX_ColdAirflowPreset_Name(VFX_ColdAirflowPreset preset);
+int                    VFX_ColdAirflow_GetParams(VFX_ColdAirflowConfig *cfg, VFX_ParamDef *outParams, int maxParams);
+int                    VFX_ComposeColdAirflow(const VFX_ColdAirflowConfig *cfg);
+void                   VFX_ColdAirflow_UpdateSocket(int handle, Vector3 pos, Vector3 vel);
+void                   VFX_ColdAirflow_Stop(int handle);
+void                   VFX_KillColdAirflow(int handle);
+void                   VFX_ColdAirflow_KillAll(void);
+int                    VC_ColdAirflow_GetActiveCount(void);
+void                   VC_ColdAirflow_Update(float dt);
+
 // ── Generalized Primary Crystal & Faceted Shatter (Ice, Gems, Metals) ────────
 typedef enum {
     VFX_CRYSTAL_STYLE_ICE = 0,

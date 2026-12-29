@@ -1,5 +1,5 @@
-// One depth-projected char layer, upright flame tongues and rising sparks
-// share a premultiplied batch. All resources are borrowed from ResourceManager.
+// Project the char layer first. Guided Fire particles render over it once
+// the opaque scene and the model projection have both been resolved.
 #include "surface_burn_field.inl"
 #include "core/composition/common/vc_surface_projection.inl"
 
@@ -15,6 +15,9 @@ static void SurfaceBurn_EnsureResources(void)
 {
     if (s_burnFx.tried) return;
     s_burnFx.tried = true;
+    FVol_EnsureFlameDynamics();
+    FVol_EnsureProceduralNoise();
+    (void)FVol_RampLUT(VC_MAT_FIRE);
     Shader sh = ResourceManager_LoadShader("core/shaders/surface_burn.vs", "core/shaders/surface_burn.fs");
     if (!sh.id || sh.id == rlGetShaderIdDefault()) return;
     s_burnFx.noise = ResourceManager_LoadTextureVariant("assets/textures/earth_crack_noise.png",
@@ -39,50 +42,40 @@ static void SurfaceBurn_EnsureResources(void)
 
 Shader VFX_Compose_GetSurfaceBurnShader(void) { return s_burnFx.shader; }
 
-// Back-facing quads match the projection box cull state. Red carries the
-// animation phase, green the strength and blue selects fire, spark or surface.
-static void Burn_EmitQuad(Vector3 bottom, Vector3 top, Vector3 side, float phase, float amount, unsigned char type)
+static void Burn_EmitGuided(SurfaceBurn *b, float dt)
 {
-    rlColor4ub((unsigned char)(phase * 255), (unsigned char)(amount * 255), type, 255);
-    rlTexCoord2f(0,0); rlVertex3f(bottom.x-side.x, bottom.y-side.y, bottom.z-side.z);
-    rlTexCoord2f(0,1); rlVertex3f(top.x-side.x, top.y-side.y, top.z-side.z);
-    rlTexCoord2f(1,1); rlVertex3f(top.x+side.x, top.y+side.y, top.z+side.z);
-    rlTexCoord2f(1,0); rlVertex3f(bottom.x+side.x, bottom.y+side.y, bottom.z+side.z);
-}
-
-static void Burn_EmitFire(const SurfaceBurn *b, Vector3 right, Vector3 up, float life)
-{
+    SurfaceBurn_EnsureResources();
+    if (!s_fvolProceduralNoiseTex.id || !s_burnFx.shader.id) return;
+    float end = b->cfg.spreadDuration + b->cfg.holdDuration + b->cfg.fadeDuration;
+    float remaining = end - b->time;
+    if (remaining < 0.08f) return;
+    float fade = Clamp(remaining / b->cfg.fadeDuration, 0, 1);
     float height = b->cfg.flameHeight;
-    if (height <= 0 || b->cfg.intensity <= 0) return;
-    // Tip the tongues slightly towards screen-up so overhead views retain volume.
-    Vector3 lift = Vector3Normalize(Vector3Add((Vector3){0,1,0}, Vector3Scale(up, 0.36f)));
-    rlBegin(RL_QUADS);
+    float life = fminf(0.74f, remaining * 0.82f);
+    int casts = VC_SurfaceBurn_GetActiveCount();
+    float tier = GfxQuality_Get() >= GFX_HIGH ? 1.0f : GfxQuality_Get() == GFX_MED ? 0.74f : 0.52f;
+    float rate = tier * fminf(6.2f, 515.0f / (casts * b->count)) * fade;
+    VFX_FireConfig fire = {0};
+    VFX_Fire_ApplyPreset(&fire, VFX_FIRE_PRESET_CAMPFIRE);
+    fire.riseMultiplier = 1.58f;
+    fire.distortion = 0.40f;
+    fire.softness = 0.50f;
+    fire.emissiveBoost = 1.0f;
+    fire.intensity = 2.32f * b->cfg.intensity;
+    Vector3 wind = Wind_EvaluateVelocity(b->center, TimeFX_Elapsed());
+    float speed = Vector3Length(wind);
     for (int i = 0; i < b->count; ++i) {
-        const BurnSite *s = &b->sites[i];
-        float age = b->time - s->arrival;
-        if (age <= 0.0f) continue;
-        float flame = Clamp(age * 6.0f, 0, 1) * life;
-        float wave = sinf(s->phase * 43.0f + b->time * (5.0f + 3.2f * s->phase));
-        float h = height * s->scale * flame * (0.94f + 0.20f * wave)
-                * (1.0f - 0.55f * Clamp(age * 0.62f, 0, 1));
-        Vector3 base = s->base;
-        base.y += 0.012f;
-        Vector3 tip = Vector3Add(base, Vector3Scale(lift, h));
-        tip.x += (0.16f + 0.12f * wave) * h;
-        Burn_EmitQuad(base, tip, Vector3Scale(right, h * 0.45f), s->phase, flame, 0);
-
-        float flight = age * (0.82f + 0.36f * s->phase) + s->phase;
-        flight -= floorf(flight);
-        if (age < flight * 0.65f || flight > 0.93f) continue;
-        Vector3 p = Vector3Add(base, Vector3Scale(lift, height * (0.35f + flight * 1.65f) * s->scale));
-        p.x += height * flight * (0.42f + wave * 0.22f);
-        p.z += height * flight * (s->phase - 0.5f) * 0.56f;
-        Vector3 q = Vector3Add(p, Vector3Scale(lift, 0.025f + 0.07f * s->phase));
-        q.x += 0.02f;
-        Burn_EmitQuad(p, q, Vector3Scale(right, 0.012f + 0.013f * s->phase),
-                      s->phase, flame * (1.0f - flight), 128);
+        BurnSite *site = &b->sites[i];
+        int n = Burn_SiteBirths(site, b->time, dt, rate);
+        if (!n) continue;
+        float age = b->time - site->arrival;
+        float scale = height * site->scale * (1.0f - 0.30f * Clamp(age * 0.67f, 0, 1)) * fade;
+        fire.particleRadius = 0.76f * scale;
+        fire.sourceRadius = fminf(0.20f * b->width, 0.39f * scale);
+        Vector3 root = site->base;
+        root.y += 0.29f * fire.particleRadius;
+        FVol_EmitGuidedParticles(root, &fire, NULL, wind, speed, life, n, &b->sequence, b->id);
     }
-    rlEnd();
 }
 
 static void VC_SurfaceBurn_DrawRefraction(Camera3D cam)
@@ -125,7 +118,7 @@ static void VC_SurfaceBurn_DrawRefraction(Camera3D cam)
         float bounds[] = {b->halfU, b->halfV, b->length, b->width};
         float timing[] = {b->time, cfg->spreadDuration, life, b->phase};
         float heat[] = {cfg->climbHeight, 1.0f / cfg->climbSpeed, cfg->intensity, cfg->source.y};
-        rlCheckRenderBatchLimit(24 + 8 * b->count);
+        rlCheckRenderBatchLimit(24);
         SetShaderValueTexture(sh, s_burnFx.depth, depth.id ? depth : s_burnFx.noise);
         SetShaderValueTexture(sh, s_burnFx.scene, scene.id ? scene : s_burnFx.noise);
         SetShaderValue(sh, s_burnFx.origin, origin, SHADER_UNIFORM_VEC4);
@@ -137,7 +130,6 @@ static void VC_SurfaceBurn_DrawRefraction(Camera3D cam)
         rlSetTexture(s_burnFx.noise.id);
         VC_EmitSurfaceBox(b->center.x, b->center.z, b->axisU, b->axisV, b->halfU, b->halfV,
                           b->minY - 0.5f, b->maxY + cfg->climbHeight + 0.25f);
-        Burn_EmitFire(b, right, up, life);
         rlDrawRenderBatchActive();
     }
     rlSetTexture(0);

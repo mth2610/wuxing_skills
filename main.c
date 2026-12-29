@@ -3048,6 +3048,15 @@ int main(int argc, char **argv) {
                     CountPipelinePrewarm(&warmStats, rlvkPrewarmBatchPipeline(effects[i].shader.id, targets.sceneFbo,
                         true, false, effects[i].extraBlend, RLVK_PREWARM_CULL_DISABLED));
             }
+            // The post-projection pass draws Guided Fire tongues and embers.
+            Shader litParticle = ResourceManager_LoadShader("core/particles/shaders/particle_lit.vs",
+                                                            "core/particles/shaders/particle_lit.fs");
+            if (targets.sceneFbo && litParticle.id && litParticle.id != rlGetShaderIdDefault()) {
+                CountPipelinePrewarm(&warmStats, rlvkPrewarmBatchPipeline(litParticle.id, targets.sceneFbo,
+                    true, false, RL_BLEND_ALPHA_PREMULTIPLY, RL_CULL_FACE_BACK));
+                CountPipelinePrewarm(&warmStats, rlvkPrewarmBatchPipeline(litParticle.id, targets.sceneFbo,
+                    true, false, RL_BLEND_ADDITIVE, RL_CULL_FACE_BACK));
+            }
             // Refraction projects the back faces of a box against sampled scene depth.
             Shader burn = VFX_Compose_GetSurfaceBurnShader();
             if (targets.sceneFbo && burn.id && burn.id != rlGetShaderIdDefault())
@@ -3439,6 +3448,11 @@ int main(int argc, char **argv) {
             VFX_ShieldShell_DrawRefraction(camera);
         }
         VFX_Compose_DrawRefraction(camera);
+        if (!g_debugHideParticles && VC_SurfaceBurn_GetActiveCount()) {
+            VFXRender_BeginPass(VFX_RENDER_PASS_EMISSION);
+            ParticleManager_DrawSurfaceOverlays(camera, globalParticleTex);
+            VFXRender_EndPass();
+        }
         if (hasRefractionPass) {
             VFXTest_DrawRefraction(camera);
             if (LiquidMetaball3D_HasBlobs()) {

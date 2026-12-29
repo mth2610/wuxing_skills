@@ -9,7 +9,7 @@
 
 typedef struct {
     Vector3 base;
-    float arrival, phase, scale;
+    float arrival, phase, scale, credit;
 } BurnSite;
 
 typedef struct {
@@ -19,9 +19,18 @@ typedef struct {
     float time, length, halfU, halfV, width, minY, maxY;
     float heights[4][4];
     float phase;
+    unsigned int sequence;
     int count;
     BurnSite sites[VC_BURN_SITES];
 } SurfaceBurn;
+
+static void Burn_EmitGuided(SurfaceBurn *b, float dt);
+
+static void Burn_Release(SurfaceBurn *b)
+{
+    if (b->id) ParticleManager_ClearSurfaceOverlay(b->id);
+    b->id = 0;
+}
 
 static SurfaceBurn s_burns[VC_BURN_CAPACITY];
 static int s_burnNext = 1;
@@ -122,6 +131,7 @@ static void Burn_BuildField(SurfaceBurn *b)
     // Stratify the fire bases across the disc or lane. Only their phase,
     // height and flecks change during playback.
     unsigned int seed = c->seed ? (unsigned int)c->seed : (unsigned int)b->id * 2654435761u;
+    b->sequence = seed & 4095u;
     b->phase = Burn_Rand(&seed) * 13.0f;
     float area = b->width * (3.141593f * b->width + 2.0f * b->length);
     b->count = c->flameHeight > 0.0f ? (int)fminf(VC_BURN_SITES, 9.0f + 2.8f * area) : 0;
@@ -135,7 +145,7 @@ static void Burn_BuildField(SurfaceBurn *b)
             v = lateral * b->width;
             arrival = 0.84f * t + 0.16f * lateral * lateral;
         } else {
-            float a = b->phase + i * 2.399963f + Burn_Rand(&seed) * 0.28f;
+            float a = b->phase + i * 2.399963f + Burn_Rand(&seed) * 0.70f;
             float r = sqrtf(t) * 0.90f;
             u = cosf(a) * r * b->width;
             v = sinf(a) * r * b->width;
@@ -144,8 +154,23 @@ static void Burn_BuildField(SurfaceBurn *b)
         site->base = Burn_Ground(b, u, v);
         site->arrival = c->spreadDuration * arrival;
         site->phase = Burn_Rand(&seed);
-        site->scale = 0.55f + Burn_Rand(&seed) * 0.85f;
+        site->scale = 0.60f + Burn_Rand(&seed) * 0.79f;
+        site->credit = site->phase;
     }
+}
+
+// Accumulate fractional births, including only the part of this tick after
+// ignition. Independent pulses keep clusters from flaring in unison.
+static int Burn_SiteBirths(BurnSite *site, float time, float dt, float rate)
+{
+    float age = time - site->arrival;
+    if (age <= 0.0f) return 0;
+    float pulse = sinf(site->phase * 43.0f + time * (4.0f + 3.0f * site->phase));
+    float front = 1.0f - Clamp(age * 1.65f, 0.0f, 1.0f);
+    site->credit += fminf(dt, age) * rate * (0.84f + 0.57f * pulse + front);
+    int count = (int)site->credit;
+    site->credit -= count;
+    return count;
 }
 
 int VC_SurfaceBurn_GetActiveCount(void)
@@ -181,6 +206,7 @@ int VFX_ComposeSurfaceBurn(const VFX_SurfaceBurnConfig *cfg)
         if (!s_burns[i].id) { slot = &s_burns[i]; break; }
         if (s_burns[i].time > slot->time) slot = &s_burns[i];
     }
+    Burn_Release(slot);
     slot->id = s_burnNext;
     s_burnNext = s_burnNext == INT_MAX ? 1 : s_burnNext + 1;
     slot->time = 0;
@@ -212,12 +238,12 @@ int VFX_ComposeSurfaceBurnPath(Vector3 a, Vector3 b, float halfWidth, const VFX_
 void VFX_KillSurfaceBurn(int handle)
 {
     for (int i = 0; i < VC_BURN_CAPACITY; ++i)
-        if (s_burns[i].id == handle) s_burns[i].id = 0;
+        if (s_burns[i].id == handle) Burn_Release(&s_burns[i]);
 }
 
 void VFX_SurfaceBurn_KillAll(void)
 {
-    for (int i = 0; i < VC_BURN_CAPACITY; ++i) s_burns[i].id = 0;
+    for (int i = 0; i < VC_BURN_CAPACITY; ++i) Burn_Release(&s_burns[i]);
 }
 
 void VC_SurfaceBurn_Update(float dt)
@@ -227,8 +253,13 @@ void VC_SurfaceBurn_Update(float dt)
         SurfaceBurn *b = &s_burns[i];
         if (!b->id) continue;
         b->time += fmaxf(0.0f, dt);
-        if (b->time >= b->cfg.spreadDuration + b->cfg.holdDuration + b->cfg.fadeDuration) b->id = 0;
-        else alive = true;
+        if (b->time >= b->cfg.spreadDuration + b->cfg.holdDuration + b->cfg.fadeDuration) {
+            Burn_Release(b);
+            continue;
+        }
+        alive = true;
+        if (dt > 0.0f && b->count && b->cfg.intensity > 0.0f)
+            Burn_EmitGuided(b, fminf(dt, 0.066f));
     }
     if (alive) Burn_RequestScene();
 }

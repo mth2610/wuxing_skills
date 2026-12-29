@@ -2,19 +2,19 @@
 
 **Authoring convention.** Create seven separate, non-looping, unarmed actions on the humanoid mixamorig rig. Use 60 fps, beginning at frame 0. The last frame is an inclusive time sample. For example, F36 is 0.60 s, giving 37 samples from F0. Keep the root in place, +Y up and +Z forward in game space. Right and left always refer to the performer's own body. Work at one metre per unit.
 
-Export the named actions into [humanoid_anims.glb](../../assets/characters/animations/humanoid_anims.glb). Keep all existing actions. Each action can ship independently. The [school runtime](../water/han_bang_chuong_phap/han_bang_chuong_phap.c) looks for its name at cast time, uses the corresponding fallback when absent and samples `mixamorig:RightHand` and `mixamorig:LeftHand` about 6 cm along local +Y. Keep these joints and their local axes intact. Leave all snow, smoke, ice, camera movement and shake out of the export.
+Export the named actions into [humanoid_anims.glb](../../assets/characters/animations/humanoid_anims.glb). Keep all existing actions. Each action can ship independently. The [school runtime](../water/han_bang_chuong_phap/han_bang_chuong_phap.c) looks for its `hbcp_*` name at cast time, uses the corresponding martial clip when absent, and samples `mixamorig:RightHand` and `mixamorig:LeftHand` about 6 cm along local +Y (plus `mixamorig:RightFoot` and `mixamorig:LeftFoot` on spinning sweep / aerial slam moves to shed pure-white 8×8 cold-vapor flipbooks and distance-stepped fluttering snowflakes). Keep these joints and their local axes intact. Leave all snow, smoke, ice, camera movement and shake out of the export.
 
-| Action name | Contact | End | Temporary action and contact phase |
+| Action name | Contact | End | Active martial clip and contact phase |
 |---|---:|---:|---|
 | `hbcp_diem_suong` | F15 · 0.25 s | F36 | `cross_punch` 57% |
-| `hbcp_phat_tuyet` | F24 · 0.40 s | F51 | `hook_punch` 52% |
-| `hbcp_han_luu_song_chuong` | F27 · 0.45 s | F66 | `standing_2h_magic_attack_02` 58% |
-| `hbcp_hoi_phong_nhiep_tuyet` | F33 · 0.55 s | F72 | `wide_arm_spell_casting` 71% |
-| `hbcp_bang_ha_hop_an` | F17 · first press, F54 · seal | F90 | `standing_2h_magic_attack_05` 60% at seal |
+| `hbcp_phat_tuyet` | F24 · 0.40 s | F51 | `hk_hkmala_000117_02` 31.5% (1.27 s total) |
+| `hbcp_han_luu_song_chuong` | F27 · 0.45 s | F66 | `kf_tai_g_482_2` 46% (0.98 s total) |
+| `hbcp_hoi_phong_nhiep_tuyet` | F33 · 0.55 s | F72 | `sweep_kick_a_to_b` 22.5% (2.44 s total) |
+| `hbcp_bang_ha_hop_an` | F17 · first press, F54 · seal | F90 | `nghich_long_tran_dia` 57% at palm slam (1.58 s total) |
 | `hbcp_bao_nguyet` | F18 · 0.30 s | F45 | `two_hand_spell_casting` 47% |
 | `hbcp_tuyet_tan_hoi_xuan` | F39 · 0.65 s | F78 | `standing_2h_cast_spell_01` 68.5% |
 
-The [codex](../water/han_bang_chuong_phap/han_bang_chuong_phap_codex.inl) sets the contact times. The two frost paths begin at 0.28 s, nearest F17. The table uses the [gesture durations and fallback phases](../water/han_bang_chuong_phap/han_bang_chuong_phap.c). Preserve the contact frames if changing the pose.
+The [codex](../water/han_bang_chuong_phap/han_bang_chuong_phap_codex.inl) sets the contact times. The two frost paths begin at 0.28 s, nearest F17. The table uses the [gesture durations and measured clip phases](../water/han_bang_chuong_phap/han_bang_chuong_phap.c). Preserve the contact frames if changing the pose.
 
 ## Shared body language
 
@@ -29,35 +29,25 @@ Keep a planted sole fixed until the weight leaves it. Pivot on the ball with a l
 - **F13–15.** Deliver the last 12 cm in three frames. Stop the right palm heel at chest height about 70 cm ahead of the torso, fingers up and elbow still soft. The snow snaps forward into a small puff at the nearest target. Keep the head quiet.
 - **F16–36.** Hold the shoulder for two frames. Yield first at the elbow, then at the waist. Let the left palm cover the centre before the right hand settles beneath it. Neither foot steps.
 
-## 2. Phất Tuyết — brush snow off a ledge
+## 2. Phất Tuyết — whipping twin-arm snow sweep (`hk_hkmala_000117_02`, 31.5%)
 
-- **F0–10.** Settle 12 cm onto the right leg. Coil the waist right by 35°. Let the right hand drop outside the right knee with its palm facing the floor. The left palm shields the jaw. Keep the gaze forward under the left forearm.
-- **F11–20.** Pivot the right heel outward, transfer onto the left leg and carry the right hand across the body in a rising crescent. The elbow leads the first half, the little-finger edge overtakes it near the centre. Keep a hand-width of clearance over the thigh.
-- **F21–24.** Cut across the belt line toward the left front corner. Finish with the right palm oblique and slightly down, left elbow pulled back. The snow fan opens across the forward cone and a curved rime trace follows from right to left.
-- **F25–51.** Let the shoulder travel 8° beyond the stopped hand. Relax the fingers, roll the palm up and draw the elbow back along the same low plane. Replace the rear heel before rising.
+- **Active martial clip (`hk_hkmala_000117_02`, 3.85 s → 1.27 s at 3.03×):** Coils waist to −127° with a rapid windmill backhand whip (`u=0.11–0.21`), then drives a high-right-to-low-left diagonal palm slash (`RH 10.9 m/s @0.299`, cutting through `u=0.315` at `t=0.40 s`) paired with an extended forward left palm (`Z=+0.83 m`). Both hands shed pure-white 8×8 puff-smoke cold vapor (`smoke_puff_light_8x8`) and distance-stepped fluttering snow across the 3.4 m frontal cone, sweeping a curved white snow-ice crescent with Guided Motion cold mist and a wide swirling arc of drifting snowflakes.
+- **Future dedicated `hbcp_phat_tuyet` convention:** F0–10 coil right; F11–24 rising crescent sweep cutting across belt line at F24 (0.40 s); F25–51 relaxed recovery.
 
-## 3. Hàn Lưu Song Chưởng — a low double push
+## 3. Hàn Lưu Song Chưởng — Taiji cold-current twin palms (`kf_tai_g_482_2`, 46%)
 
-- **F0–11.** Widen the elbows as if sliding two doors apart. Sink 14 cm and fold the hands beside the waist, palms turned toward each other. Load the rear leg. Keep both thumbs above the belt.
-- **F12–22.** Compress the hands to a 24 cm gap beneath the sternum. Rotate the palms forward and slightly down. Let both knees extend just enough to drive a level push through the back. Keep the chin tucked.
-- **F23–27.** Extend both arms together, right hand 5 cm lower. Stop about 75 cm forward, fingertips inclined upward, palm normals angled 20° down. Feet stay planted. A cold exhale leaves the hands and drops into a 7.5 m frozen lane.
-- **F28–66.** Keep the arms extended for six frames, then let the elbows sink while the fingers trail. The ice continues moving until F57. Raise the left guard first, settle the rear heel and return the right palm under it.
+- **Active martial clip (`kf_tai_g_482_2`, 4.93 s → 0.98 s at 5.04×):** Grounded Tai Chi bow-stance double-palm flow. Coils right with a low circular palm scoop (`u=0.24–0.37`), then drives both palms forward at waist height (`u=0.46`, `t=0.45 s`) to launch the 7.5 m white snow-ice lane and a Guided Motion pure-white flipbook cold-air stream. While the wave advances (`0.45–0.95 s`), both palms circle overhead (`handDist=0.19 m @0.65`) and snap forward a second time (`u=0.89`, `t=0.87 s`), driving a finishing white cold-vapor crest and drifting snow wakes along both corridor flanks.
+- **Future dedicated `hbcp_han_luu_song_chuong` convention:** F0–11 fold beside waist; F12–27 compress and drive low double push at F27 (0.45 s); F28–66 hold and settle as ice advances to F57.
 
-## 4. Hồi Phong Nhiếp Tuyết — gather with a reverse turn
+## 4. Hồi Phong Nhiếp Tuyết — low 360° frost-cyclone sweep (`sweep_kick_a_to_b`, 22.5%)
 
-- **F0–13.** Sit into a broad stance. Lead with the eyes to the left, then turn the ribs left 40°. The right palm travels low past the navel while the left palm opens outside the shoulder. Keep the crown directly over the base of support.
-- **F14–25.** Reverse the waist and open both arms on different planes. Trace a shallow scoop at hip height with the right, a higher backward arc with the left. The left heel can swivel once unloaded. Snow lifts around the outside of the stance.
-- **F26–33.** Pull both elbows toward the ribs as if drawing a silk sash tight. The palms face each other vertically with the left above the right, separated by 25 cm in front of the chest. Sit 6 cm lower as the field draws nearby targets inward.
-- **F34–72.** Hold the rounded frame briefly. Let the hands drift apart under the apparent weight, guide the left forearm forward and recover through the knees. Replace the swivelling heel on its original mark.
+- **Active martial clip (`sweep_kick_a_to_b`, 5.40 s → 2.44 s at 2.21×):** Drops into a deep crouch (`Hips Y 0.34–0.39 m`) and executes continuous alternating left/right extended-leg 360° ground sweeps (`LF/RF r=0.91 m @10.4 m/s`, palms skimming `Y=0.14–0.24 m`). Both hands and both feet shed pure-white cold-vapor flipbooks and fluttering snowflakes. Inner white snow-ice forms during crouch spin entry; at `u=0.225` (`t=0.55 s`, completion of first full 360° revolution), the vortex pulls enemies inward across 3.8 m, freezes the full 360° permafrost circle, and swirls converging Guided Motion cold mist with layered 360° fluttering snow rings while Cycle 2 spins smoothly back to upright guard (`0.0°` seam).
+- **Future dedicated `hbcp_hoi_phong_nhiep_tuyet` convention:** F0–13 sit and turn left 40°; F14–33 reverse scoop and gather inward at F33 (0.55 s); F34–72 recover.
 
-## 5. Băng Hà Hợp Ấn — split the river and seal it
+## 5. Băng Hà Hợp Ấn — inverted aerial somersault & earth palm slam (`nghich_long_tran_dia`, 57%)
 
-- **F0–8.** Fold the wrists past one another at chest height, right forearm outside. Open the fingers, palms down. Shift the gaze from between the hands to the distant target. Transfer weight onto the leading foot.
-- **F9–17.** Drop into a long low bow stance and hinge at the hips with a long spine. Press both palms to shin height just outside the lead knee, 45–55 cm apart. Keep wrists straight and shoulders low. Stop downward momentum at F17. The two hand projections start the frost paths here.
-- **F18–36.** Turn palms outward and separate them in a slow rising scoop. Let the knees unwind as the elbows widen. At F36 the hands frame the shoulders like two riverbanks. Maintain a clear opening from the sternum to the target.
-- **F37–47.** Suspend the torso for a short breath. Rotate the palms inward with fingers pointing forward, gather the elbows behind the wrists and load the rear heel. The paths bend back toward one another.
-- **F48–54.** Drive both palm heels toward the centre and 20 cm forward. Stop with an 8 cm gap at sternum height. Keep both hands visible in profile with the right just below the left. Plant the heel at the same instant. The paths close, ground ice blooms and the target freezes.
-- **F55–90.** Hold for five frames. Release through the fingertips, lower the joined shape to the belly and separate it into the guard. Let the rear knee absorb the recoil before the head rises.
+- **Active martial clip (`nghich_long_tran_dia`, 2.80 s → 1.58 s at 1.77×):** Coils low (`u=0.00–0.11`) and launches skyward (`u=0.11–0.21`); at `t=0.28 s` (`u=0.18`), twin curving white snow-ice paths and Guided Motion cold-vapor streams open and race toward the target (`0.62 s` C9 telegraph) while all four limbs shed pure-white mist and snowflakes through the inverted somersault apex (`Hips Y=2.22 m`, `Spine2 upY=−0.98`, feet `Y=3.01 m`). Plunges downward with the right palm (`21.3 m/s @0.518`) slamming flat onto the earth at `u=0.57` (`t=0.90 s`, `RH Y=0.03 m`), freezing both the caster's palm print and the 3.0 m target permafrost field with dual Guided Motion white cold-vapor bursts and radial fluttering snowflake blooms before rising cleanly from the kneeling hold (`0.0°` seam).
+- **Future dedicated `hbcp_bang_ha_hop_an` convention:** F0–17 bow press starting twin paths at F17 (0.28 s); F18–54 rising riverbanks closing into sternum seal at F54 (0.90 s); F55–90 hold and recover.
 
 ## 6. Bão Nguyệt — cradle the moon
 
@@ -136,3 +126,4 @@ Run `han_bang_chuong_phap_combat` after importing each action. It checks the cho
 | 2026-12-27 | Codex | Names, contact and playback | han_bang_chuong_phap.c, han_bang_chuong_phap_codex.inl, auto_test_cases.c | Ground-truth |
 | 2026-12-27 | Codex | Poses and exports | Hàn Băng Chưởng Pháp choreography | Convention |
 | 2026-12-27 | Codex | Contact, balance and examples | vo_hoc_codex.c, vo_hoc_sets.c, school definitions | Calculations and conventions |
+| 2026-12-29 | Antigravity | Wired `hk_hkmala_000117_02`, `kf_tai_g_482_2`, `sweep_kick_a_to_b`, `nghich_long_tran_dia`; migrated cold airflow to reusable `VFX_ComposeColdAirflow` primitive (single white `smoke_puff_light_8x8` flipbook, katabatic ground-crawl, curl-fluttering snow, zero raymarch/trails) | humanoid_anims.glb, player_anims.json, vc_cold_airflow.inl, han_bang_chuong_phap.c | Ground-truth |

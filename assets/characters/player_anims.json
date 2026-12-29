@@ -966,6 +966,74 @@
       "loop": true,
       "tags": ["khinh_cong", "qinggong", "wall_run", "right", "loop"],
       "description": "Khinh Cong right-banked wall-run loop (seamless 0.0 deg loop, up.x=+0.53, up.y=+0.81, hipsY 0.84..0.90m). Ready for future wall-run traversal."
+    },
+    "kf_tai_g_482_2": {
+      "slot": "custom",
+      "duration_sec": 4.933,
+      "loop": false,
+      "tags": [
+        "taiji",
+        "palm",
+        "two_hand",
+        "circular",
+        "flow",
+        "wuxia",
+        "han_bang",
+        "grounded"
+      ],
+      "description": "Grounded Tai Chi circular double-palm flow form (in-place wide bow stance, hipsY 0.67..0.82m, hips yaw -64..+10 deg, 296 frames @60fps; non-looping, 116.3 deg start-end diff). Recorded at deliberate Taiji pace (2.0..4.5 m/s hands; speed 3.5..5.0x gives crisp wuxia combat flow). Breakdown: 0.00-0.24 poised high-right/low-left Taiji guard; 0.24-0.37 right waist coil (-62 deg) with low circular right-palm scoop (RH Y 1.48->0.78m); 0.37-0.53 fluid low-to-mid twin-palm forward drive (waist-level forward extension at u=0.46: RH=(-0.20,0.85,+0.53), LH=(+0.16,0.96,+0.37), rising to Y=1.25m by u=0.53); 0.53-0.72 twin hands rise overhead into a tight circular embrace (handDist=0.19m at u=0.65, RH Y=1.54m); 0.72-0.85 deep right coil (-92 deg, RH Y=0.64m); 0.85-0.94 climax double-palm forward snap (RH 4.5 m/s @0.885, LH 3.1 m/s @0.865, arriving chest-high Z=+0.55/+0.58m); 0.94-1.00 calm settling guard."
+    },
+    "hk_hkmala_000117_02": {
+      "slot": "custom",
+      "duration_sec": 3.85,
+      "loop": false,
+      "tags": [
+        "kungfu",
+        "palm",
+        "two_hand",
+        "sweep",
+        "whip",
+        "cone",
+        "wuxia",
+        "han_bang",
+        "grounded"
+      ],
+      "description": "Grounded Hong Kong martial arts whipping twin-arm crescent palm strike (in-place, hipsY 0.66..0.85m, hips yaw 0..-80 deg, 231 frames @60fps; non-looping). Breakdown: 0.00-0.11 compact forward-leaning coil (hipsY 0.72m); 0.11-0.21 explosive cross-body circular windmill whip (RH 10.2 m/s @0.152, LH 6.7 m/s @0.160 sweeping overhead to Y=1.54m while torso coils to -127 deg); 0.22-0.34 climax high-right-to-low-left diagonal palm slash paired with a long forward left palm (RH peaks 10.9 m/s @0.299 slashing from (-0.61,1.45,+0.26) through (-0.35,0.98,+0.70) at u=0.315 down to (+0.08,0.65,+0.56); LH reaches maxZ=+0.83m @0.303, handDist=1.05m, dropping into rooted bow stance hipsY=0.66m @0.342); 0.35-0.65 coiled wide-arm defensive guard recovery; 0.66-0.95 secondary circular flourish (RH arcs high Y=1.54m @0.861, LH snaps outward 5.1 m/s @0.931) into locked martial finish."
+    },
+    "nghich_long_tran_dia": {
+      "slot": "custom",
+      "duration_sec": 2.8,
+      "loop": false,
+      "tags": [
+        "aerial",
+        "somersault",
+        "flip",
+        "palm_slam",
+        "ground_slam",
+        "finisher",
+        "wuxia",
+        "han_bang",
+        "baked_root_height"
+      ],
+      "description": "Acrobatic aerial somersault plunging into an earth-shattering right-palm ground slam (in-place XZ with BAKED vertical hips trajectory Y=0.36..2.22m, -360 deg yaw revolution, 168 frames @60fps; seamless 0.0 deg start-to-end guard seam). Breakdown: 0.00-0.11 deep coiled crouch (hipsY 0.87->0.62m); 0.11-0.21 explosive upward launch (LH 11.1 m/s @0.137, RF 11.5 m/s @0.143, hipsY rising to 1.65m); 0.21-0.36 fully inverted mid-air somersault apex (hipsY=2.22m @0.339, Spine2 upY=-0.98 @0.333, feet soaring to Y=3.01m @0.321, arms wide handDist=1.27m); 0.36-0.54 high-velocity plunging right-palm drive (RH whips overhead Y=2.46m @0.458 downward at 21.3 m/s @0.518 toward floor); 0.56-0.68 explosive right-palm ground impact and heroic kneeling hold (contact at u=0.57: RH=(-0.14,0.03,+0.64), hipsY=0.36m, left arm swept back for balance); 0.68-1.00 smooth rise back into upright guard."
+    },
+    "sweep_kick_a_to_b": {
+      "slot": "custom",
+      "duration_sec": 5.4,
+      "loop": false,
+      "tags": [
+        "sweep_kick",
+        "whirlwind",
+        "spin",
+        "360",
+        "aoe",
+        "low_stance",
+        "multi_cycle",
+        "wuxia",
+        "han_bang",
+        "grounded"
+      ],
+      "description": "Low crouching continuous 360-degree alternating sweep-kick whirlwind (in-place XZ, hipsY 0.34..0.87m, +2520 deg = 7 full counter-clockwise revolutions across 324 frames @60fps; seamless 0.0 deg start-to-end guard seam). Breakdown: 0.00-0.11 crouch entry from upright guard (hipsY 0.87->0.47m, +90 deg); 0.11-0.30 Cycle 1A low left-leg extended 540-deg sweep (hipsY=0.34..0.39m, LF extended r=0.91m at 10.4 m/s and Y=0.16m, both palms skimming floor Y=0.14..0.24m at u=0.20..0.225 with 11.4/12.1 m/s hand speed); 0.30-0.48 Cycle 1B seamless switch into low right-leg extended 540-deg sweep (RF r=0.90m at 10.4 m/s, LH brushing ground Y=0.14m @0.39, RH raised Y=0.97m); 0.48-0.85 Cycle 2A+2B repeating the alternating left-then-right low ground-sweep cyclone; 0.85-1.00 final +270 deg spinning rise cleanly back to upright guard."
     }
   }
 }

@@ -487,6 +487,22 @@ void ParticleManager_DrawEmission(Camera3D c, Texture2D t)
     rlEnableDepthMask();
     rlDrawRenderBatchActive();
 }
+void ParticleManager_SpawnSurfaceOverlay(ParticleConfig config, int owner)
+{
+    if (s_initialized && owner > 0)
+        ParticleSystem_SpawnFromEmitter(config, owner, PS_SURFACE_OVERLAY);
+}
+
+void ParticleManager_ClearSurfaceOverlay(int owner)
+{
+    if (s_initialized && owner > 0) ParticleSystem_ClearSurfaceOverlay(owner);
+}
+
+void ParticleManager_DrawSurfaceOverlays(Camera3D camera, Texture2D texture)
+{
+    if (s_initialized) ParticleSystem_DrawSurfaceOverlays(camera, texture);
+}
+
 bool ParticleManager_HasEmissionParticles(void)
 {
     return s_initialized && (ParticleSystem_HasAdditiveParticles() || GpuParticleSystem_ActiveCount() > 0);

@@ -147,6 +147,12 @@ void ParticleManager_Update(float dt);
 void ParticleManager_Draw(Camera3D camera, Texture2D fallbackTexture);
 void ParticleManager_DrawBody(Camera3D camera, Texture2D fallbackTexture);
 void ParticleManager_DrawEmission(Camera3D camera, Texture2D fallbackTexture);
+
+// CPU billboards owned by a projected surface. Draw after projection so the
+// scene snapshot cannot bake the particles into the underlying material.
+void ParticleManager_SpawnSurfaceOverlay(ParticleConfig config, int owner);
+void ParticleManager_ClearSurfaceOverlay(int owner);
+void ParticleManager_DrawSurfaceOverlays(Camera3D camera, Texture2D fallbackTexture);
 /* Whether drawing the emission target would submit any CPU/GPU billboard. */
 bool ParticleManager_HasEmissionParticles(void);
 void ParticleManager_GetStats(ParticleManagerStats *outStats);

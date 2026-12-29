@@ -1112,6 +1112,10 @@ static void VFXTest_RefreshInspectorParams(bool force)
     {
         s_inspectorParamCount = VFX_SurfaceBurn_GetParams(VFX_SurfaceBurn_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
+    else if (VFXTest_IsNewFxNamed("COLD AIRFLOW"))
+    {
+        s_inspectorParamCount = VFX_ColdAirflow_GetParams(VFX_ColdAirflow_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
     else if (VFXTest_IsNewFxNamed("VOLUMETRIC QI CHARGE"))
     {
         s_inspectorParamCount = VFX_VolumetricQiCharge_GetParams(VFX_VolumetricQiCharge_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
@@ -1654,6 +1658,7 @@ static void VFXTest_StopFixtures(void)
     VFXTest_ClearGuidedFrames();
     VFX_SurfaceBurn_KillAll();
     s_surfaceBurnHasAim = false;
+    VFX_ColdAirflow_KillAll();
     VFX_KillFire(0);
     if (s_vfxFixtureHandle[26] > 0) VFX_Slash_Kill(s_vfxFixtureHandle[26]);
     s_vfxFixtureHandle[26] = -1;
@@ -1784,6 +1789,60 @@ static int VFXTest_FireSandFunnel(Vector3 pos)
     return VFX_ComposeSandFunnel(pos, VC_MAT_EARTH, &config);
 }
 
+static Vector3 s_coldAirflowAim = { 0 };
+static bool s_coldAirflowHasAim = false;
+static int s_coldAirflowFixtureHandle = -1;
+static float s_coldAirflowPreviewAngle = 0.0f;
+
+static void VFXTest_ReplayColdAirflow(void)
+{
+    VFX_ColdAirflowConfig ca = *VFX_ColdAirflow_GetLiveConfig();
+    float gY = MapManager_GetGroundHeightAt(s_prefabStartPos.x, s_prefabStartPos.z);
+    if (!isfinite(gY)) gY = s_prefabStartPos.y;
+    Vector3 base = { s_prefabStartPos.x, gY, s_prefabStartPos.z };
+    Vector3 aim = s_coldAirflowHasAim ? s_coldAirflowAim : Vector3Add(base, (Vector3){ 5.2f, 0.0f, 1.4f });
+    float aimY = MapManager_GetGroundHeightAt(aim.x, aim.z);
+    if (!isfinite(aimY)) aimY = aim.y;
+    aim.y = aimY;
+
+    if (ca.mode == VFX_COLD_AIRFLOW_MODE_PATH_STREAM) {
+        if (s_coldAirflowHasAim) {
+            ca.source = (Vector3){ base.x, base.y + 0.85f, base.z };
+            ca.target = (Vector3){ aim.x, aim.y + 0.35f, aim.z };
+        } else {
+            Vector3 halfPath = { 2.55f, 0.0f, 0.85f };
+            Vector3 a = Vector3Subtract(base, halfPath);
+            Vector3 b = Vector3Add(base, halfPath);
+            a.y = MapManager_GetGroundHeightAt(a.x, a.z) + 0.85f;
+            b.y = MapManager_GetGroundHeightAt(b.x, b.z) + 0.35f;
+            ca.source = a;
+            ca.target = b;
+        }
+        ca.pathPointCount = 0;
+    } else if (ca.mode == VFX_COLD_AIRFLOW_MODE_ARC_SWEEP) {
+        ca.source = (Vector3){ base.x, base.y + 0.65f, base.z };
+        ca.target = aim;
+        Vector3 dir = Vector3Subtract(aim, base);
+        dir.y = 0.0f;
+        ca.forward = Vector3LengthSqr(dir) > 1e-4f ? Vector3Normalize(dir) : (Vector3){ 1.0f, 0.0f, 0.0f };
+    } else if (ca.mode == VFX_COLD_AIRFLOW_MODE_VORTEX_ORBIT) {
+        ca.source = (Vector3){ base.x, base.y + 0.95f, base.z };
+        ca.target = ca.source;
+    } else if (ca.mode == VFX_COLD_AIRFLOW_MODE_LIMB_WAKE) {
+        s_coldAirflowPreviewAngle = 0.0f;
+        ca.source = (Vector3){ base.x + 1.05f, base.y + 1.05f, base.z };
+        ca.target = ca.source;
+        ca.emitDuration = 2.4f;
+    } else {
+        Vector3 center = s_coldAirflowHasAim ? aim : base;
+        ca.source = (Vector3){ center.x, center.y + 0.25f, center.z };
+        ca.target = ca.source;
+    }
+    VFX_ColdAirflow_KillAll();
+    s_coldAirflowFixtureHandle = VFX_ComposeColdAirflow(&ca);
+    s_vfxFixtureHandle[s_testIndex] = s_coldAirflowFixtureHandle;
+}
+
 static void VFXTest_ReplaySurfaceBurn(void)
 {
     VFX_SurfaceBurnConfig burn = *VFX_SurfaceBurn_GetLiveConfig();
@@ -1864,6 +1923,10 @@ static bool VFXTest_FireNewFx(int newfxIndex, Vector3 pos)
     VFXTest_InitFixtures();
     if (VFXTest_IsNewFxNamed("SURFACE BURN")) {
         VFXTest_ReplaySurfaceBurn();
+        return true;
+    }
+    if (VFXTest_IsNewFxNamed("COLD AIRFLOW")) {
+        VFXTest_ReplayColdAirflow();
         return true;
     }
     // @gen:newfx_fire begin
@@ -2041,6 +2104,7 @@ static const char* s_newFxNames[] = {
     "METEOR DIVE CONE", "FIRE RING BLADE", "SOLAR ORBIT FLARES", "FROST ECHO", "ICE SWORD ARRAY",
     "STONE ARMOR", "STONE FORMATION ZONE", "SAND FUNNEL", "PIERCING THRUST", "GROUND PULSE", "SWORD FAN ARC", "QI SWORD ORBIT", "TEN RINGS", "SURFACE FREEZE", "VOLUMETRIC QI CHARGE", "VOLUMETRIC ENERGY BURST", "RAYMARCH SHOCKWAVE",
     "SURFACE BURN",
+    "COLD AIRFLOW",
 };
 // @gen:newfx_names end
 
@@ -2104,6 +2168,7 @@ static const int s_newFxCategories[] = {
     6, 6, 6, 6, 6, 6, 6, 2, 2, 2,
     2, 2, 0, 0, 0, 1, 1, 4, 4, 4,
     6, 6, 6, 6, 3, 1, 6, 6, 6, 0,
+    1,
 };
 // @gen:newfx_categories end
 
@@ -2566,6 +2631,10 @@ static void VFXTest_UIEditParameter(int index, int direction)
             VFX_SurfaceFreezeConfig *sf = VFX_SurfaceFreeze_GetLiveConfig();
             VFX_SurfaceFreeze_ApplyPreset(sf, sf->preset);
             VFXTest_RefreshInspectorParams(true);
+        } else if (VFXTest_IsNewFxNamed("COLD AIRFLOW")) {
+            VFX_ColdAirflowConfig *ca = VFX_ColdAirflow_GetLiveConfig();
+            VFX_ColdAirflow_ApplyPreset(ca, ca->preset);
+            VFXTest_RefreshInspectorParams(true);
         }
     } else if (param->type == VFX_PARAM_ENUM && strcmp(param->name, "Style") == 0) {
         if (VFXTest_IsNewFxNamed("STONE PILLAR")) {
@@ -2599,6 +2668,8 @@ static void VFXTest_UIEditParameter(int index, int direction)
         VFX_ComposeEarthCrack(ccfg);
     } else if (VFXTest_IsNewFxNamed("SURFACE BURN")) {
         VFXTest_ReplaySurfaceBurn();
+    } else if (VFXTest_IsNewFxNamed("COLD AIRFLOW")) {
+        VFXTest_ReplayColdAirflow();
     } else if (VFXTest_IsNewFxNamed("SURFACE FREEZE")) {
         VFX_SurfaceFreeze_KillAll();
         s_vfxFixtureHandle[75] = VFXTest_FireSurfaceFreeze(s_prefabStartPos, s_prefabStartPos, false);
@@ -2757,6 +2828,12 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
                 VFX_ComposeEarthCrack(ccfg);
             } else if (VFXTest_IsNewFxNamed("SURFACE BURN")) {
                 VFXTest_ReplaySurfaceBurn();
+            } else if (VFXTest_IsNewFxNamed("COLD AIRFLOW")) {
+                VFX_ColdAirflowConfig *ca = VFX_ColdAirflow_GetLiveConfig();
+                if (strcmp(param->name, "Preset") == 0) {
+                    VFX_ColdAirflow_ApplyPreset(ca, ca->preset);
+                }
+                VFXTest_ReplayColdAirflow();
             } else if (VFXTest_IsNewFxNamed("SURFACE FREEZE")) {
                 VFX_SurfaceFreezeConfig *sf = VFX_SurfaceFreeze_GetLiveConfig();
                 if (strcmp(param->name, "Preset") == 0) {
@@ -2837,6 +2914,12 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
                         VFX_ComposeEarthCrack(ccfg);
                     } else if (VFXTest_IsNewFxNamed("SURFACE BURN")) {
                         VFXTest_ReplaySurfaceBurn();
+                    } else if (VFXTest_IsNewFxNamed("COLD AIRFLOW")) {
+                        VFX_ColdAirflowConfig *ca = VFX_ColdAirflow_GetLiveConfig();
+                        if (strcmp(param->name, "Preset") == 0) {
+                            VFX_ColdAirflow_ApplyPreset(ca, ca->preset);
+                        }
+                        VFXTest_ReplayColdAirflow();
                     } else if (VFXTest_IsNewFxNamed("SURFACE FREEZE")) {
                         VFX_SurfaceFreezeConfig *sf = VFX_SurfaceFreeze_GetLiveConfig();
                         if (strcmp(param->name, "Preset") == 0) {
@@ -3026,6 +3109,9 @@ static const char *VFXTest_UIActiveVariant(void)
     if (VFXTest_IsNewFxNamed("QI SWORD ORBIT")) return VFX_QiSwordOrbitPreset_Name(VFX_QiSwordOrbit_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("TEN RINGS")) return TextFormat("%s | %s", VFX_TenRingsMode_Name(VFX_TenRings_GetLiveConfig()->mode), VFX_TenRingsPreset_Name(VFX_TenRings_GetLiveConfig()->preset));
     if (VFXTest_IsNewFxNamed("SURFACE BURN")) return VFX_SurfaceBurnMode_Name(VFX_SurfaceBurn_GetLiveConfig()->mode);
+    if (VFXTest_IsNewFxNamed("COLD AIRFLOW")) {
+        return VFX_ColdAirflowPreset_Name(VFX_ColdAirflow_GetLiveConfig()->preset);
+    }
     if (VFXTest_IsNewFxNamed("SURFACE FREEZE")) {
         const VFX_SurfaceFreezeConfig *sf = VFX_SurfaceFreeze_GetLiveConfig();
         return TextFormat("%s | %s", VFX_SurfaceFreezeMode_Name(sf->mode), VFX_SurfaceFreezeStyle_Name(sf->style));
@@ -3553,6 +3639,13 @@ bool VFXTest_UpdateAndHandleInput(Vector3 playerPos, Vector3 mouseTarget3D, Text
             VFXTest_ReplaySurfaceBurn();
             return false;
         }
+        if (VFXTest_IsNewFxNamed("COLD AIRFLOW")) {
+            s_prefabStartPos = playerPos;
+            s_coldAirflowAim = mouseTarget3D;
+            s_coldAirflowHasAim = true;
+            VFXTest_ReplayColdAirflow();
+            return false;
+        }
         // LIGHTNING ARC is the interaction fixture for source -> click, not a
         // static display line. Its fixed generated preview remains available
         // from the panel button, but clicking the world must originate at the
@@ -3925,6 +4018,7 @@ void VFXTest_Draw3D(void)
         {
             bool shiftHeld = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
             bool presetKey = VFXTest_IsNewFxNamed("SURFACE BURN") ||
+                             VFXTest_IsNewFxNamed("COLD AIRFLOW") ||
                              (shiftHeld && VFXTest_UIVariantUsesShift()) ||
                              VFXTest_IsNewFxNamed("MARTIAL ENV BURST") ||
                              VFXTest_IsNewFxNamed("MARTIAL SHOCK CONE");
@@ -4434,6 +4528,18 @@ void VFXTest_Draw3D(void)
                 VFXTest_ReplaySurfaceBurn();
             }
         }
+        else if (VFXTest_IsNewFxNamed("COLD AIRFLOW"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0) {
+                VFX_ColdAirflowConfig *ca = VFX_ColdAirflow_GetLiveConfig();
+                VFX_ColdAirflowPreset next = (VFX_ColdAirflowPreset)(((int)ca->preset + direction + VFX_COLD_AIRFLOW_PRESET_COUNT) % VFX_COLD_AIRFLOW_PRESET_COUNT);
+                VFX_ColdAirflow_ApplyPreset(ca, next);
+                VFXTest_RefreshInspectorParams(true);
+                VFXTest_ReplayColdAirflow();
+                TraceLog(LOG_INFO, "COLD AIRFLOW preset: %s (> next; < previous)", VFX_ColdAirflowPreset_Name(ca->preset));
+            }
+        }
         else if (VFXTest_IsNewFxNamed("SURFACE FREEZE"))
         {
             int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
@@ -4707,6 +4813,30 @@ void VFXTest_Draw3D(void)
         else if (VFXTest_IsNewFxNamed("SURFACE BURN"))
         {
             if (VC_SurfaceBurn_GetActiveCount() <= 0) VFXTest_ReplaySurfaceBurn();
+        }
+        else if (VFXTest_IsNewFxNamed("COLD AIRFLOW"))
+        {
+            if (VC_ColdAirflow_GetActiveCount() <= 0) {
+                VFXTest_ReplayColdAirflow();
+            } else if (VFX_ColdAirflow_GetLiveConfig()->mode == VFX_COLD_AIRFLOW_MODE_LIMB_WAKE &&
+                       s_coldAirflowFixtureHandle > 0) {
+                float stepDt = fminf(TimeFX_RawDelta(), 0.05f);
+                s_coldAirflowPreviewAngle += stepDt * 4.2f;
+                float r = 1.15f;
+                float gY = MapManager_GetGroundHeightAt(s_prefabStartPos.x, s_prefabStartPos.z);
+                if (!isfinite(gY)) gY = s_prefabStartPos.y;
+                Vector3 sock = {
+                    s_prefabStartPos.x + cosf(s_coldAirflowPreviewAngle) * r,
+                    gY + 1.05f + 0.35f * sinf(s_coldAirflowPreviewAngle * 2.0f),
+                    s_prefabStartPos.z + sinf(s_coldAirflowPreviewAngle) * r
+                };
+                Vector3 vel = {
+                    -sinf(s_coldAirflowPreviewAngle) * r * 4.2f,
+                    0.35f * 2.0f * 4.2f * cosf(s_coldAirflowPreviewAngle * 2.0f),
+                    cosf(s_coldAirflowPreviewAngle) * r * 4.2f
+                };
+                VFX_ColdAirflow_UpdateSocket(s_coldAirflowFixtureHandle, sock, vel);
+            }
         }
         else if (s_testCategory == TEST_CAT_NEWFX)
         {
@@ -5524,6 +5654,12 @@ void VFXTest_SetRenderTarget(int newfxIndex, Vector3 spawnPos)
         burn->climbHeight = VFXTest_GuidedCaptureFloat(
             "WUXING_SURFACE_BURN_CLIMB", burn->climbHeight, 0.0f, 12.0f);
         TraceLog(LOG_INFO, "SURFACE BURN capture: %s, climb %.2f m", VFX_SurfaceBurnMode_Name(burn->mode), burn->climbHeight);
+    }
+    if (VFXTest_IsNewFxNamed("COLD AIRFLOW")) {
+        VFX_ColdAirflowConfig *ca = VFX_ColdAirflow_GetLiveConfig();
+        int preset = VFXTest_GuidedCaptureInt("WUXING_COLD_AIRFLOW_PRESET", ca->preset, 0, VFX_COLD_AIRFLOW_PRESET_COUNT - 1);
+        if (preset != (int)ca->preset) VFX_ColdAirflow_ApplyPreset(ca, (VFX_ColdAirflowPreset)preset);
+        TraceLog(LOG_INFO, "COLD AIRFLOW capture: %s", VFX_ColdAirflowPreset_Name(ca->preset));
     }
     const char *envSfPreset = getenv("WUXING_SURFACE_FREEZE_PRESET");
     if (envSfPreset && *envSfPreset) {

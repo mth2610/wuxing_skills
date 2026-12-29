@@ -3,7 +3,6 @@
 #include "core/shaders/common/vfx_composite.glsl"
 
 in vec3 v_eye;
-in vec4 v_fire;
 uniform sampler2D texture0; // periodic material noise, RG flow, B fissures, A grit
 uniform sampler2D u_depth;
 uniform sampler2D u_scene;
@@ -41,43 +40,11 @@ vec3 fireLight(float heat)
          + vec3(1.15, 1.00, 0.43) * smoothstep(0.78, 1.46, h);
 }
 
-vec4 flame(float sceneZ)
-{
-    vec2 uv = fragTexCoord;
-    float soft = smoothstep(-0.025, 0.08, sceneZ + v_eye.z);
-    if (soft < 0.001) discard;
-    float energy = v_fire.g * u_heat.z * soft;
-    if (v_fire.b > 0.25) {
-        vec2 q = uv * 2.0 - 1.0;
-        float spark = max(0.0, 1.0 - dot(q,q));
-        return VFX_ResolvePremultiplied(vec3(0.0), 0.0, 0.0, vec3(6.0, 1.55, 0.15), spark, energy);
-    }
-
-    float t = u_timing.x * (0.71 + 0.48 * v_fire.r);
-    vec2 flowUV = vec2(v_fire.r * 4.71 + uv.x * 0.15, uv.y * 0.27 - t * 0.44);
-    vec2 flow = texture(texture0, flowUV).rg - 0.45;
-    float lick = texture(texture0, flowUV * vec2(1.85, 1.15) + flow * 0.10 - vec2(0.0,t * 0.26)).r;
-    float drift = flow.x * (0.24 + 0.72 * uv.y);
-    float core = 1.0 - abs(uv.x - 0.50 + drift) * 2.3 - uv.y * 0.91;
-    float shape = core + (lick - 0.43) * 1.12 + flow.y * 0.48;
-    vec2 margin = min(uv, 1.0 - uv);
-    float taper = smoothstep(0.0, 0.12, margin.x) * smoothstep(0.0, 0.085, margin.y);
-    float mask = taper * smoothstep(-0.13, 0.22, shape);
-    float heat = 0.20 + 1.14 * smoothstep(-0.02, 1.1, shape);
-    return VFX_ResolvePremultiplied(vec3(0.32, 0.028, 0.004), 1.0,
-        0.45 * mask * min(energy, 1.0), fireLight(heat), mask, energy);
-}
-
 void main()
 {
     vec2 screenUV = gl_FragCoord.xy / max(u_screen.xy, vec2(1.0));
     float sceneZ = textureLod(u_depth, screenUV, 0.0).r;
     bool valid = sceneZ > 0.06 && sceneZ < 450.0;
-    if (v_fire.b < 0.75) {
-        finalColor = flame(valid ? sceneZ : 1000.0);
-        return;
-    }
-
     vec3 ray = u_right * v_eye.x + u_up * v_eye.y - u_forward * v_eye.z;
     vec3 p;
     if (valid) {
@@ -111,7 +78,7 @@ void main()
     vec4 large = texture(texture0, base);
     vec4 small = texture(texture0, base * 2.83 + large.rg * 0.105);
     float fuel = clamp(large.r * 0.58 + small.g * 0.29 + small.a * 0.13, 0.0, 1.0);
-    float distorted = radius + (fuel - 0.47) * 0.38 + (small.r - 0.45) * 0.13;
+    float distorted = radius + (fuel - 0.47) * 0.68 + (small.r - 0.45) * 0.22;
     float footprint = (1.0 - smoothstep(0.83, 1.06, distorted))
                     * (1.0 - smoothstep(1.10, 1.19, radius));
     footprint *= 1.0 - smoothstep(u_heat.x, u_heat.x + 0.07, height);
@@ -143,9 +110,12 @@ void main()
     float seams = crack * (0.15 + 0.91 * glow);
     float rim = smoothstep(0.64, 0.85, distorted) * (1.0 - smoothstep(0.87, 1.02, distorted));
     float heat = (0.11 + 0.96 * seams + glow * 0.60) * (0.30 + 0.70 * cooling);
-    heat += front * (0.50 + 0.98 * glow) + rim * (0.23 + 0.72 * glow);
+    heat += front * (0.50 + 0.98 * glow) + rim * (0.09 + 0.86 * glow) * (0.45 + fuel);
     heat += smoothstep(0.91, 0.99, small.a) * pulse * 0.80;
-    heat += smoothstep(0.08, 0.48, height) * (0.14 + 0.76 * glow);
+    // Retain clothing and prop shading as the front climbs the surface.
+    float raised = smoothstep(0.08, 0.48, height);
+    heat = mix(heat, 0.10 + 0.46 * heat + 0.72 * glow, raised);
+    coverage *= 1.0 - 0.24 * raised;
     float emission = coverage * life * u_heat.z;
     emission *= 1.0 - 0.52 * smoothstep(0.18, 0.90, luma);
     finalColor = VFX_ResolvePremultiplied(coal, 1.0, coverage * 0.96,

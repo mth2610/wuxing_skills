@@ -324,58 +324,51 @@ static const SkillVfxManifestEntry kSkillVfxManifest[] = {
     }},
     { "KMKP_THU_PHONG_BO", 0, {
     }},
-    { "HBCP_BANG_HA_HOP_AN", 6, {
+    { "HBCP_BANG_HA_HOP_AN", 5, {
         { "SurfaceFreeze", SKILL_VFX_CAT_COMPOSITION },
         { "GranularSand", SKILL_VFX_CAT_COMPOSITION },
-        { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
         { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
         { "WindBlast", SKILL_VFX_CAT_MOTION },
         { "WindGust", SKILL_VFX_CAT_MOTION },
     }},
-    { "HBCP_BAO_NGUYET", 6, {
+    { "HBCP_BAO_NGUYET", 5, {
         { "SurfaceFreeze", SKILL_VFX_CAT_COMPOSITION },
         { "GranularSand", SKILL_VFX_CAT_COMPOSITION },
-        { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
         { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
         { "WindBlast", SKILL_VFX_CAT_MOTION },
         { "WindGust", SKILL_VFX_CAT_MOTION },
     }},
-    { "HBCP_DIEM_SUONG", 6, {
+    { "HBCP_DIEM_SUONG", 5, {
         { "SurfaceFreeze", SKILL_VFX_CAT_COMPOSITION },
         { "GranularSand", SKILL_VFX_CAT_COMPOSITION },
-        { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
         { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
         { "WindBlast", SKILL_VFX_CAT_MOTION },
         { "WindGust", SKILL_VFX_CAT_MOTION },
     }},
-    { "HBCP_HAN_LUU_SONG_CHUONG", 6, {
+    { "HBCP_HAN_LUU_SONG_CHUONG", 5, {
         { "SurfaceFreeze", SKILL_VFX_CAT_COMPOSITION },
         { "GranularSand", SKILL_VFX_CAT_COMPOSITION },
-        { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
         { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
         { "WindBlast", SKILL_VFX_CAT_MOTION },
         { "WindGust", SKILL_VFX_CAT_MOTION },
     }},
-    { "HBCP_HOI_PHONG_NHIEP_TUYET", 6, {
+    { "HBCP_HOI_PHONG_NHIEP_TUYET", 5, {
         { "SurfaceFreeze", SKILL_VFX_CAT_COMPOSITION },
         { "GranularSand", SKILL_VFX_CAT_COMPOSITION },
-        { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
         { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
         { "WindBlast", SKILL_VFX_CAT_MOTION },
         { "WindGust", SKILL_VFX_CAT_MOTION },
     }},
-    { "HBCP_PHAT_TUYET", 6, {
+    { "HBCP_PHAT_TUYET", 5, {
         { "SurfaceFreeze", SKILL_VFX_CAT_COMPOSITION },
         { "GranularSand", SKILL_VFX_CAT_COMPOSITION },
-        { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
         { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
         { "WindBlast", SKILL_VFX_CAT_MOTION },
         { "WindGust", SKILL_VFX_CAT_MOTION },
     }},
-    { "HBCP_TUYET_TAN_HOI_XUAN", 6, {
+    { "HBCP_TUYET_TAN_HOI_XUAN", 5, {
         { "SurfaceFreeze", SKILL_VFX_CAT_COMPOSITION },
         { "GranularSand", SKILL_VFX_CAT_COMPOSITION },
-        { "MistVeil", SKILL_VFX_CAT_COMPOSITION },
         { "ImpactDust", SKILL_VFX_CAT_PARTICLE },
         { "WindBlast", SKILL_VFX_CAT_MOTION },
         { "WindGust", SKILL_VFX_CAT_MOTION },

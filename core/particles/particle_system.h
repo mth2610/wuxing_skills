@@ -320,6 +320,10 @@ static inline void ParticleConfig_Unify(ParticleConfig *cfg) {
 void InitParticleSystem(void);
 /* Internal backend entry point. New gameplay/VFX code uses particle_manager.h. */
 void ParticleSystem_SpawnLegacy(ParticleConfig config);
+// Private CPU routing, outside the emitter render-mode range.
+enum { PS_SURFACE_OVERLAY = -1 };
+void ParticleSystem_ClearSurfaceOverlay(int owner);
+void ParticleSystem_DrawSurfaceOverlays(Camera3D camera, Texture2D texture);
 void ParticleSystem_SpawnFromEmitter(ParticleConfig config, int emitterId, int renderMode);
 typedef struct ParticleSurfaceSample { Vector3 position; float radius; } ParticleSurfaceSample;
 int ParticleSystem_GetSurfaceSamples(int emitterId, ParticleSurfaceSample *outSamples, int maxSamples);
