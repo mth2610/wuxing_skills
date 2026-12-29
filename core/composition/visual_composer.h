@@ -4107,4 +4107,154 @@ bool                         VC_RaymarchShockwave_HasPrepared(void);
 void                         VC_RaymarchShockwave_DrawRefraction(Camera3D cam);
 void                         VC_RaymarchShockwave_Unload(void);
 
+// 4. VOLUMETRIC QI TRANSFER (Truyền Khí / Ma Khí A->B): generalized 3D raymarched braided
+//    energy/qi conduit between arbitrary world points A and B with S-curve, direct beam,
+//    twin helix & overhead arc siphon styles, A->Mid->B palettes, traveling surge pulses,
+//    swirling endpoint coronas, and live endpoint/intensity control for skills/bosses/formations.
+typedef enum VFX_VolumetricQiTransferStyle {
+    VFX_QI_TRANSFER_STYLE_SINUOUS = 0,  // Undulating 3D S-curve qi/miasma stream (Ma Khí)
+    VFX_QI_TRANSFER_STYLE_DIRECT_BEAM,  // Taut high-pressure channeled energy stream
+    VFX_QI_TRANSFER_STYLE_TWIN_HELIX,   // Counter-rotating dual helical streams (Yin-Yang / Twin Qi)
+    VFX_QI_TRANSFER_STYLE_ARC_SIPHON,   // High sweeping overhead soul/leyline siphon arch
+    VFX_QI_TRANSFER_STYLE_QI_WAVE,      // Non-continuous traveling qi palm blast (Chưởng Khí) from A -> B
+    VFX_QI_TRANSFER_STYLE_COUNT
+} VFX_VolumetricQiTransferStyle;
+
+typedef enum VFX_VolumetricQiTransferPalette {
+    VFX_QI_TRANSFER_PALETTE_DEMONIC_VOID = 0, // Tử Linh: deep violet -> indigo -> electric cyan
+    VFX_QI_TRANSFER_PALETTE_JADE_SOUL,        // Bích Hồn: luminous emerald -> turquoise -> azure
+    VFX_QI_TRANSFER_PALETTE_BLOOD_MOON,       // Huyết Nguyệt: crimson scarlet -> rose-magenta -> ember orange
+    VFX_QI_TRANSFER_PALETTE_GOLDEN_FLAME,     // Kim Diễm: flame orange -> imperial gold -> pale gold
+    VFX_QI_TRANSFER_PALETTE_FROST_STREAM,     // Hàn Băng: deep sapphire -> glacial teal -> frost cyan
+    VFX_QI_TRANSFER_PALETTE_EARTH_LEYLINE,    // Hậu Thổ: basalt amber -> molten ochre -> jade-gold
+    VFX_QI_TRANSFER_PALETTE_TAIJI_DUAL,       // Thái Cực: yin ink-indigo -> silver -> yang gold
+    VFX_QI_TRANSFER_PALETTE_THUNDER_ARC,      // Lôi Đình: electric violet -> plasma cobalt -> arc cyan
+    VFX_QI_TRANSFER_PALETTE_COUNT
+} VFX_VolumetricQiTransferPalette;
+
+const char                      *VFX_VolumetricQiTransferStyle_Name(VFX_VolumetricQiTransferStyle style);
+const char                      *VFX_VolumetricQiTransferPalette_Name(VFX_VolumetricQiTransferPalette palette);
+VFX_VolumetricQiTransferPalette  VFX_VolumetricQiTransferPalette_FromMaterial(VC_MaterialId mat);
+
+typedef struct VFX_VolumetricQiTransferConfig {
+    Vector3                         startPos;           // World-space emitter Point A (meters)
+    Vector3                         endPos;             // World-space receiver Point B (meters)
+    Vector3                         bendNormal;         // Optional curve up-plane normal (zero = auto world +Y)
+    VFX_VolumetricQiTransferStyle   style;              // 3D volumetric conduit geometry preset
+    VFX_VolumetricQiTransferPalette palette;            // Dual-endpoint A -> Mid -> B color palette
+    float                           radius;             // Base stream radius in meters (0.08..2.0, default 0.36)
+    float                           bendAmp;            // S-curve / arch bend multiplier (0.0..2.5, default 1.0)
+    float                           duration;           // Lifetime in seconds when !looping (default 3.80)
+    float                           travelDuration;     // Initial A->B front launch duration (0 = instant, default 0.65)
+    float                           flowSpeed;          // Advection & surge pulse speed multiplier (default 1.0)
+    float                           exposure;           // Radiance exposure multiplier (0.20..2.50, default 0.96)
+    float                           smokeDensity;       // Absorptive dark miasma carrier density (0.0..3.0, default 0.45)
+    float                           turbulence;         // Domain warp & filament flutter (0.20..2.50, default 1.05)
+    float                           moteDensity;        // 3D helical sparkling embers & 4-point star density (0.0..2.0, default 1.0)
+    float                           refractionStrength; // Optional full-res air lensing around stream (0.0..2.0, default 0.35)
+    int                             maxSteps;           // Max raymarch steps (16..64, default 32)
+    bool                            adaptiveStep;       // Empty-space stride acceleration (default true)
+    bool                            looping;            // Continuous channel/tether until Stop/Kill (default false)
+    bool                            enableLight;        // Dynamic bounce VFXLight along stream/wave (default true)
+    unsigned int                    seed;               // 0 = reproducible default noise phase
+    bool                            useCustomColors;    // True to override palette with custom RGB fields below
+    Vector3                         colorA;             // Custom endpoint A RGB [0..1]
+    Vector3                         colorMid;           // Custom mid-stream RGB [0..1]
+    Vector3                         colorB;             // Custom endpoint B RGB [0..1]
+    Vector3                         colorCore;          // Custom narrow incandescent core RGB [0..1]
+    Vector3                         colorSmoke;         // Custom dark absorptive carrier RGB [0..1]
+} VFX_VolumetricQiTransferConfig;
+
+VFX_VolumetricQiTransferConfig  VFX_VolumetricQiTransfer_DefaultConfig(void);
+VFX_VolumetricQiTransferConfig *VFX_VolumetricQiTransfer_GetLiveConfig(void);
+int                             VFX_VolumetricQiTransfer_GetParams(VFX_VolumetricQiTransferConfig *cfg, VFX_ParamDef *outParams, int maxParams);
+int                             VFX_ComposeVolumetricQiTransfer(const VFX_VolumetricQiTransferConfig *config);
+int                             VFX_ComposeVolumetricQiTransferSimple(Vector3 startPos, Vector3 endPos, VC_MaterialId mat,
+                                                                      VFX_VolumetricQiTransferStyle style, float radius, float duration);
+bool                            VFX_VolumetricQiTransfer_SetEndpoints(int handle, Vector3 startPos, Vector3 endPos);
+bool                            VFX_VolumetricQiTransfer_SetIntensity(int handle, float intensity01);
+void                            VFX_VolumetricQiTransfer_ReplayFront(int handle);
+void                            VFX_VolumetricQiTransfer_Stop(int handle);
+bool                            VFX_VolumetricQiTransfer_IsActive(int handle);
+void                            VFX_KillVolumetricQiTransfer(int handle);
+void                            VFX_VolumetricQiTransfer_KillAll(void);
+int                             VC_VolumetricQiTransfer_GetActiveCount(void);
+void                            VC_VolumetricQiTransfer_Update(float dt);
+void                            VC_VolumetricQiTransfer_Draw3D(Camera3D cam);
+void                            VC_VolumetricQiTransfer_Prepare(Camera3D cam);
+bool                            VC_VolumetricQiTransfer_HasPrepared(void);
+void                            VC_VolumetricQiTransfer_DrawRefraction(Camera3D cam);
+void                            VC_VolumetricQiTransfer_Unload(void);
+
+// 5. VOLUMETRIC ARCANE NODE (Trận Ấn / Điểm Khí): standalone generalized 3D raymarched
+// 54. VOLUMETRIC ARCANE NODE — Standalone generalized 3D point-anchored swirling
+//    plasma vortex + anamorphic flare + 3D orbital embers (no geometric rune circles).
+//    Use independently as Qi Transfer source/target nodes, ground energy arrays,
+//    casting focal points, portals, or impact bursts.
+typedef enum VFX_ArcaneNodeMode {
+    VFX_ARCANE_NODE_EMIT = 0,   // Outward spiraling vortex & radiating embers (source emitter)
+    VFX_ARCANE_NODE_ABSORB,     // Inward converging vortex & suction embers (target receiver)
+    VFX_ARCANE_NODE_PORTAL,     // Balanced counter-rotating energy vortex / portal gate
+    VFX_ARCANE_NODE_IMPACT,     // One-shot expanding burst vortex & shock starburst
+    VFX_ARCANE_NODE_MODE_COUNT
+} VFX_ArcaneNodeMode;
+
+typedef enum VFX_ArcaneNodeOrientation {
+    VFX_ARCANE_NODE_ORIENT_BILLBOARD = 0, // Always faces camera
+    VFX_ARCANE_NODE_ORIENT_GROUND,        // Flat horizontal XZ circle on ground
+    VFX_ARCANE_NODE_ORIENT_AXIS,          // Oriented perpendicular to custom 3D `normal`
+    VFX_ARCANE_NODE_ORIENT_COUNT
+} VFX_ArcaneNodeOrientation;
+
+const char *VFX_ArcaneNodeMode_Name(VFX_ArcaneNodeMode mode);
+const char *VFX_ArcaneNodeOrientation_Name(VFX_ArcaneNodeOrientation orient);
+
+typedef struct VFX_ArcaneNodeConfig {
+    Vector3                         position;       // World-space center (meters)
+    Vector3                         normal;         // Axis normal when orientation == ORIENT_AXIS
+    VFX_ArcaneNodeMode              mode;           // Behavioral preset (EMIT/ABSORB/PORTAL/IMPACT)
+    VFX_ArcaneNodeOrientation       orientation;    // 3D orientation plane (BILLBOARD/GROUND/AXIS)
+    VFX_VolumetricQiTransferPalette palette;        // Shared 8 Wuxing palettes
+    int                             paletteEnd;     // 0=Source A hue, 1=Target B hue, 2=Mid hue
+    float                           radius;         // Outer vortex radius in meters (default 1.05)
+    float                           duration;       // Lifetime in seconds when !looping (default 4.0)
+    float                           spinSpeed;      // Vortex angular speed multiplier (default 1.0)
+    float                           exposure;       // Radiance exposure multiplier (default 1.05)
+    float                           smokeDensity;   // Dark absorptive miasma carrier (0.0..3.0, default 0.45)
+    float                           turbulence;     // Vortex swirl chaos (default 1.0)
+    float                           flareIntensity; // Anamorphic cross-flare & core star intensity (0.0 disables, default 1.0)
+    float                           moteDensity;    // Swirling 3D orbital embers density (0.0 disables, default 1.0)
+    int                             maxSteps;       // Max raymarch steps (14..48, default 24)
+    bool                            looping;        // Continuous until Stop/Kill (ignored for IMPACT)
+    bool                            enableLight;    // Dynamic bounce VFXLight at center (default true)
+    unsigned int                    seed;           // 0 = reproducible default noise phase
+    bool                            useCustomColors;// True to override palette with custom RGB fields below
+    Vector3                         colorPrimary;   // Custom primary plasma RGB [0..1]
+    Vector3                         colorSecondary; // Custom secondary outer plasma RGB [0..1]
+    Vector3                         colorCore;      // Custom pinpoint star core RGB [0..1]
+    Vector3                         colorSmoke;     // Custom dark carrier RGB [0..1]
+} VFX_ArcaneNodeConfig;
+
+VFX_ArcaneNodeConfig  VFX_ArcaneNode_DefaultConfig(void);
+VFX_ArcaneNodeConfig *VFX_ArcaneNode_GetLiveConfig(void);
+int                   VFX_ArcaneNode_GetParams(VFX_ArcaneNodeConfig *cfg, VFX_ParamDef *outParams, int maxParams);
+int                   VFX_ComposeArcaneNode(const VFX_ArcaneNodeConfig *config);
+int                   VFX_ComposeArcaneNodeSimple(Vector3 position, VC_MaterialId mat,
+                                                  VFX_ArcaneNodeMode mode, float radius, float duration);
+bool                  VFX_ArcaneNode_SetPosition(int handle, Vector3 position);
+bool                  VFX_ArcaneNode_SetNormal(int handle, Vector3 normal);
+bool                  VFX_ArcaneNode_SetIntensity(int handle, float intensity01);
+void                  VFX_ArcaneNode_TriggerPulse(int handle);
+void                  VFX_ArcaneNode_Stop(int handle);
+bool                  VFX_ArcaneNode_IsActive(int handle);
+void                  VFX_KillArcaneNode(int handle);
+void                  VFX_ArcaneNode_KillAll(void);
+int                   VC_ArcaneNode_GetActiveCount(void);
+void                  VC_ArcaneNode_Update(float dt);
+void                  VC_ArcaneNode_Draw3D(Camera3D cam);
+void                  VC_ArcaneNode_Prepare(Camera3D cam);
+bool                  VC_ArcaneNode_HasPrepared(void);
+void                  VC_ArcaneNode_DrawRefraction(Camera3D cam);
+void                  VC_ArcaneNode_Unload(void);
+
 #endif // VISUAL_COMPOSER_H

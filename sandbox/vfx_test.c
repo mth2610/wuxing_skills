@@ -115,6 +115,8 @@ static float s_meshTime = 0.0f;
 static Vector3 s_prefabStartPos = {0};
 static bool s_surfaceBurnHasAim = false;
 static Vector3 s_surfaceBurnAim = {0};
+static bool s_qiTransferHasAim = false;
+static Vector3 s_qiTransferAim = {0};
 /* Camera của khung hình, và cờ yêu cầu chụp. Việc chụp phải xảy ra SAU khi pass
  * 3D vẽ xong — LoadImageFromScreen giữa pass 3D bắt được một khung dở dang —
  * nên phím chỉ đặt cờ, còn ảnh do VFXTest_DrawHUD chụp. */
@@ -1128,6 +1130,14 @@ static void VFXTest_RefreshInspectorParams(bool force)
     {
         s_inspectorParamCount = VFX_RaymarchShockwave_GetParams(VFX_RaymarchShockwave_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
+    else if (VFXTest_IsNewFxNamed("VOLUMETRIC QI TRANSFER"))
+    {
+        s_inspectorParamCount = VFX_VolumetricQiTransfer_GetParams(VFX_VolumetricQiTransfer_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("VOLUMETRIC ARCANE NODE"))
+    {
+        s_inspectorParamCount = VFX_ArcaneNode_GetParams(VFX_ArcaneNode_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
 }
 
 static inline float VFXTest_Smoothstep(float e0, float e1, float x)
@@ -1658,6 +1668,9 @@ static void VFXTest_StopFixtures(void)
     VFXTest_ClearGuidedFrames();
     VFX_SurfaceBurn_KillAll();
     s_surfaceBurnHasAim = false;
+    VFX_VolumetricQiTransfer_KillAll();
+    s_qiTransferHasAim = false;
+    VFX_ArcaneNode_KillAll();
     VFX_ColdAirflow_KillAll();
     VFX_KillFire(0);
     if (s_vfxFixtureHandle[26] > 0) VFX_Slash_Kill(s_vfxFixtureHandle[26]);
@@ -1753,6 +1766,8 @@ static void VFXTest_StopFixtures(void)
     VFX_VolumetricQiCharge_KillAll();
     VFX_VolumetricEnergyBurst_KillAll();
     VFX_RaymarchShockwave_KillAll();
+    VFX_VolumetricQiTransfer_KillAll();
+    VFX_ArcaneNode_KillAll();
 // @gen:newfx_stop end
 }
 
@@ -1916,6 +1931,50 @@ static int VFXTest_FireRaymarchShockwave(Vector3 pos)
     return VFX_ComposeRaymarchShockwave(rs);
 }
 
+static void VFXTest_ReplayVolumetricQiTransfer(void)
+{
+    VFX_VolumetricQiTransferConfig qt = *VFX_VolumetricQiTransfer_GetLiveConfig();
+    Vector3 a, b;
+    if (s_qiTransferHasAim) {
+        float gA = MapManager_GetGroundHeightAt(s_prefabStartPos.x, s_prefabStartPos.z);
+        float gB = MapManager_GetGroundHeightAt(s_qiTransferAim.x, s_qiTransferAim.z);
+        if (!isfinite(gA)) gA = s_prefabStartPos.y;
+        if (!isfinite(gB)) gB = s_qiTransferAim.y;
+        a = (Vector3){ s_prefabStartPos.x, gA + 1.15f, s_prefabStartPos.z };
+        b = (Vector3){ s_qiTransferAim.x,  gB + 1.25f, s_qiTransferAim.z };
+    } else {
+        Vector3 pA = Vector3Add(s_prefabStartPos, (Vector3){ -2.80f, 0.0f, -0.85f });
+        Vector3 pB = Vector3Add(s_prefabStartPos, (Vector3){  2.90f, 0.0f,  0.95f });
+        float gA = MapManager_GetGroundHeightAt(pA.x, pA.z);
+        float gB = MapManager_GetGroundHeightAt(pB.x, pB.z);
+        if (!isfinite(gA)) gA = s_prefabStartPos.y;
+        if (!isfinite(gB)) gB = s_prefabStartPos.y;
+        a = (Vector3){ pA.x, gA + 1.35f, pA.z };
+        b = (Vector3){ pB.x, gB + 1.55f, pB.z };
+    }
+    qt.startPos = a;
+    qt.endPos   = b;
+    VFX_VolumetricQiTransfer_KillAll();
+    int h = VFX_ComposeVolumetricQiTransfer(&qt);
+    if (s_testIndex >= 0 && s_testIndex < VFXTEST_FIXTURE_SLOTS) {
+        s_vfxFixtureHandle[s_testIndex] = h;
+    }
+}
+
+static void VFXTest_ReplayArcaneNode(Vector3 pos)
+{
+    VFX_ArcaneNodeConfig an = *VFX_ArcaneNode_GetLiveConfig();
+    float gY = MapManager_GetGroundHeightAt(pos.x, pos.z);
+    if (!isfinite(gY)) gY = pos.y;
+    float heightOff = (an.orientation == VFX_ARCANE_NODE_ORIENT_GROUND) ? 0.08f : 1.35f;
+    an.position = (Vector3){ pos.x, gY + heightOff, pos.z };
+    VFX_ArcaneNode_KillAll();
+    int h = VFX_ComposeArcaneNode(&an);
+    if (s_testIndex >= 0 && s_testIndex < VFXTEST_FIXTURE_SLOTS) {
+        s_vfxFixtureHandle[s_testIndex] = h;
+    }
+}
+
 // All burst fixtures live here. UI clicks and automated render warm-up both
 // call this single dispatcher, so each source .inl owns one compose call.
 static bool VFXTest_FireNewFx(int newfxIndex, Vector3 pos)
@@ -1927,6 +1986,14 @@ static bool VFXTest_FireNewFx(int newfxIndex, Vector3 pos)
     }
     if (VFXTest_IsNewFxNamed("COLD AIRFLOW")) {
         VFXTest_ReplayColdAirflow();
+        return true;
+    }
+    if (VFXTest_IsNewFxNamed("VOLUMETRIC QI TRANSFER")) {
+        VFXTest_ReplayVolumetricQiTransfer();
+        return true;
+    }
+    if (VFXTest_IsNewFxNamed("VOLUMETRIC ARCANE NODE")) {
+        VFXTest_ReplayArcaneNode(pos);
         return true;
     }
     // @gen:newfx_fire begin
@@ -2105,6 +2172,8 @@ static const char* s_newFxNames[] = {
     "STONE ARMOR", "STONE FORMATION ZONE", "SAND FUNNEL", "PIERCING THRUST", "GROUND PULSE", "SWORD FAN ARC", "QI SWORD ORBIT", "TEN RINGS", "SURFACE FREEZE", "VOLUMETRIC QI CHARGE", "VOLUMETRIC ENERGY BURST", "RAYMARCH SHOCKWAVE",
     "SURFACE BURN",
     "COLD AIRFLOW",
+    "VOLUMETRIC QI TRANSFER",
+    "VOLUMETRIC ARCANE NODE",
 };
 // @gen:newfx_names end
 
@@ -2168,7 +2237,7 @@ static const int s_newFxCategories[] = {
     6, 6, 6, 6, 6, 6, 6, 2, 2, 2,
     2, 2, 0, 0, 0, 1, 1, 4, 4, 4,
     6, 6, 6, 6, 3, 1, 6, 6, 6, 0,
-    1,
+    1, 6, 6,
 };
 // @gen:newfx_categories end
 
@@ -2682,6 +2751,10 @@ static void VFXTest_UIEditParameter(int index, int direction)
     } else if (VFXTest_IsNewFxNamed("RAYMARCH SHOCKWAVE")) {
         VFX_RaymarchShockwave_KillAll();
         s_vfxFixtureHandle[78] = VFXTest_FireRaymarchShockwave(s_prefabStartPos);
+    } else if (VFXTest_IsNewFxNamed("VOLUMETRIC QI TRANSFER")) {
+        VFXTest_ReplayVolumetricQiTransfer();
+    } else if (VFXTest_IsNewFxNamed("VOLUMETRIC ARCANE NODE")) {
+        VFXTest_ReplayArcaneNode(s_prefabStartPos);
     }
 }
 
@@ -2852,6 +2925,10 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
             } else if (VFXTest_IsNewFxNamed("RAYMARCH SHOCKWAVE")) {
                 VFX_RaymarchShockwave_KillAll();
                 s_vfxFixtureHandle[78] = VFXTest_FireRaymarchShockwave(s_prefabStartPos);
+            } else if (VFXTest_IsNewFxNamed("VOLUMETRIC QI TRANSFER")) {
+                VFXTest_ReplayVolumetricQiTransfer();
+            } else if (VFXTest_IsNewFxNamed("VOLUMETRIC ARCANE NODE")) {
+                VFXTest_ReplayArcaneNode(s_prefabStartPos);
             } else if (VFXTest_IsNewFxNamed("MOTION RIBBON TRAIL")) {
                 VFXTest_MotionRibbonParameterEdited(param);
             }
@@ -2938,6 +3015,10 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
                     } else if (VFXTest_IsNewFxNamed("RAYMARCH SHOCKWAVE")) {
                         VFX_RaymarchShockwave_KillAll();
                         s_vfxFixtureHandle[78] = VFXTest_FireRaymarchShockwave(s_prefabStartPos);
+                    } else if (VFXTest_IsNewFxNamed("VOLUMETRIC QI TRANSFER")) {
+                        VFXTest_ReplayVolumetricQiTransfer();
+                    } else if (VFXTest_IsNewFxNamed("VOLUMETRIC ARCANE NODE")) {
+                        VFXTest_ReplayArcaneNode(s_prefabStartPos);
                     } else if (VFXTest_IsNewFxNamed("MOTION RIBBON TRAIL")) {
                         VFXTest_MotionRibbonParameterEdited(param);
                     }
@@ -3126,6 +3207,17 @@ static const char *VFXTest_UIActiveVariant(void)
         const VFX_RaymarchShockwaveConfig *rs = VFX_RaymarchShockwave_GetLiveConfig();
         return TextFormat("%s | %s", VFX_RaymarchShockwaveShape_Name(rs->shape),
                           VFX_VolumetricEnergyPalette_Name(rs->palette));
+    }
+    if (VFXTest_IsNewFxNamed("VOLUMETRIC QI TRANSFER")) {
+        const VFX_VolumetricQiTransferConfig *qt = VFX_VolumetricQiTransfer_GetLiveConfig();
+        return TextFormat("%s | %s", VFX_VolumetricQiTransferStyle_Name(qt->style),
+                          VFX_VolumetricQiTransferPalette_Name(qt->palette));
+    }
+    if (VFXTest_IsNewFxNamed("VOLUMETRIC ARCANE NODE")) {
+        const VFX_ArcaneNodeConfig *an = VFX_ArcaneNode_GetLiveConfig();
+        return TextFormat("%s | %s | %s", VFX_ArcaneNodeMode_Name(an->mode),
+                          VFX_ArcaneNodeOrientation_Name(an->orientation),
+                          VFX_VolumetricQiTransferPalette_Name(an->palette));
     }
     if (VFXTest_IsNewFxNamed("INK SPREAD")) return VFX_InkSpreadVariant_Name(VFX_InkSpread_GetLiveConfig()->variant);
     if (VFXTest_IsNewFxNamed("QI STRAND VEIL")) return VFX_QiStrandsVariant_Name(VFX_QiStrands_GetLiveConfig()->variant);
@@ -3646,6 +3738,18 @@ bool VFXTest_UpdateAndHandleInput(Vector3 playerPos, Vector3 mouseTarget3D, Text
             VFXTest_ReplayColdAirflow();
             return false;
         }
+        if (VFXTest_IsNewFxNamed("VOLUMETRIC QI TRANSFER")) {
+            s_prefabStartPos = playerPos;
+            s_qiTransferAim = mouseTarget3D;
+            s_qiTransferHasAim = true;
+            VFXTest_ReplayVolumetricQiTransfer();
+            return false;
+        }
+        if (VFXTest_IsNewFxNamed("VOLUMETRIC ARCANE NODE")) {
+            s_prefabStartPos = mouseTarget3D;
+            VFXTest_ReplayArcaneNode(mouseTarget3D);
+            return false;
+        }
         // LIGHTNING ARC is the interaction fixture for source -> click, not a
         // static display line. Its fixed generated preview remains available
         // from the panel button, but clicking the world must originate at the
@@ -4019,6 +4123,8 @@ void VFXTest_Draw3D(void)
             bool shiftHeld = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
             bool presetKey = VFXTest_IsNewFxNamed("SURFACE BURN") ||
                              VFXTest_IsNewFxNamed("COLD AIRFLOW") ||
+                             VFXTest_IsNewFxNamed("VOLUMETRIC QI TRANSFER") ||
+                             VFXTest_IsNewFxNamed("VOLUMETRIC ARCANE NODE") ||
                              (shiftHeld && VFXTest_UIVariantUsesShift()) ||
                              VFXTest_IsNewFxNamed("MARTIAL ENV BURST") ||
                              VFXTest_IsNewFxNamed("MARTIAL SHOCK CONE");
@@ -4593,6 +4699,30 @@ void VFXTest_Draw3D(void)
                 TraceLog(LOG_INFO, "RAYMARCH SHOCKWAVE shape: %s (> next; < previous)", VFX_RaymarchShockwaveShape_Name(rs->shape));
             }
         }
+        else if (VFXTest_IsNewFxNamed("VOLUMETRIC QI TRANSFER"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_VolumetricQiTransferConfig *qt = VFX_VolumetricQiTransfer_GetLiveConfig();
+                qt->style = (VFX_VolumetricQiTransferStyle)(((int)qt->style + direction + VFX_QI_TRANSFER_STYLE_COUNT) % VFX_QI_TRANSFER_STYLE_COUNT);
+                VFXTest_ReplayVolumetricQiTransfer();
+                VFXTest_RefreshInspectorParams(true);
+                TraceLog(LOG_INFO, "VOLUMETRIC QI TRANSFER style: %s (> next; < previous)", VFX_VolumetricQiTransferStyle_Name(qt->style));
+            }
+        }
+        else if (VFXTest_IsNewFxNamed("VOLUMETRIC ARCANE NODE"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_ArcaneNodeConfig *an = VFX_ArcaneNode_GetLiveConfig();
+                an->mode = (VFX_ArcaneNodeMode)(((int)an->mode + direction + VFX_ARCANE_NODE_MODE_COUNT) % VFX_ARCANE_NODE_MODE_COUNT);
+                VFXTest_ReplayArcaneNode(s_prefabStartPos);
+                VFXTest_RefreshInspectorParams(true);
+                TraceLog(LOG_INFO, "VOLUMETRIC ARCANE NODE mode: %s (> next; < previous)", VFX_ArcaneNodeMode_Name(an->mode));
+            }
+        }
         else if (VFXTest_IsNewFxNamed("INK SPREAD"))
         {
             int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
@@ -4813,6 +4943,14 @@ void VFXTest_Draw3D(void)
         else if (VFXTest_IsNewFxNamed("SURFACE BURN"))
         {
             if (VC_SurfaceBurn_GetActiveCount() <= 0) VFXTest_ReplaySurfaceBurn();
+        }
+        else if (VFXTest_IsNewFxNamed("VOLUMETRIC QI TRANSFER"))
+        {
+            if (VC_VolumetricQiTransfer_GetActiveCount() <= 0) VFXTest_ReplayVolumetricQiTransfer();
+        }
+        else if (VFXTest_IsNewFxNamed("VOLUMETRIC ARCANE NODE"))
+        {
+            if (VC_ArcaneNode_GetActiveCount() <= 0) VFXTest_ReplayArcaneNode(s_prefabStartPos);
         }
         else if (VFXTest_IsNewFxNamed("COLD AIRFLOW"))
         {
@@ -5702,6 +5840,42 @@ void VFXTest_SetRenderTarget(int newfxIndex, Vector3 spawnPos)
         int rp = (atoi(envRswPal) % VFX_VOL_ENERGY_PALETTE_COUNT + VFX_VOL_ENERGY_PALETTE_COUNT) % VFX_VOL_ENERGY_PALETTE_COUNT;
         VFX_RaymarchShockwave_GetLiveConfig()->palette = (VFX_VolumetricEnergyPalette)rp;
         TraceLog(LOG_WARNING, "RAYMARCH SHOCKWAVE: WUXING_RAYMARCH_SHOCK_PALETTE forced palette -> %s", VFX_VolumetricEnergyPalette_Name((VFX_VolumetricEnergyPalette)rp));
+    }
+    const char *envQtStyle = getenv("WUXING_QI_TRANSFER_STYLE");
+    if (envQtStyle && *envQtStyle) {
+        int qs = (atoi(envQtStyle) % VFX_QI_TRANSFER_STYLE_COUNT + VFX_QI_TRANSFER_STYLE_COUNT) % VFX_QI_TRANSFER_STYLE_COUNT;
+        VFX_VolumetricQiTransfer_GetLiveConfig()->style = (VFX_VolumetricQiTransferStyle)qs;
+        TraceLog(LOG_WARNING, "VOLUMETRIC QI TRANSFER: WUXING_QI_TRANSFER_STYLE forced style -> %s", VFX_VolumetricQiTransferStyle_Name((VFX_VolumetricQiTransferStyle)qs));
+    }
+    const char *envQtPal = getenv("WUXING_QI_TRANSFER_PALETTE");
+    if (envQtPal && *envQtPal) {
+        int qp = (atoi(envQtPal) % VFX_QI_TRANSFER_PALETTE_COUNT + VFX_QI_TRANSFER_PALETTE_COUNT) % VFX_QI_TRANSFER_PALETTE_COUNT;
+        VFX_VolumetricQiTransfer_GetLiveConfig()->palette = (VFX_VolumetricQiTransferPalette)qp;
+        TraceLog(LOG_WARNING, "VOLUMETRIC QI TRANSFER: WUXING_QI_TRANSFER_PALETTE forced palette -> %s", VFX_VolumetricQiTransferPalette_Name((VFX_VolumetricQiTransferPalette)qp));
+    }
+    const char *envAnMode = getenv("WUXING_ARCANE_NODE_MODE");
+    if (envAnMode && *envAnMode) {
+        int am = (atoi(envAnMode) % VFX_ARCANE_NODE_MODE_COUNT + VFX_ARCANE_NODE_MODE_COUNT) % VFX_ARCANE_NODE_MODE_COUNT;
+        VFX_ArcaneNode_GetLiveConfig()->mode = (VFX_ArcaneNodeMode)am;
+        TraceLog(LOG_WARNING, "VOLUMETRIC ARCANE NODE: WUXING_ARCANE_NODE_MODE forced mode -> %s", VFX_ArcaneNodeMode_Name((VFX_ArcaneNodeMode)am));
+    }
+    const char *envAnOrient = getenv("WUXING_ARCANE_NODE_ORIENT");
+    if (envAnOrient && *envAnOrient) {
+        int ao = (atoi(envAnOrient) % VFX_ARCANE_NODE_ORIENT_COUNT + VFX_ARCANE_NODE_ORIENT_COUNT) % VFX_ARCANE_NODE_ORIENT_COUNT;
+        VFX_ArcaneNode_GetLiveConfig()->orientation = (VFX_ArcaneNodeOrientation)ao;
+        TraceLog(LOG_WARNING, "VOLUMETRIC ARCANE NODE: WUXING_ARCANE_NODE_ORIENT forced orientation -> %s", VFX_ArcaneNodeOrientation_Name((VFX_ArcaneNodeOrientation)ao));
+    }
+    const char *envAnPal = getenv("WUXING_ARCANE_NODE_PALETTE");
+    if (envAnPal && *envAnPal) {
+        int ap = (atoi(envAnPal) % VFX_QI_TRANSFER_PALETTE_COUNT + VFX_QI_TRANSFER_PALETTE_COUNT) % VFX_QI_TRANSFER_PALETTE_COUNT;
+        VFX_ArcaneNode_GetLiveConfig()->palette = (VFX_VolumetricQiTransferPalette)ap;
+        TraceLog(LOG_WARNING, "VOLUMETRIC ARCANE NODE: WUXING_ARCANE_NODE_PALETTE forced palette -> %s", VFX_VolumetricQiTransferPalette_Name((VFX_VolumetricQiTransferPalette)ap));
+    }
+    const char *envAnEnd = getenv("WUXING_ARCANE_NODE_END");
+    if (envAnEnd && *envAnEnd) {
+        int ae = (atoi(envAnEnd) % 3 + 3) % 3;
+        VFX_ArcaneNode_GetLiveConfig()->paletteEnd = ae;
+        TraceLog(LOG_WARNING, "VOLUMETRIC ARCANE NODE: WUXING_ARCANE_NODE_END forced paletteEnd -> %d", ae);
     }
     VFXTest_RefreshInspectorParams(true);
 

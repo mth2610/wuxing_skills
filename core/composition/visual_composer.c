@@ -62,6 +62,8 @@
 #include "common/vc_volumetric_qi_charge.inl"
 #include "common/vc_volumetric_energy_burst.inl"
 #include "common/vc_raymarch_shockwave.inl"
+#include "common/vc_volumetric_qi_transfer.inl"
+#include "common/vc_arcane_node.inl"
 #include "fire/flame_volume.inl"   // F3 — owns its fallback smoke sprites
 #include "common/vc_guided_particle_presets.inl" // GuidedMotion particle styles (reuses FVol noise/LUT)
 #include "fire/vc_fireball_burst.inl" // one-shot primary; shares FVol's owned packed-sheet assets
@@ -303,6 +305,8 @@ void VFX_Compose_UpdateProducers(float dt)
     VC_VolumetricQiCharge_Update(dt);
     VC_VolumetricEnergyBurst_Update(dt);
     VC_RaymarchShockwave_Update(dt);
+    VC_VolumetricQiTransfer_Update(dt);
+    VC_ArcaneNode_Update(dt);
     VC_Crystal_Update(dt);
     VC_IceCrystal_Update(dt);
     VC_FrostEcho_Update(dt);
@@ -402,6 +406,8 @@ void VFX_Compose_Draw3D(Camera3D cam)
     VC_VolumetricQiCharge_Draw3D(cam);
     VC_VolumetricEnergyBurst_Draw3D(cam);
     VC_RaymarchShockwave_Draw3D(cam);
+    VC_VolumetricQiTransfer_Draw3D(cam);
+    VC_ArcaneNode_Draw3D(cam);
     VC_Crystal_Draw3D(cam);
     VC_IceCrystal_Draw3D(cam);
     VC_FrostEcho_Draw3D(cam);
@@ -439,11 +445,16 @@ void VFX_Compose_PrepareRefraction(Camera3D cam)
 {
     VC_VolumetricEnergyBurst_Prepare(cam);
     VC_RaymarchShockwave_Prepare(cam);
+    VC_VolumetricQiTransfer_Prepare(cam);
+    VC_ArcaneNode_Prepare(cam);
 }
 
 bool VFX_Compose_HasPreparedRefraction(void)
 {
-    return VC_VolumetricEnergyBurst_HasPrepared() || VC_RaymarchShockwave_HasPrepared();
+    return VC_VolumetricEnergyBurst_HasPrepared() ||
+           VC_RaymarchShockwave_HasPrepared() ||
+           VC_VolumetricQiTransfer_HasPrepared() ||
+           VC_ArcaneNode_HasPrepared();
 }
 
 void VFX_Compose_DrawRefraction(Camera3D cam)
@@ -454,6 +465,8 @@ void VFX_Compose_DrawRefraction(Camera3D cam)
     VC_VolumetricQiCharge_DrawRefraction(cam);
     VC_VolumetricEnergyBurst_DrawRefraction(cam);
     VC_RaymarchShockwave_DrawRefraction(cam);
+    VC_VolumetricQiTransfer_DrawRefraction(cam);
+    VC_ArcaneNode_DrawRefraction(cam);
     VC_Crystal_DrawRefraction(cam);
     VC_FrostEcho_DrawRefraction(cam);
     VC_IceSwordArray_DrawRefraction(cam);
@@ -464,6 +477,8 @@ void VFX_Compose_UnloadRefraction(void)
 {
     VC_VolumetricEnergyBurst_Unload();
     VC_RaymarchShockwave_Unload();
+    VC_VolumetricQiTransfer_Unload();
+    VC_ArcaneNode_Unload();
     // ResourceManager owns the immutable noise textures and programs.
     VFX_SurfaceBurn_KillAll();
     VFX_SurfaceFreeze_KillAll();

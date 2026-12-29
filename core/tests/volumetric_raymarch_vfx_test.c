@@ -112,6 +112,163 @@ static void VerifyPhaseCurves(void)
               "Raymarch Shockwave dome hollow-interior radius must stay strictly inside shell");
         prevWaveR = waveR;
     }
+
+    /* Phase 4: Volumetric Qi Transfer — right-handed conduit frame, exact endpoint pinning,
+     * and conservative OBB containment across all 4 styles & arbitrary 3D orientations. */
+    const float dirs[5][3] = {
+        {  1.0f,  0.0f,  0.0f },
+        {  0.6f,  0.2f,  0.7745967f },
+        {  0.0f,  1.0f,  0.0f },
+        {  0.0f, -1.0f,  0.0f },
+        { -0.3f,  0.95f, 0.0866f }
+    };
+    for (int d = 0; d < 5; d++) {
+        float fx = dirs[d][0], fy = dirs[d][1], fz = dirs[d][2];
+        float fl = sqrtf(fx * fx + fy * fy + fz * fz);
+        fx /= fl; fy /= fl; fz /= fl;
+        float ux = 0.0f, uy = 1.0f, uz = 0.0f;
+        float dotFU = fx * ux + fy * uy + fz * uz;
+        if (fabsf(dotFU) > 0.94f) {
+            if (fabsf(fz) < 0.90f) { ux = 0.0f; uy = 0.0f; uz = 1.0f; }
+            else                   { ux = 1.0f; uy = 0.0f; uz = 0.0f; }
+        }
+        float rx = uy * fz - uz * fy;
+        float ry = uz * fx - ux * fz;
+        float rz = ux * fy - uy * fx;
+        float rl = sqrtf(rx * rx + ry * ry + rz * rz);
+        rx /= rl; ry /= rl; rz /= rl;
+        float vx = fy * rz - fz * ry;
+        float vy = fz * rx - fx * rz;
+        float vz = fx * ry - fy * rx;
+        float vl = sqrtf(vx * vx + vy * vy + vz * vz);
+        vx /= vl; vy /= vl; vz /= vl;
+        /* cross(dirR, dirU) must equal +dirF (+1 determinant -> valid OBB front-cull winding) */
+        float cx = ry * vz - rz * vy;
+        float cy = rz * vx - rx * vz;
+        float cz = rx * vy - ry * vx;
+        float det = cx * fx + cy * fy + cz * fz;
+        Check(det > 0.999f, "Qi Transfer conduit basis must be strictly right-handed (+1 det)");
+    }
+
+    const float pi = 3.14159265f;
+    const float twoPi = 6.28318530f;
+    const float radius = 0.36f;
+    const float bendAmpMeters = 0.75f;
+    const float coronaOuter = radius * 2.15f;
+    const float tubePad = radius * 1.95f + 0.14f;
+    for (int style = 0; style < 5; style++) {
+        float xHalf, yMin, yMax;
+        if (style == 1) {
+            xHalf = fmaxf(0.26f * bendAmpMeters + tubePad, coronaOuter + 0.08f);
+            yMin  = -fmaxf(0.22f * bendAmpMeters + tubePad, coronaOuter + 0.08f);
+            yMax  =  fmaxf(0.22f * bendAmpMeters + tubePad, coronaOuter + 0.08f);
+        } else if (style == 2) {
+            float helixOrbit = 0.30f * bendAmpMeters + 0.56f * radius;
+            xHalf = fmaxf(0.36f * bendAmpMeters + helixOrbit + tubePad, coronaOuter + 0.08f);
+            yMin  = -fmaxf(0.16f * bendAmpMeters + helixOrbit + tubePad, coronaOuter + 0.08f);
+            yMax  =  fmaxf(0.34f * bendAmpMeters + helixOrbit + tubePad, coronaOuter + 0.08f);
+        } else if (style == 3) {
+            xHalf = fmaxf(0.74f * bendAmpMeters + tubePad, coronaOuter + 0.08f);
+            yMin  = -fmaxf(radius * 0.25f + tubePad, coronaOuter + 0.08f);
+            yMax  =  fmaxf(1.58f * bendAmpMeters + radius * 0.25f + tubePad, coronaOuter + 0.08f);
+        } else if (style == 4) {
+            float wavePad = radius * 2.55f + 0.16f;
+            xHalf = fmaxf(0.32f * bendAmpMeters + wavePad, coronaOuter + 0.08f);
+            yMin  = -fmaxf(0.10f * bendAmpMeters + wavePad, coronaOuter + 0.08f);
+            yMax  =  fmaxf(0.30f * bendAmpMeters + wavePad, coronaOuter + 0.08f);
+        } else {
+            xHalf = fmaxf(1.64f * bendAmpMeters + radius * 0.50f + tubePad, coronaOuter + 0.08f);
+            yMin  = -fmaxf(0.20f * bendAmpMeters + radius * 0.25f + tubePad, coronaOuter + 0.08f);
+            yMax  =  fmaxf(0.50f * bendAmpMeters + radius * 0.25f + tubePad, coronaOuter + 0.08f);
+        }
+
+        for (int ti = 0; ti < 4; ti++) {
+            float t = (float)ti * 1.17f;
+            float w1 = 0.08f * sinf(t * 0.79f);
+            float w2 = 0.08f * sinf(t * 0.57f);
+            float shift = 0.16f * sinf(t * 0.92f);
+            for (int ui = 0; ui <= 20; ui++) {
+                float u = (float)ui / 20.0f;
+                float edge = sinf(pi * u);
+                float ang = twoPi * u;
+                float sx = 0.0f, sy = 0.0f;
+                if (style == 1) {
+                    sx = bendAmpMeters * 0.14f * edge * (sinf(ang * 2.0f - t * 3.2f) + 0.45f * sinf(ang * 3.0f + t * 2.1f));
+                    sy = bendAmpMeters * 0.11f * edge * (cosf(ang * 2.0f - t * 2.7f) + 0.40f * sinf(ang * 3.0f - t * 1.9f));
+                } else if (style == 2) {
+                    sx = -bendAmpMeters * 0.30f * sinf(ang);
+                    sy = bendAmpMeters * 0.24f * edge * (0.75f + 0.25f * cosf(ang - t * 0.9f));
+                } else if (style == 3) {
+                    sx = -bendAmpMeters * 0.52f * edge * (sinf(ang - 0.2f) + 0.22f * sinf(ang * 2.0f - t * 1.4f));
+                    sy = bendAmpMeters * 1.38f * edge * (1.0f + 0.10f * sinf(ang * 1.5f - t * 1.1f))
+                       + edge * radius * 0.18f * sinf(ang * 3.0f - t * 1.8f);
+                } else if (style == 4) {
+                    sx = -bendAmpMeters * 0.24f * edge * sinf(ang * 0.5f);
+                    sy =  bendAmpMeters * 0.20f * edge * (1.0f + 0.12f * cosf(ang - t * 2.4f));
+                } else {
+                    float pathX = sinf(ang) + (0.155f + w1) * edge + (0.08f + w2) * sinf(ang * 1.5f) + shift * sinf(ang * 2.0f);
+                    float rippleX = edge * radius * (0.28f * sinf(ang * 2.5f - 1.31f * t) + 0.15f * sinf(ang * 3.5f - 0.83f * t + 1.0f));
+                    sx = -bendAmpMeters * pathX + rippleX;
+                    sy = bendAmpMeters * 0.36f * edge * (0.62f + 0.28f * sinf(ang - t * 0.65f) + 0.16f * cosf(ang * 2.0f + 0.5f))
+                       + edge * radius * 0.18f * cosf(ang * 2.5f - 1.15f * t);
+                }
+                if (ui == 0 || ui == 20) {
+                    Check(fabsf(sx) < 1e-4f && fabsf(sy) < 1e-4f,
+                          "Qi Transfer spine must pin exactly to (0,0) at endpoints u=0 and u=1");
+                }
+                float pad = radius * 1.78f;
+                Check(fabsf(sx) + pad <= xHalf + 0.05f &&
+                      sy - pad >= yMin - 0.05f &&
+                      sy + pad <= yMax + 0.05f,
+                      "Qi Transfer local OBB must strictly enclose curved spine + tube radius");
+            }
+        }
+    }
+
+    /* Phase 5: Volumetric Arcane Node — right-handed orthonormal node basis across
+     * GROUND and arbitrary AXIS normals (including poles +/-Y) for RL_CULL_FACE_FRONT OBBs. */
+    {
+        /* GROUND orientation: R=(1,0,0), U=(0,0,-1), N=(0,1,0) */
+        float grx = 1.0f, gry = 0.0f, grz = 0.0f;
+        float gux = 0.0f, guy = 0.0f, guz = -1.0f;
+        float gnx = 0.0f, gny = 1.0f, gnz = 0.0f;
+        float gcx = gry * guz - grz * guy;
+        float gcy = grz * gux - grx * guz;
+        float gcz = grx * guy - gry * gux;
+        float gdet = gcx * gnx + gcy * gny + gcz * gnz;
+        Check(gdet > 0.999f, "Arcane Node GROUND basis must be strictly right-handed (+1 det)");
+
+        const float axisNormals[6][3] = {
+            {  0.0f,  0.0f,  1.0f },
+            {  1.0f,  0.0f,  0.0f },
+            {  0.0f,  1.0f,  0.0f },
+            {  0.0f, -1.0f,  0.0f },
+            {  0.57735f, 0.57735f, 0.57735f },
+            { -0.4f,  0.91f, -0.109f }
+        };
+        for (int i = 0; i < 6; i++) {
+            float nx = axisNormals[i][0], ny = axisNormals[i][1], nz = axisNormals[i][2];
+            float nl = sqrtf(nx * nx + ny * ny + nz * nz);
+            nx /= nl; ny /= nl; nz /= nl;
+            float ux = 0.0f, uy = (fabsf(ny) < 0.94f) ? 1.0f : 0.0f;
+            float uz = (fabsf(ny) < 0.94f) ? 0.0f : 1.0f;
+            float rx = uy * nz - uz * ny;
+            float ry = uz * nx - ux * nz;
+            float rz = ux * ny - uy * nx;
+            float rl = sqrtf(rx * rx + ry * ry + rz * rz);
+            rx /= rl; ry /= rl; rz /= rl;
+            float vx = ny * rz - nz * ry;
+            float vy = nz * rx - nx * rz;
+            float vz = nx * ry - ny * rx;
+            float vl = sqrtf(vx * vx + vy * vy + vz * vz);
+            vx /= vl; vy /= vl; vz /= vl;
+            float cx = ry * vz - rz * vy;
+            float cy = rz * vx - rx * vz;
+            float cz = rx * vy - ry * vx;
+            float det = cx * nx + cy * ny + cz * nz;
+            Check(det > 0.999f, "Arcane Node AXIS basis must be strictly right-handed (+1 det)");
+        }
+    }
 }
 
 static void VerifyShaderContracts(void)
@@ -124,6 +281,10 @@ static void VerifyShaderContracts(void)
     char *cfs = ReadTextFile("core/shaders/volumetric_energy_burst_composite.fs");
     char *sfs = ReadTextFile("core/shaders/raymarch_shockwave.fs");
     char *srfs = ReadTextFile("core/shaders/raymarch_shockwave_refract.fs");
+    char *tfs = ReadTextFile("core/shaders/volumetric_qi_transfer.fs");
+    char *tovs = ReadTextFile("core/shaders/volumetric_qi_transfer_overlay.vs");
+    char *tofs = ReadTextFile("core/shaders/volumetric_qi_transfer_overlay.fs");
+    char *anfs = ReadTextFile("core/shaders/volumetric_arcane_node.fs");
 
     Check(vs != NULL,  "volumetric_raymarch.vs readable");
     Check(cmn != NULL, "common/volumetric_raymarch.glsl readable");
@@ -133,6 +294,10 @@ static void VerifyShaderContracts(void)
     Check(cfs != NULL, "volumetric_energy_burst_composite.fs readable");
     Check(sfs != NULL, "raymarch_shockwave.fs readable");
     Check(srfs != NULL, "raymarch_shockwave_refract.fs readable");
+    Check(tfs != NULL, "volumetric_qi_transfer.fs readable");
+    Check(tovs != NULL, "volumetric_qi_transfer_overlay.vs readable");
+    Check(tofs != NULL, "volumetric_qi_transfer_overlay.fs readable");
+    Check(anfs != NULL, "volumetric_arcane_node.fs readable");
 
     if (vs) {
         Check(strstr(vs, "VS_FinalOutput(vertexPosition)") != NULL,
@@ -217,6 +382,49 @@ static void VerifyShaderContracts(void)
               "raymarch_shockwave_refract.fs must bind primary sampler as texture0");
     }
 
+    if (tfs) {
+        Check(strstr(tfs, "VFX_ResolvePremultiplied(") != NULL,
+              "volumetric_qi_transfer.fs must output through VFX_ResolvePremultiplied");
+        Check(strstr(tfs, "fract(sin(") == NULL,
+              "volumetric_qi_transfer.fs must not use fract(sin(...))");
+        Check(strstr(tfs, "uniform sampler2D texture0;") != NULL &&
+              strstr(tfs, "u_depthTex") != NULL && strstr(tfs, "u_sceneTex") != NULL,
+              "volumetric_qi_transfer.fs must bind texture0, scene snapshot/luma, and linear depth");
+        Check(strstr(tfs, "vqt_sampleVolume(") != NULL &&
+              strstr(tfs, "vqt_spineXY(") != NULL,
+              "volumetric_qi_transfer.fs must implement 3D spine and stream/wave volume");
+        Check(strstr(tfs, "vqt_accumEndpointCorona(") == NULL,
+              "volumetric_qi_transfer.fs must stay decoupled from endpoint A/B rings (owned by volumetric_arcane_node.fs)");
+        Check(strstr(tfs, "clamp(u_styleParams.y, 0.0, 3.0)") != NULL,
+              "volumetric_qi_transfer.fs must permit zero-smoke mode");
+    }
+
+    if (tovs) {
+        Check(strstr(tovs, "in vec4 vertexColor;") != NULL && strstr(tovs, "v_viewZ") != NULL,
+              "volumetric_qi_transfer_overlay.vs must forward vertexColor and view-axis depth");
+    }
+
+    if (tofs) {
+        Check(strstr(tofs, "VFX_ResolvePremultiplied(") != NULL,
+              "volumetric_qi_transfer_overlay.fs must output through VFX_ResolvePremultiplied");
+        Check(strstr(tofs, "u_depthTex") != NULL && strstr(tofs, "u_sceneTex") != NULL,
+              "volumetric_qi_transfer_overlay.fs must bind depth occlusion and bright-bg luma");
+    }
+
+    if (anfs) {
+        Check(strstr(anfs, "VFX_ResolvePremultiplied(") != NULL,
+              "volumetric_arcane_node.fs must output through VFX_ResolvePremultiplied");
+        Check(strstr(anfs, "fract(sin(") == NULL,
+              "volumetric_arcane_node.fs must not use fract(sin(...))");
+        Check(strstr(anfs, "uniform sampler2D texture0;") != NULL &&
+              strstr(anfs, "u_depthTex") != NULL && strstr(anfs, "u_sceneTex") != NULL,
+              "volumetric_arcane_node.fs must bind texture0, scene snapshot/luma, and linear depth");
+        Check(strstr(anfs, "van_sampleVortex(") != NULL,
+              "volumetric_arcane_node.fs must implement 3D arcane vortex sampler");
+        Check(strstr(anfs, "clamp(u_styleParams.y, 0.0, 3.0)") != NULL,
+              "volumetric_arcane_node.fs must permit zero-smoke mode");
+    }
+
     free(vs);
     free(cmn);
     free(qfs);
@@ -225,6 +433,10 @@ static void VerifyShaderContracts(void)
     free(cfs);
     free(sfs);
     free(srfs);
+    free(tfs);
+    free(tovs);
+    free(tofs);
+    free(anfs);
 }
 
 static void VerifyHostAndSandboxWiring(void)
@@ -233,6 +445,8 @@ static void VerifyHostAndSandboxWiring(void)
     char *charge = ReadTextFile("core/composition/common/vc_volumetric_qi_charge.inl");
     char *burst  = ReadTextFile("core/composition/common/vc_volumetric_energy_burst.inl");
     char *shock  = ReadTextFile("core/composition/common/vc_raymarch_shockwave.inl");
+    char *xfer   = ReadTextFile("core/composition/common/vc_volumetric_qi_transfer.inl");
+    char *anode  = ReadTextFile("core/composition/common/vc_arcane_node.inl");
     char *vc     = ReadTextFile("core/composition/visual_composer.c");
     char *testc  = ReadTextFile("sandbox/vfx_test.c");
 
@@ -240,6 +454,8 @@ static void VerifyHostAndSandboxWiring(void)
     Check(charge != NULL, "vc_volumetric_qi_charge.inl readable");
     Check(burst != NULL,  "vc_volumetric_energy_burst.inl readable");
     Check(shock != NULL,  "vc_raymarch_shockwave.inl readable");
+    Check(xfer != NULL,   "vc_volumetric_qi_transfer.inl readable");
+    Check(anode != NULL,  "vc_arcane_node.inl readable");
     Check(vc != NULL,     "visual_composer.c readable");
     Check(testc != NULL,  "sandbox/vfx_test.c readable");
 
@@ -287,6 +503,50 @@ static void VerifyHostAndSandboxWiring(void)
         Check(strstr(shock, "VC_RaymarchShockwave_Prepare") != NULL,
               "Raymarch Shockwave must provide half-res offscreen Prepare pass");
     }
+    if (xfer) {
+        Check(strstr(xfer, "malloc") == NULL && strstr(xfer, "calloc") == NULL,
+              "Volumetric Qi Transfer must use zero heap allocations");
+        Check(strstr(xfer, "VFX_SURFACE_PREMULTIPLIED") != NULL,
+              "Volumetric Qi Transfer must bind VFX_SURFACE_PREMULTIPLIED matching its shader");
+        Check(strstr(xfer, "CameraFX_Shake") == NULL,
+              "Volumetric Qi Transfer must not trigger camera shake");
+        Check(strstr(xfer, "VFX_VolumetricQiTransfer_GetParams") != NULL,
+              "Volumetric Qi Transfer must expose universal VFX_ParamDef parameters");
+        Check(strstr(xfer, "VFX_VolumetricQiTransfer_SetEndpoints") != NULL &&
+              strstr(xfer, "VFX_VolumetricQiTransfer_SetIntensity") != NULL &&
+              strstr(xfer, "VFX_VolumetricQiTransfer_Stop") != NULL,
+              "Volumetric Qi Transfer must expose live endpoint, intensity, and stop controls");
+        Check(strstr(xfer, "SceneTargets_RequestFullResolutionDepth") == NULL,
+              "Volumetric Qi Transfer must not force full-resolution R32F depth copies");
+        Check(strstr(xfer, "VFX_QI_TRANSFER_STYLE_QI_WAVE") != NULL,
+              "Volumetric Qi Transfer must implement non-continuous QI WAVE variant");
+        Check(strstr(xfer, "endpointScale") == NULL,
+              "Volumetric Qi Transfer must not retain A/B endpointScale after Arcane Node split");
+        Check(strstr(xfer, "VC_VolumetricQiTransfer_Prepare") != NULL,
+              "Volumetric Qi Transfer must provide refraction prepare pass");
+    }
+    if (anode) {
+        Check(strstr(anode, "malloc") == NULL && strstr(anode, "calloc") == NULL,
+              "Volumetric Arcane Node must use zero heap allocations");
+        Check(strstr(anode, "VFX_SURFACE_PREMULTIPLIED") != NULL,
+              "Volumetric Arcane Node must bind VFX_SURFACE_PREMULTIPLIED matching its shader");
+        Check(strstr(anode, "CameraFX_Shake") == NULL,
+              "Volumetric Arcane Node must not trigger camera shake");
+        Check(strstr(anode, "VFX_ArcaneNode_GetParams") != NULL,
+              "Volumetric Arcane Node must expose universal VFX_ParamDef parameters");
+        Check(strstr(anode, "VFX_ArcaneNode_SetPosition") != NULL &&
+              strstr(anode, "VFX_ArcaneNode_SetNormal") != NULL &&
+              strstr(anode, "VFX_ArcaneNode_SetIntensity") != NULL &&
+              strstr(anode, "VFX_ArcaneNode_TriggerPulse") != NULL &&
+              strstr(anode, "VFX_ArcaneNode_Stop") != NULL,
+              "Volumetric Arcane Node must expose live position, normal, intensity, pulse, and stop controls");
+        Check(strstr(anode, "SceneTargets_RequestFullResolutionDepth") == NULL,
+              "Volumetric Arcane Node must not force full-resolution R32F depth copies");
+        Check(strstr(anode, "sigilOpacity") == NULL,
+              "Volumetric Arcane Node must not draw geometric rune circles (sigilOpacity removed)");
+        Check(strstr(anode, "VC_ArcaneNode_Prepare") != NULL,
+              "Volumetric Arcane Node must provide refraction prepare pass");
+    }
     if (vc) {
         Check(strstr(vc, "VC_VolumetricQiCharge_DrawRefraction(cam);") != NULL,
               "visual_composer.c must draw Qi Charge in world refraction pass");
@@ -298,6 +558,14 @@ static void VerifyHostAndSandboxWiring(void)
               "visual_composer.c must draw Raymarch Shockwave in world refraction pass");
         Check(strstr(vc, "VC_RaymarchShockwave_Prepare(cam);") != NULL,
               "visual_composer.c must prepare Raymarch Shockwave half-res pass");
+        Check(strstr(vc, "VC_VolumetricQiTransfer_DrawRefraction(cam);") != NULL,
+              "visual_composer.c must draw Qi Transfer in world refraction pass");
+        Check(strstr(vc, "VC_VolumetricQiTransfer_Prepare(cam);") != NULL,
+              "visual_composer.c must prepare Qi Transfer pass");
+        Check(strstr(vc, "VC_ArcaneNode_DrawRefraction(cam);") != NULL,
+              "visual_composer.c must draw Arcane Node in world refraction pass");
+        Check(strstr(vc, "VC_ArcaneNode_Prepare(cam);") != NULL,
+              "visual_composer.c must prepare Arcane Node pass");
     }
     if (testc) {
         Check(strstr(testc, "\"VOLUMETRIC QI CHARGE\"") != NULL,
@@ -306,12 +574,18 @@ static void VerifyHostAndSandboxWiring(void)
               "sandbox/vfx_test.c must register VOLUMETRIC ENERGY BURST fixture");
         Check(strstr(testc, "\"RAYMARCH SHOCKWAVE\"") != NULL,
               "sandbox/vfx_test.c must register RAYMARCH SHOCKWAVE fixture");
+        Check(strstr(testc, "\"VOLUMETRIC QI TRANSFER\"") != NULL,
+              "sandbox/vfx_test.c must register VOLUMETRIC QI TRANSFER fixture");
+        Check(strstr(testc, "\"VOLUMETRIC ARCANE NODE\"") != NULL,
+              "sandbox/vfx_test.c must register VOLUMETRIC ARCANE NODE fixture");
     }
 
     free(shared);
     free(charge);
     free(burst);
     free(shock);
+    free(xfer);
+    free(anode);
     free(vc);
     free(testc);
 }

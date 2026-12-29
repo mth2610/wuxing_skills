@@ -493,12 +493,279 @@ static void VR_EmitBoundingBox(Vector3 bmin, Vector3 bmax)
     rlEnd();
 }
 
+// Emit 6 outward-CCW quads of an oriented bounding box [bmin..bmax] in a
+// strictly right-handed orthonormal frame (cross(axisR, axisU) == axisF)
+// anchored at `origin`. Matches RL_CULL_FACE_FRONT winding identically to
+// VR_EmitBoundingBox so long diagonal A->B volumes stay tightly bounded.
+static void VR_EmitOrientedBoundingBox(Vector3 origin, Vector3 axisR, Vector3 axisU, Vector3 axisF,
+                                       Vector3 bmin, Vector3 bmax)
+{
+    Vector3 c[8];
+    const float xs[2] = { bmin.x, bmax.x };
+    const float ys[2] = { bmin.y, bmax.y };
+    const float zs[2] = { bmin.z, bmax.z };
+    for (int i = 0; i < 8; i++) {
+        float lx = xs[(i & 1) ? 1 : 0];
+        float ly = ys[(i & 2) ? 1 : 0];
+        float lz = zs[(i & 4) ? 1 : 0];
+        c[i] = (Vector3){
+            origin.x + axisR.x * lx + axisU.x * ly + axisF.x * lz,
+            origin.y + axisR.y * lx + axisU.y * ly + axisF.y * lz,
+            origin.z + axisR.z * lx + axisU.z * ly + axisF.z * lz
+        };
+    }
+
+    // Corner indices: bit0 = x(0:x0,1:x1), bit1 = y(0:y0,2:y1), bit2 = z(0:z0,4:z1)
+    rlCheckRenderBatchLimit(24);
+    rlBegin(RL_QUADS);
+    rlColor4ub(255, 255, 255, 255);
+
+    // +Y top (outward CCW): (x0,y1,z0), (x0,y1,z1), (x1,y1,z1), (x1,y1,z0)
+    rlVertex3f(c[2].x, c[2].y, c[2].z);
+    rlVertex3f(c[6].x, c[6].y, c[6].z);
+    rlVertex3f(c[7].x, c[7].y, c[7].z);
+    rlVertex3f(c[3].x, c[3].y, c[3].z);
+
+    // -Y bottom: (x0,y0,z0), (x1,y0,z0), (x1,y0,z1), (x0,y0,z1)
+    rlVertex3f(c[0].x, c[0].y, c[0].z);
+    rlVertex3f(c[1].x, c[1].y, c[1].z);
+    rlVertex3f(c[5].x, c[5].y, c[5].z);
+    rlVertex3f(c[4].x, c[4].y, c[4].z);
+
+    // +X right: (x1,y0,z0), (x1,y1,z0), (x1,y1,z1), (x1,y0,z1)
+    rlVertex3f(c[1].x, c[1].y, c[1].z);
+    rlVertex3f(c[3].x, c[3].y, c[3].z);
+    rlVertex3f(c[7].x, c[7].y, c[7].z);
+    rlVertex3f(c[5].x, c[5].y, c[5].z);
+
+    // -X left: (x0,y0,z0), (x0,y0,z1), (x0,y1,z1), (x0,y1,z0)
+    rlVertex3f(c[0].x, c[0].y, c[0].z);
+    rlVertex3f(c[4].x, c[4].y, c[4].z);
+    rlVertex3f(c[6].x, c[6].y, c[6].z);
+    rlVertex3f(c[2].x, c[2].y, c[2].z);
+
+    // +Z front: (x0,y0,z1), (x1,y0,z1), (x1,y1,z1), (x0,y1,z1)
+    rlVertex3f(c[4].x, c[4].y, c[4].z);
+    rlVertex3f(c[5].x, c[5].y, c[5].z);
+    rlVertex3f(c[7].x, c[7].y, c[7].z);
+    rlVertex3f(c[6].x, c[6].y, c[6].z);
+
+    // -Z back: (x0,y0,z0), (x0,y1,z0), (x1,y1,z0), (x1,y0,z0)
+    rlVertex3f(c[0].x, c[0].y, c[0].z);
+    rlVertex3f(c[2].x, c[2].y, c[2].z);
+    rlVertex3f(c[3].x, c[3].y, c[3].z);
+    rlVertex3f(c[1].x, c[1].y, c[1].z);
+
+    rlEnd();
+}
+
 // Emit 6 outward-CCW quads of an axis-aligned bounding cube around `center`.
 static void VR_EmitBoundingCube(Vector3 center, float halfExtent)
 {
     float h = fmaxf(halfExtent, 0.25f);
     VR_EmitBoundingBox((Vector3){ center.x - h, center.y - h, center.z - h },
                        (Vector3){ center.x + h, center.y + h, center.z + h });
+}
+
+// ── Shared Zero-Heap 512x256 4-Point Star / Radiant Glow Atlas ───────────────
+// Shared by VOLUMETRIC QI TRANSFER (helical motes & surge flares) and
+// VOLUMETRIC ARCANE NODE (anamorphic flares & 3D orbital embers).
+// Tile 0: crisp 4-point diamond star; Tile 1: soft radiant glow / ember streak.
+
+#define VR_SPRITE_ATLAS_W    512
+#define VR_SPRITE_ATLAS_H    256
+#define VR_SPRITE_TILE_SIZE  256
+#define VR_SPECK_COUNT       512
+
+static unsigned char s_vrSpritePixels[VR_SPRITE_ATLAS_W * VR_SPRITE_ATLAS_H * 4];
+static Texture2D     s_vrSpriteAtlas = { 0 };
+static bool          s_vrSpriteAtlasReady = false;
+static float         s_vrSpecks[VR_SPECK_COUNT * 6];
+static bool          s_vrSpecksReady = false;
+
+typedef struct {
+    bool   tried;
+    Shader shader;
+    int    locAtlasTex;
+    int    locSceneTex;
+    int    locDepthTex;
+    int    locEnvParams;
+    int    locOverlayParams;
+    int    locColSmoke;
+} VR_OverlayShader;
+
+static VR_OverlayShader s_vrOverlaySh = { 0 };
+
+static inline float VR_Smoothstep(float edge0, float edge1, float x)
+{
+    float u = Clamp((x - edge0) / fmaxf(edge1 - edge0, 1e-5f), 0.0f, 1.0f);
+    return u * u * (3.0f - 2.0f * u);
+}
+
+static inline Vector3 VR_Vec3Lerp(Vector3 a, Vector3 b, float t)
+{
+    return (Vector3){ a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t };
+}
+
+static inline Color VR_ColorFromVec3(Vector3 c)
+{
+    return (Color){
+        (unsigned char)Clamp(c.x * 255.0f, 0.0f, 255.0f),
+        (unsigned char)Clamp(c.y * 255.0f, 0.0f, 255.0f),
+        (unsigned char)Clamp(c.z * 255.0f, 0.0f, 255.0f),
+        255
+    };
+}
+
+static void VR_EnsureSpecks(void)
+{
+    if (s_vrSpecksReady) return;
+    s_vrSpecksReady = true;
+    uint32_t seed = 127u;
+    for (int i = 0; i < VR_SPECK_COUNT * 6; i++) {
+        seed = seed * 1664525u + 1013904223u;
+        s_vrSpecks[i] = (float)seed / 4294967296.0f;
+    }
+}
+
+static void VR_PutSpriteTilePixel(int tx, int x, int y, float alpha)
+{
+    int ax = tx * VR_SPRITE_TILE_SIZE + x;
+    int dst = (y * VR_SPRITE_ATLAS_W + ax) * 4;
+    // Neutral white RGB everywhere (AGENT_CODE_STANDARD §3: zero dark halos on alpha borders)
+    s_vrSpritePixels[dst + 0] = 255;
+    s_vrSpritePixels[dst + 1] = 255;
+    s_vrSpritePixels[dst + 2] = 255;
+    s_vrSpritePixels[dst + 3] = (unsigned char)Clamp(alpha * 255.0f + 0.5f, 0.0f, 255.0f);
+}
+
+static void VR_BakeSpriteAtlasPixels(void)
+{
+    const float aa = 1.35f / 128.0f;
+
+    // Tile 0: Crisp 4-Point Diamond Star + Blazing Core
+    for (int j = 0; j < VR_SPRITE_TILE_SIZE; j++) {
+        float y = ((float)j + 0.5f) * (2.0f / (float)VR_SPRITE_TILE_SIZE) - 1.0f;
+        for (int i = 0; i < VR_SPRITE_TILE_SIZE; i++) {
+            float x = ((float)i + 0.5f) * (2.0f / (float)VR_SPRITE_TILE_SIZE) - 1.0f;
+            float r = sqrtf(x * x + y * y);
+            float a = 0.0f;
+            if (r < 0.99f) {
+                float core = expf(-r * r * 58.0f);
+                float halo = expf(-r * r * 9.5f) * 0.42f * (1.0f - VR_Smoothstep(0.65f, 0.98f, r));
+                float ax = fabsf(x), ay = fabsf(y);
+                float wX = 0.070f * powf(fmaxf(0.0f, 1.0f - ax / 0.96f), 2.35f);
+                float wY = 0.070f * powf(fmaxf(0.0f, 1.0f - ay / 0.96f), 2.35f);
+                float spX = (ax < 0.96f) ? (1.0f - VR_Smoothstep(wX * 0.35f, wX + aa * 1.4f, ay)) * (1.0f - ax * 0.65f) : 0.0f;
+                float spY = (ay < 0.96f) ? (1.0f - VR_Smoothstep(wY * 0.35f, wY + aa * 1.4f, ax)) * (1.0f - ay * 0.65f) : 0.0f;
+                a = Clamp(core + halo + 0.92f * fmaxf(spX, spY), 0.0f, 1.0f);
+            }
+            VR_PutSpriteTilePixel(0, i, j, a);
+        }
+    }
+
+    // Tile 1: Soft Radiant Glow / Stretched Ember / Anamorphic Flare
+    for (int j = 0; j < VR_SPRITE_TILE_SIZE; j++) {
+        float y = ((float)j + 0.5f) * (2.0f / (float)VR_SPRITE_TILE_SIZE) - 1.0f;
+        for (int i = 0; i < VR_SPRITE_TILE_SIZE; i++) {
+            float x = ((float)i + 0.5f) * (2.0f / (float)VR_SPRITE_TILE_SIZE) - 1.0f;
+            float r = sqrtf(x * x + y * y);
+            float a = (r < 1.0f) ? powf(1.0f - r, 2.85f) : 0.0f;
+            VR_PutSpriteTilePixel(1, i, j, a);
+        }
+    }
+}
+
+static Texture2D VR_EnsureStarGlowAtlas(void)
+{
+    if (!s_vrSpriteAtlasReady) {
+        s_vrSpriteAtlasReady = true;
+        VR_BakeSpriteAtlasPixels();
+        Image img = {
+            .data    = s_vrSpritePixels,
+            .width   = VR_SPRITE_ATLAS_W,
+            .height  = VR_SPRITE_ATLAS_H,
+            .mipmaps = 1,
+            .format  = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8
+        };
+        s_vrSpriteAtlas = LoadTextureFromImage(img);
+        if (s_vrSpriteAtlas.id != 0) {
+            SetTextureFilter(s_vrSpriteAtlas, TEXTURE_FILTER_BILINEAR);
+            SetTextureWrap(s_vrSpriteAtlas, TEXTURE_WRAP_CLAMP);
+        }
+    }
+    return s_vrSpriteAtlas;
+}
+
+static void VR_UnloadStarGlowAtlas(void)
+{
+    if (s_vrSpriteAtlas.id != 0) {
+        UnloadTexture(s_vrSpriteAtlas);
+        s_vrSpriteAtlas = (Texture2D){ 0 };
+    }
+    s_vrSpriteAtlasReady = false;
+}
+
+static void VR_EnsureOverlayShader(void)
+{
+    if (s_vrOverlaySh.tried) return;
+    s_vrOverlaySh.tried = true;
+    Shader sh = ResourceManager_LoadShader("core/shaders/volumetric_qi_transfer_overlay.vs",
+                                           "core/shaders/volumetric_qi_transfer_overlay.fs");
+    if (sh.id != 0 && sh.id != rlGetShaderIdDefault()) {
+        s_vrOverlaySh.shader           = sh;
+        s_vrOverlaySh.locAtlasTex      = GetShaderLocation(sh, "texture0");
+        s_vrOverlaySh.locSceneTex      = GetShaderLocation(sh, "u_sceneTex");
+        s_vrOverlaySh.locDepthTex      = GetShaderLocation(sh, "u_depthTex");
+        s_vrOverlaySh.locEnvParams     = GetShaderLocation(sh, "u_envParams");
+        s_vrOverlaySh.locOverlayParams = GetShaderLocation(sh, "u_overlayParams");
+        s_vrOverlaySh.locColSmoke      = GetShaderLocation(sh, "u_colSmoke");
+    }
+}
+
+// Emit one rotated 3D quad in any orthonormal plane (axisR, axisU) from s_vrSpriteAtlas
+// tileIndex: 0 = 4-point diamond star, 1 = soft radiant glow/ember
+static inline void VR_EmitQuadInPlane(Vector3 center, Vector3 axisR, Vector3 axisU,
+                                      float halfW, float halfH, float rotRad,
+                                      int tileIndex, Vector3 tint, float alpha)
+{
+    if (alpha <= 0.015f || halfW <= 0.002f || halfH <= 0.002f) return;
+    float c = cosf(rotRad), s = sinf(rotRad);
+    Vector3 rAxis = {
+        (axisR.x * c + axisU.x * s) * halfW,
+        (axisR.y * c + axisU.y * s) * halfW,
+        (axisR.z * c + axisU.z * s) * halfW
+    };
+    Vector3 uAxis = {
+        (-axisR.x * s + axisU.x * c) * halfH,
+        (-axisR.y * s + axisU.y * c) * halfH,
+        (-axisR.z * s + axisU.z * c) * halfH
+    };
+
+    float padU = 1.5f / (float)VR_SPRITE_ATLAS_W;
+    float padV = 1.5f / (float)VR_SPRITE_ATLAS_H;
+    float u0 = (float)(tileIndex & 1) * 0.5f + padU;
+    float u1 = u0 + 0.5f - 2.0f * padU;
+    float v0 = padV;
+    float v1 = 1.0f - padV;
+
+    unsigned char cr = (unsigned char)Clamp(tint.x * 255.0f, 0.0f, 255.0f);
+    unsigned char cg = (unsigned char)Clamp(tint.y * 255.0f, 0.0f, 255.0f);
+    unsigned char cb = (unsigned char)Clamp(tint.z * 255.0f, 0.0f, 255.0f);
+    unsigned char ca = (unsigned char)Clamp(alpha  * 255.0f, 0.0f, 255.0f);
+
+    rlCheckRenderBatchLimit(4);
+    rlColor4ub(cr, cg, cb, ca);
+    rlNormal3f(0.0f, 1.0f, 0.0f);
+
+    rlTexCoord2f(u0, v0);
+    rlVertex3f(center.x - rAxis.x - uAxis.x, center.y - rAxis.y - uAxis.y, center.z - rAxis.z - uAxis.z);
+    rlTexCoord2f(u1, v0);
+    rlVertex3f(center.x + rAxis.x - uAxis.x, center.y + rAxis.y - uAxis.y, center.z + rAxis.z - uAxis.z);
+    rlTexCoord2f(u1, v1);
+    rlVertex3f(center.x + rAxis.x + uAxis.x, center.y + rAxis.y + uAxis.y, center.z + rAxis.z + uAxis.z);
+    rlTexCoord2f(u0, v1);
+    rlVertex3f(center.x - rAxis.x + uAxis.x, center.y - rAxis.y + uAxis.y, center.z - rAxis.z + uAxis.z);
 }
 
 #endif // VC_VOLUMETRIC_RAYMARCH_SHARED_INL

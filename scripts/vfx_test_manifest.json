@@ -788,6 +788,26 @@
       "lifecycle": "event",
       "_auto": false,
       "type": "oneshot"
+    },
+    {
+      "source": "common/vc_volumetric_qi_transfer.inl",
+      "fn": "VFX_ComposeVolumetricQiTransfer",
+      "label": "VOLUMETRIC QI TRANSFER",
+      "category": "common",
+      "fixture": "burst",
+      "lifecycle": "event",
+      "_auto": false,
+      "type": "oneshot"
+    },
+    {
+      "source": "common/vc_arcane_node.inl",
+      "fn": "VFX_ComposeArcaneNode",
+      "label": "VOLUMETRIC ARCANE NODE",
+      "category": "common",
+      "fixture": "burst",
+      "lifecycle": "event",
+      "_auto": false,
+      "type": "oneshot"
     }
   ],
   "schema": 2
