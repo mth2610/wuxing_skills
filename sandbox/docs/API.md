@@ -31,6 +31,8 @@ Fixtures opens the browser; Help exposes demo shortcuts and compact force-test b
 
 In `vfx_test.c`, the `SHOCKWAVE` fixture cycles presets with comma and period, and shapes with Shift plus comma or period. The inspector exposes both selectors. For capture, `WUXING_SHOCKWAVE_SHAPE` selects dome (0), sphere (1) or disc (2), `WUXING_SHOCKWAVE_PRESET` selects one of the six presets (0–5), `WUXING_SHOCKWAVE_ARC` sets the total angle in radians, and `WUXING_SHOCKWAVE_INWARD=1` contracts the front. The capture name `SHOCK RING` and the `WUXING_SHOCK_RING_*` variables remain compatibility aliases.
 
+**Fire → SURFACE BURN** (`vfx_test.c`). Comma and period switch between radial and path spread. The initial preview burns around the player or along a path crossing the player. Click the world to center the burn at that point or aim a path from the player to the point. Inspector edits replay the selected placement. For `--render-vfx "SURFACE BURN"`, `WUXING_SURFACE_BURN_MODE=0` selects radial and `1` selects path. `WUXING_SURFACE_BURN_CLIMB` accepts a height in metres from 0 to 12. Zero keeps the burn on the ground.
+
 `SandboxCamera_OrbitPositionAtPitch(playerPosition, yaw, zoomDistance, pitchDegrees)` in [`../sandbox_core.h`](../sandbox_core.h) changes orbit elevation while preserving the legacy camera-to-target radius at each zoom setting. `SandboxCamera_OrbitPosition(...)` retains the default 18-degree pitch for existing callers. Camera tilt buttons participate in the same UI pointer capture as parameter controls.
 
 In the VFX screen, `7` / keypad `7` casts a field-only forward guide from the character's facing direction. The 12-metre path bends slightly and rises from waist height. Its 3 m/s travelling pulse uses a 2.0 m reference radius tapering from 2.40 to 1.70 m, preserved receiver lanes, 1.8 m/s swirl, 0.35 m/s turbulence and a 0.22 N force budget. A 0.25 s attack and 0.8 s fade soften entry/exit; duration derives from path length and speed. Existing free/settled Wood foliage receives the guide force; rooted grass/reeds/flowers receive Newton forces through a mass/spring/damping response with spatial attraction and rebound. Ambient tracers receive the bounded local Wind approximation. The guide expires without a target field or explosion.
@@ -41,6 +43,7 @@ In the VFX screen, `7` / keypad `7` casts a field-only forward guide from the ch
 
 | Date | Section | Source | Tier |
 |---|---|---|---|
+| 2026-12-29 | Surface Burn fixture controls | vfx_test.c | Ground-truth |
 | 2026-12-06 | Unified Shockwave fixture and shape controls | vfx_test.c | Ground-truth |
 | 2026-12-03 | Shockwave fixture capture controls | vfx_test.c | Ground-truth |
 | 2026-10-08 | Toolbar fog mode control | scripts/templates/vfx_test_ui.c.in; core/volumetric/volumetric_fog.h | Ground-truth |

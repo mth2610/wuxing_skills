@@ -29,7 +29,7 @@ typedef struct {float x,y,z,w;} Vector4;
 typedef struct {float m0,m4,m8,m12,m1,m5,m9,m13,m2,m6,m10,m14,m3,m7,m11,m15;} Matrix;
 typedef struct {unsigned char r,g,b,a;} Color;
 typedef struct {unsigned int id;} Shader;
-enum {SHADER_UNIFORM_VEC3, SHADER_UNIFORM_FLOAT};
+enum {SHADER_UNIFORM_VEC3, SHADER_UNIFORM_FLOAT, SHADER_UNIFORM_INT};
 static struct {Vector3 position;} camera;
 static Matrix shaderFromWorld,uploadedWorldFromShader;
 static Vector3 uploadedLight,uploadedCamera,uploadedSunColor,uploadedAmbient;
@@ -43,6 +43,8 @@ static int s_locRockAridMode = 8;
 static int s_locRockVolcanicMode = 9;
 static int s_locRockAlpineMode = 10;
 static int s_locRockMetallicMode = 11;
+static int s_locGfxDebugView = 12;
+static int GfxDebug_GetView(void) {return 0;}
 static float s_rockAridMode = 0.25f, s_rockVolcanicMode = 0.5f;
 static float s_rockAlpineMode = 0.75f, s_rockMetallicMode = 1.0f;
 static float uploadedModes[4];
@@ -76,6 +78,10 @@ static void SetShaderValue(Shader s,int location,const void *data,int type) {
     if (location >= 8 && location <= 11) {
         assert(type==SHADER_UNIFORM_FLOAT);
         uploadedModes[location-8]=*(const float *)data;
+        return;
+    }
+    if (location == 12) {
+        assert(type==SHADER_UNIFORM_INT);
         return;
     }
     assert(type==SHADER_UNIFORM_VEC3);

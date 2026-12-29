@@ -305,15 +305,15 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
         }
     }
 #elif defined(NATURE_BLADE_POSITION_ONLY)
-    // Orient shadow-caster blades broadside to the sun (mvp row 2 is the ortho light axis)
-    // so slender shoots never turn edge-on and break into dotted Nyquist speckles.
+    // Gentle sun-facing assist (0.35 instead of 0.88) keeps tuft rosette diversity so low-sun
+    // grass shadows dapple organically instead of stamping parallel horizontal stripes.
     vec3 lightRay = vec3(mvp[0][2], mvp[1][2], mvp[2][2]);
     vec3 sunSide = cross(tangent, lightRay);
     float ssLenSq = dot(sunSide, sunSide);
     if (ssLenSq > 1e-8) {
         sunSide *= inversesqrt(ssLenSq);
         if (dot(side, sunSide) < 0.0) sunSide = -sunSide;
-        vec3 alignedSide = mix(side, sunSide, 0.88);
+        vec3 alignedSide = mix(side, sunSide, 0.35);
         side = alignedSide * inversesqrt(max(dot(alignedSide, alignedSide), 1e-8));
     }
 #endif
@@ -367,12 +367,20 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
 
     float fadeAlpha = 1.0;
 #ifdef NATURE_VISIBLE_TUFT_LOD
+    // Pitch-adaptive ribbon fullness: from high overhead cameras (~35-55 deg pitch), thin
+    // upright blades foreshorten into spiky needles; gently broaden lower/mid leaf ribbon
+    // coverage overhead while keeping eye-level horizon silhouettes 100% slender.
+    if (!isReed && !isSeedhead) {
+        vec3 camViewDir = toCamVec * inversesqrt(max(dot(toCamVec, toCamVec), 1e-6));
+        float steepPitch = smoothstep(0.28, 0.78, abs(camViewDir.y));
+        halfWidth *= mix(1.0, 1.32 - 0.24 * t, steepPitch);
+    }
     // Preserve slender, cleanly tapered grass silhouettes at distance without
     // letting narrow shoots snap into subpixel wires or broad square fans.
     float minHalfWidth = distToCam * 0.00080;
     if (!isReed && !isSeedhead) {
-        float support = min(distToCam * 0.00056, p1.w * 1.15);
-        minHalfWidth = support * (1.0 - 0.68 * smoothstep(0.38, 1.0, t));
+        float support = min(distToCam * 0.00062, p1.w * 1.25);
+        minHalfWidth = support * (1.0 - 0.64 * smoothstep(0.42, 1.0, t));
     }
     halfWidth = max(halfWidth, minHalfWidth);
 
@@ -390,11 +398,14 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
         fadeAlpha = smoothstep(0.0, 0.95, perimeterFade);
     }
 #elif defined(NATURE_BLADE_POSITION_ONLY)
-    // Cohesive, texel-stable shadow blade width scaled by grass tier so short turf casts
-    // delicate ground shadows while tall wild tussocks project bold sweeping silhouettes.
-    float tierShadowBase = (grassTier == 1) ? 0.0145 : ((grassTier == 3) ? 0.0220 : 0.0185);
-    float shadowHalfFloor = tierShadowBase * (1.0 - 0.35 * smoothstep(0.45, 1.0, t));
-    halfWidth = max(halfWidth * 1.45, shadowHalfFloor * max(profile, 0.45));
+    // Grounded basal tuft shadow mass: taper slender upper tips (semi-translucent in real grass)
+    // and compress vertical reach (~0.38x) so low-angle morning sun grounds tuft roots softly
+    // without projecting long horizontal black barcode stripes across bare soil gaps.
+    float shadowHeightScale = (grassTier == 1) ? 0.44 : ((grassTier == 3) ? 0.36 : 0.40);
+    center = p0.xyz + (center - p0.xyz) * shadowHeightScale;
+    float tipShadowTaper = 1.0 - smoothstep(0.28, 0.86, t);
+    float tierShadowBase = (grassTier == 1) ? 0.0075 : ((grassTier == 3) ? 0.0110 : 0.0092);
+    halfWidth = max(halfWidth * 0.86, tierShadowBase * max(profile, 0.30)) * tipShadowTaper;
 #endif
 
     s_cachedTangent = tangent;
@@ -411,21 +422,21 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     if (u_geometryLod < 2) {
         vec3 rawSphere = position - vec3(clump.x, clump.y - 0.04, clump.z);
         vec3 sphereDirection = rawSphere * inversesqrt(max(dot(rawSphere, rawSphere), 1e-8));
-        float upBlend = mix(0.54, 0.68, t);
+        float upBlend = mix(0.32, 0.48, t);
         vec3 rawTarget = mix(sphereDirection, vec3(0.0, 1.0, 0.0), upBlend);
         vec3 target = rawTarget * inversesqrt(max(dot(rawTarget, rawTarget), 1e-8));
         float edgeTilt = sideSign * (0.18 * (1.0 - 0.35 * t));
         vec3 meshNormal = (geometricNormal + side * edgeTilt) * inversesqrt(1.0 + edgeTilt * edgeTilt);
-        vec3 rawFinalN = mix(meshNormal, target, mix(0.60, 0.72, t));
+        vec3 rawFinalN = mix(meshNormal, target, mix(0.44, 0.56, t));
         normal = rawFinalN * inversesqrt(max(dot(rawFinalN, rawFinalN), 1e-8));
     } else {
-        vec3 rawFastN = mix(geometricNormal, vec3(0.0, 1.0, 0.0), 0.68);
+        vec3 rawFastN = mix(geometricNormal, vec3(0.0, 1.0, 0.0), 0.58);
         normal = rawFastN * inversesqrt(max(dot(rawFastN, rawFastN), 1e-8));
     }
 
     float bladeHash = fract(float(localBlade) * 0.6180339 + p0.w * 1.73205);
     float tierShade = (localBlade < 2) ? 1.03 : ((localBlade < 4) ? 1.00 : 0.96);
-    float nearBladeTone = (0.96 + 0.08 * bladeHash) * tierShade;
+    float nearBladeTone = (0.95 + 0.10 * bladeHash) * tierShade;
     // Coalesce high-frequency per-blade tonal chatter smoothly starting at 5m.
     float midCohesion = 0.0;
 #ifdef NATURE_VISIBLE_TUFT_LOD
@@ -435,19 +446,19 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
 
     vec3 rootNorm = NatureUnpackRGB(p2.w);
     vec3 tipNorm  = NatureUnpackRGB(p3.w);
-    vec3 hueVar = mix(vec3(0.95, 1.02, 0.98), vec3(1.05, 1.02, 0.92), bladeHash);
-    hueVar = mix(hueVar, vec3(1.00, 1.02, 0.95), midCohesion * 0.80);
+    vec3 hueVar = mix(vec3(0.94, 1.01, 0.98), vec3(1.05, 1.01, 0.90), bladeHash);
+    hueVar = mix(hueVar, vec3(1.00, 1.01, 0.96), midCohesion * 0.80);
     bool green = biomeForm == 0 && tipNorm.g > tipNorm.b;
     if (green) tipNorm *= hueVar;
     vec3 viridianMid = mix(rootNorm, tipNorm, 0.54);
-    if (green) viridianMid *= vec3(0.99, 1.03, 0.90);
+    if (green) viridianMid *= vec3(0.98, 1.01, 0.94);
 
     float lowerMix = smoothstep(0.0, 0.42, t);
     float upperMix = smoothstep(0.30, 0.90, t);
     vec3 gradCol = mix(mix(rootNorm, viridianMid, lowerMix), tipNorm, upperMix);
 
-    // Sculpt rich olive-emerald lower-turf depth contrasting with sunlit tips without black crush.
-    float baseOcclusion = mix(mix(0.78, 0.90, midCohesion), 1.0, smoothstep(0.0, 0.36, t));
+    // Softer root darkening avoids stark black-to-neon vertical contrast across foreground tufts.
+    float baseOcclusion = mix(mix(0.85, 0.93, midCohesion), 1.0, smoothstep(0.0, 0.34, t));
     vec3 smoothCol = clamp(gradCol * (baseOcclusion * bladeTone), 0.0, 1.0);
     if (biomeForm == 2 && t > 0.58) {
         float rimeT = smoothstep(0.58, 0.96, t);

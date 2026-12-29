@@ -14,25 +14,34 @@ void MeadowBendAt(inout vec3 spineCenter, vec3 rootLocal, vec3 rootWorld, vec2 b
 
     float bladeSpanY = max(spineCenter.y - rootLocal.y, 0.0);
     float bladeHeightEst = max(bladeSpanY / max(h, 0.25), 0.10);
-    float rootMask = h * (0.42 + 0.58 * h);
-    // Natural per-blade stiffness diversity so neighboring blades sweep organically instead of like rigid combs.
-    float bladeStiffness = 0.72 + 0.44 * fract(bladeWindUV.x * 13.37 + rootWorld.x * 0.17 + rootWorld.z * 0.11);
+    // Keep basal stems rooted in their 360-deg rosette while upper blades flex supplely in wind,
+    // preventing uniform tilted-pin parallel combing across overhead camera views.
+    float rootMask = h * h * (0.68 + 0.32 * h);
+    // Correlated per-clump (~1.5 m) + per-blade stiffness diversity: stiff mature clumps resist
+    // while tender young shoots bow deeper, all following one coherent global wind direction.
+    vec2 clumpCell = floor(rootWorld.xz * 0.65);
+    float clumpStiffHash = fract(52.9829189 * fract(dot(clumpCell, vec2(0.06711056, 0.00583715))));
+    float bladeStiffHash = fract(bladeWindUV.x * 13.37 + rootWorld.x * 0.17 + rootWorld.z * 0.11);
+    float bladeStiffness = mix(0.56, 1.32, clumpStiffHash * 0.62 + bladeStiffHash * 0.38);
     maxAllowedBend = min(
         max(u_interactionMaxBend * u_natureWindResponse.w * windCompliance, 0.001),
-        bladeHeightEst * 0.58);
+        bladeHeightEst * 0.44);
 
     windBend = NatureVegetationWindBend(
         rootWorld, bladeWindUV, evalTime, u_windStrength * windCompliance * bladeStiffness, maxAllowedBend);
 
     // Sculpt broad rolling wind-gust waves along the live Core Wind vector so calm troughs relax upright
-    // while sweeping crests bow into luminous waves. Strictly zero when Core Wind is zero.
+    // into radiating rosettes while sweeping crests bow into luminous waves. Zero when Core Wind is zero.
     float rawWindSq = dot(windBend, windBend);
     if (rawWindSq > 1e-8) {
         vec2 wDir = windBend * inversesqrt(rawWindSq);
-        float waveCoord = dot(rootWorld.xz, wDir) * 0.22 - evalTime * (0.85 + 0.30 * min(u_windStrength, 2.0));
-        float crossCoord = dot(rootWorld.xz, vec2(-wDir.y, wDir.x)) * 0.13;
+        vec2 wPerp = vec2(-wDir.y, wDir.x);
+        float waveCoord = dot(rootWorld.xz, wDir) * 0.22 - evalTime * (0.85 + 0.30 * min(u_windStrength, 2.0))
+                        + (clumpStiffHash - 0.5) * 1.15;
+        float crossCoord = dot(rootWorld.xz, wPerp) * 0.13;
         float gustWave = 0.5 + 0.5 * sin(waveCoord + 1.35 * sin(crossCoord + 0.6));
-        windBend *= mix(0.36, 1.12, gustWave * gustWave);
+        float crossFlutter = (clumpStiffHash - 0.5) * 0.44;
+        windBend = (windBend + wPerp * (sqrt(rawWindSq) * crossFlutter)) * mix(0.14, 0.82, gustWave * gustWave);
     }
 
     float trampleAmt = 0.0;

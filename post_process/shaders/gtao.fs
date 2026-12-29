@@ -108,7 +108,7 @@ float SearchHorizon(vec2 uv, vec2 offset, vec3 p, vec3 n, vec3 v,
     float falloff = 1.0 - d2 * invR2;
     if (u_contactRadius > 0.0) {
         float contact = max(1.0 - d2 / (u_contactRadius * u_contactRadius), 0.0);
-        falloff = mix(falloff, contact, 0.36);
+        falloff = max(falloff, contact * 0.88);
     }
     float candidate = clamp(dot(delta, v) * invD - bias, -1.0, 1.0);
     return max(horizon, mix(baseCos, candidate, falloff));
@@ -124,15 +124,15 @@ void main()
     vec2 uv = SnapUV(fragTexCoord);
     float z = textureLod(texture0, uv, 0.0).r;
     bool detailed = u_contactRadius > 0.0;
-    float endDepth = detailed ? 64.0 : 52.0;
+    float endDepth = detailed ? 96.0 : 76.0;
     vec2 defaultBentOct = vec2(0.5, 1.0); // +Y world up
     if (!ValidDepth(z) || z >= endDepth || !(u_radius > 0.0)) {
         finalColor = vec4(1.0, defaultBentOct, 1.0);
         return;
     }
-    float distFade = 1.0 - smoothstep(detailed ? 28.0 : 24.0, endDepth, z);
+    float distFade = 1.0 - smoothstep(detailed ? 54.0 : 40.0, endDepth, z);
     float radiusPx = min(0.5 * u_radius / max(z * u_projScale.y, 0.0001) / u_texelSize.y,
-                         (detailed ? 0.10 : 0.065) / u_texelSize.y);
+                         (detailed ? 0.11 : 0.075) / u_texelSize.y);
     float pixelFade = smoothstep(0.75, 2.0, radiusPx);
     if (radiusPx <= 0.75) {
         finalColor = vec4(1.0, defaultBentOct, 1.0);
@@ -150,13 +150,39 @@ void main()
 
     // Prefer exact Thin G-Buffer world normals when available (zero depth-derivative noise)
     vec3 normal = ReconstructViewNormal(uv, p, z, v);
+    bool hasGbNormal = false;
     if (u_hasGBufferNormals > 0.5) {
         vec4 gb = textureLod(u_gbufferNormalRM, uv, 0.0);
         if (gb.b > 0.001) {
             vec3 wn = GtaoOctDecode(gb.rg);
             vec3 vn = normalize(mat3(u_viewMatrix) * wn);
-            if (dot(vn, v) > -0.15) normal = vn;
+            if (dot(vn, v) > -0.15) {
+                normal = vn;
+                hasGbNormal = true;
+            }
         }
+    }
+    // Suppress false screen-space GTAO speckle on thin 1-2 px grass blades & foliage needles:
+    // Real architectural corners (walls, eaves, fences, floor crevices) are CONCAVE (neighbors
+    // closer than z, so min(zN - z) <= 0), whereas thin grass blades protrude CONVEXLY out in
+    // front of background terrain (both sides farther: min(zl - z, zr - z) > 0.03 m).
+    float foliageWeight = 1.0;
+    if (!hasGbNormal) {
+        float zl = textureLod(texture0, SnapUV(uv - vec2(u_texelSize.x, 0.0)), 0.0).r;
+        float zr = textureLod(texture0, SnapUV(uv + vec2(u_texelSize.x, 0.0)), 0.0).r;
+        float zd = textureLod(texture0, SnapUV(uv - vec2(0.0, u_texelSize.y)), 0.0).r;
+        float zu = textureLod(texture0, SnapUV(uv + vec2(0.0, u_texelSize.y)), 0.0).r;
+        float convexX = min(zl - z, zr - z);
+        float convexY = min(zd - z, zu - z);
+        float convexSpike = max(convexX, convexY);
+        // Also catch terrain pixels nestled right between thin protruding blades (both sides
+        // jump sharply closer by 0.04..0.50 m without forming a continuous solid wall plane).
+        float concavePinch = min(max(z - zl, 0.0), max(z - zr, 0.0));
+        float concavePinchY = min(max(z - zd, 0.0), max(z - zu, 0.0));
+        float microValley = max(concavePinch, concavePinchY);
+        float thinBlade = smoothstep(0.025, 0.14, convexSpike);
+        float bladeGap  = smoothstep(0.035, 0.18, microValley) * (1.0 - smoothstep(0.55, 1.40, microValley));
+        foliageWeight = 1.0 - clamp(max(thinBlade, bladeGap * 0.85), 0.0, 1.0) * 0.85;
     }
 
     float invR2 = 1.0 / max(u_radius * u_radius, 1e-6);
@@ -229,7 +255,7 @@ void main()
     }
 
     float rawAO = unoccluded > 1e-5 ? clamp(visible / unoccluded, 0.0, 1.0) : 1.0;
-    float ao = mix(1.0, max(rawAO, 0.25), distFade * pixelFade);
+    float ao = mix(1.0, max(rawAO, 0.25), distFade * pixelFade * foliageWeight);
 
     vec3 bentView = (dot(bentViewAcc, bentViewAcc) > 1e-6) ? normalize(bentViewAcc) : normal;
     bentView = normalize(mix(normal, bentView, distFade * pixelFade));

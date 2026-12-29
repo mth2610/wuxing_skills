@@ -209,7 +209,7 @@ vec2 MapShadowVogelDisk(int idx, int count, float phi)
 // then tightens contact penumbra while preserving soft canopy penumbrae.
 float MapShadowComparePCSS(highp sampler2D mapTexture, vec2 uv,
                            float compareDepth, float texelSize,
-                           float radiusScale)
+                           float radiusScale, float thinFeatureBoost)
 {
     float dC = textureLod(mapTexture, clamp(uv, vec2(0.001), vec2(0.999)), 0.0).r;
     float eOff = texelSize * 1.0;
@@ -231,7 +231,7 @@ float MapShadowComparePCSS(highp sampler2D mapTexture, vec2 uv,
     float blockerCount = 5.0 - pSum;
     float avgBlocker = blockerSum / max(blockerCount, 1.0);
     float penumbraRatio = clamp((compareDepth - avgBlocker) * 42.0, 0.0, 1.0);
-    float filterRadius = mix(texelSize * 0.52, texelSize * 3.6 * max(radiusScale, 0.75), penumbraRatio);
+    float filterRadius = mix(texelSize * 1.45, texelSize * 3.8 * max(radiusScale, 0.85), penumbraRatio);
 
     // Single sin/cos per pixel + 8-tap IGN-rotated Vogel disk PCF on shadow-edge pixels
     // (smooth even under SMAA/FXAA without temporal TAA accumulation; ~85% pixels early-out above).
@@ -248,9 +248,9 @@ float MapShadowComparePCSS(highp sampler2D mapTexture, vec2 uv,
         rotDir = vec2(rotDir.x * cosGA - rotDir.y * sinGA, rotDir.x * sinGA + rotDir.y * cosGA);
     }
     vis *= 0.125;
-    // Anchor thin contact shadows (grass blades, stems) with center-texel presence so
-    // narrow casters stay grounded instead of washing out under rotated taps.
-    float contactAnchor = (1.0 - smoothstep(0.02, 0.24, penumbraRatio)) * 0.42;
+    // Gentle center-texel anchor gated by thinFeatureBoost so slender casters stay grounded
+    // without freezing single-texel low-sun grass streaks into hard barcode stripes.
+    float contactAnchor = (1.0 - smoothstep(0.02, 0.24, penumbraRatio)) * (0.04 + 0.10 * clamp(thinFeatureBoost, 0.0, 1.0));
     return mix(vis, min(vis, sC), contactAnchor);
 }
 
@@ -271,7 +271,7 @@ float MapShadowFilteredVisibilityTier(highp sampler2D mapTexture, vec2 uv,
 
     // ULTRA (3): PCSS contact-hardening shadows with IGN-rotated Vogel disk PCF
     if (quality >= 2.5)
-        return MapShadowComparePCSS(mapTexture, uv, compareDepth, texelSize, radiusScale);
+        return MapShadowComparePCSS(mapTexture, uv, compareDepth, texelSize, radiusScale, thinFeatureBoost);
 
 #if MAP_SHADOW_USE_GATHER
     float diagonal = radiusScale * 0.707;
@@ -419,7 +419,7 @@ float MapStaticShadowVisibilityLSDist(vec4 lightSpace, float slope, float camDis
                        0.00022, 0.0028);
     float compareDepth = projected.z - bias;
     float visibility;
-    if (camDistSqXZ > 324.0) {
+    if (camDistSqXZ > 3600.0) {
         visibility = MapShadowCompare(staticShadowMap, projected.xy, compareDepth);
     } else {
         float staticQuality = min(MAP_SHADOW_QUALITY, float(MAP_STATIC_SHADOW_FILTER_CAP));
@@ -479,15 +479,15 @@ float MapShadowVisibilityCovLSFar(vec4 lightSpace, vec4 staticLightSpace, vec3 n
 
 #ifdef MAP_SHADOW_NEAR_PRIORITY
     if (dynamicCoverage >= 1.0 || !inStat) return dynamicShadow;
-    // Beyond 18m a 4096x4096 static shadow texel (~5cm) projects sub-pixel; 1-tap lookup
-    // matches MapStaticShadowVisibilityLSDist and cuts 64 MB static shadow cache pressure 4x.
-    float farVisibility = (camDistSq > 324.0)
+    // Keep filtered static shadows across the whole village sightline (<=60m) so roof eaves
+    // never degrade into 1-tap staircase sawteeth; fall back to 1-tap only on far hills (>60m).
+    float farVisibility = (camDistSq > 3600.0)
         ? MapStaticShadowVisibilityLSDist(statLS, slope, camDistSq)
         : MapStaticShadowVisibilityLS(statLS, slope);
     return clamp(dynamicShadow + (farVisibility - 1.0) * (1.0 - dynamicCoverage), 0.0, 1.0);
 #else
     if (!inStat) return dynamicShadow;
-    float farVisibility = (camDistSq > 324.0)
+    float farVisibility = (camDistSq > 3600.0)
         ? MapStaticShadowVisibilityLSDist(statLS, slope, camDistSq)
         : MapStaticShadowVisibilityLS(statLS, slope);
     return min(dynamicShadow, farVisibility);

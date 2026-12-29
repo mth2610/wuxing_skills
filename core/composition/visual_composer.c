@@ -77,6 +77,7 @@
 #include "earth/vc_stone_armor.inl"
 #include "earth/vc_stone_formation_zone.inl"
 #include "metal/metal.inl"
+#include "fire/vc_surface_burn.inl"
 #include "fire/vc_meteor_dive_cone.inl"
 #include "fire/vc_fire_ring_blade.inl"
 #include "fire/vc_solar_orbit_flares.inl"
@@ -131,6 +132,7 @@ void VFX_Compose_PrewarmCombat(void)
         EarthCrack_EnsureFieldTex(0);
         EarthCrack_EnsureFieldTex(1);
     }
+    SurfaceBurn_EnsureResources();
     SurfaceFreeze_EnsureGpuResources();
     if (s_sfrzSh.shader.id && s_sfrzIceTex.id) {
         SurfaceFreeze_EnsureFieldTex(0);
@@ -295,6 +297,7 @@ void VFX_Compose_UpdateProducers(float dt)
     VC_Tsunami_Update(dt);
     VC_FreezePatch_Update(dt);
     VC_SurfaceFreeze_Update(dt);
+    VC_SurfaceBurn_Update(dt);
     VC_VolumetricQiCharge_Update(dt);
     VC_VolumetricEnergyBurst_Update(dt);
     VC_RaymarchShockwave_Update(dt);
@@ -445,6 +448,7 @@ void VFX_Compose_DrawRefraction(Camera3D cam)
 {
     if (VFX_Tsunami_IsAnyActive()) VC_Tsunami_Draw3D(cam);
     VC_SurfaceFreeze_DrawRefraction(cam);
+    VC_SurfaceBurn_DrawRefraction(cam);
     VC_VolumetricQiCharge_DrawRefraction(cam);
     VC_VolumetricEnergyBurst_DrawRefraction(cam);
     VC_RaymarchShockwave_DrawRefraction(cam);
@@ -459,6 +463,7 @@ void VFX_Compose_UnloadRefraction(void)
     VC_VolumetricEnergyBurst_Unload();
     VC_RaymarchShockwave_Unload();
     // ResourceManager owns the immutable noise textures and programs.
+    VFX_SurfaceBurn_KillAll();
     VFX_SurfaceFreeze_KillAll();
     for (int i = 0; i < VC_SF_FIELD_SLOTS; ++i) {
         SurfaceFreezeFieldSlot *slot = &s_sfrzFields[i];

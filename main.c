@@ -1419,7 +1419,6 @@ int main(int argc, char **argv) {
           CastEnvironmentGuide(player.position, s_vfxPlayerYaw);
       }
       else if (captureNeutralSmoke) VFXTest_SetNeutralSmokeRenderTarget(player.position);
-      else if (getenv("WUXING_SF_PROBE") && benchmarkVisible) VFXTest_SetRenderTarget(999, player.position);
       else VFXTest_SetRenderTarget(renderVFXIndex, player.position);
       TraceLog(LOG_INFO, "CAPTURE: fixture=%s index=%d",
           captureGuide ? "environment-guide" : captureNeutralSmoke ? "neutral-smoke" : "newfx",
@@ -1432,11 +1431,15 @@ int main(int argc, char **argv) {
           benchmarkVisible, GetRenderWidth(), GetRenderHeight(), GfxQuality_Get(),
           1.0 / 60.0, 20260814u);
   }
+  const char *vfxCharacterRef = getenv("WUXING_VFX_CHARACTER_REF");
   const bool captureCharacterRef = renderVFXIndex == -1 ||
+      (renderVFXMode && renderVFXIndex >= 0 && renderVFXIndex != 999 &&
+       vfxCharacterRef && strcmp(vfxCharacterRef, "1") == 0) ||
       (benchmarkSeconds > 0.0 && !captureGuide && !captureNeutralSmoke && renderVFXIndex != 999);
   double benchmarkWallStart = -1.0;
   int appliedTargetFPS = 0;
   bool combatAssetsReady = false;
+  int refractionWarmFrames = 0;
   uint64_t wardrobeEpoch = 0;
   RenderPrewarmTargets previousPrewarmTargets = {0};
   ModularLoadout previousWarmLoadout = {0};
@@ -1468,6 +1471,9 @@ int main(int argc, char **argv) {
         (currentScreen == SCREEN_GAME || currentScreen == SCREEN_SKILL_SANDBOX ||
          currentScreen == SCREEN_VFX_TESTER)) {
         VFX_Compose_PrewarmCombat();
+        // Prime the two native-depth history slots and one scene snapshot
+        // through the normal frame loop before a refractive cast needs them.
+        refractionWarmFrames = 2;
         // The menu can already have prepared this same framebuffer before
         // the combat shader handles were available.
         previousPrewarmTargets.sceneFbo = 0;
@@ -2341,10 +2347,6 @@ int main(int argc, char **argv) {
         UpdateSandbox(&player, &enemy, dt, &uiState, &mouseTarget3D);
         CameraFX_Update(&camera, unscaledSimDt);
     } else if (currentScreen == SCREEN_VFX_TESTER) {
-        if (getenv("WUXING_SF_PROBE") && benchmarkVisible && renderVFXMode && (renderVFXFrame == 60 || renderVFXFrame == 165)) {
-            VFXTest_SetRenderTarget(renderVFXIndex, player.position);
-            TraceLog(LOG_INFO, "SF_BENCH: cast");
-        }
         if (benchmarkSeconds > 0.0 && renderVFXMode && renderVFXIndex >= 0 &&
             !captureGuide && !captureNeutralSmoke && renderVFXFrame > 0 && renderVFXFrame % 240 == 0) {
             VFXTest_SetRenderTarget(renderVFXIndex, player.position);
@@ -3047,6 +3049,10 @@ int main(int argc, char **argv) {
                         true, false, effects[i].extraBlend, RLVK_PREWARM_CULL_DISABLED));
             }
             // Refraction projects the back faces of a box against sampled scene depth.
+            Shader burn = VFX_Compose_GetSurfaceBurnShader();
+            if (targets.sceneFbo && burn.id && burn.id != rlGetShaderIdDefault())
+                CountPipelinePrewarm(&warmStats, rlvkPrewarmBatchPipeline(burn.id, targets.sceneFbo,
+                    false, false, RL_BLEND_ALPHA_PREMULTIPLY, RL_CULL_FACE_FRONT));
             Shader freeze = VFX_Compose_GetSurfaceFreezeShader();
             if (targets.sceneFbo && freeze.id && freeze.id != rlGetShaderIdDefault())
                 CountPipelinePrewarm(&warmStats, rlvkPrewarmBatchPipeline(freeze.id, targets.sceneFbo,
@@ -3227,6 +3233,12 @@ int main(int argc, char **argv) {
     FroxelFog_Update(camera, 1.0f, 180.0f);
     VolumetricClouds_Update(camera);
     PostFX_SetCamera(camera);
+    if (refractionWarmFrames > 0) {
+        if (refractionWarmFrames == 2) SceneTargets_RequestSceneSnapshot();
+        SceneTargets_RequestDepth();
+        SceneTargets_RequestFullResolutionDepth();
+        --refractionWarmFrames;
+    }
     MapProp_BeginVelocityFrame();
     SceneTargets_Begin();
     if (vfxBgActive) {
@@ -3378,18 +3390,24 @@ int main(int argc, char **argv) {
             Texture2D curColor = SceneTargets_GetSceneTexture();
             Texture2D gbufNrm  = SceneTargets_GetGBufferNormalRM();
             Texture2D gbufVel  = SceneTargets_GetGBufferVelocity();
-            // Only dispatch screen-space passes that have an active shader consumer
-            // (HiZ + SSR for waterfront reflections). ContactShadows & SSGI currently
-            // have no surface-shader reader; skipping them avoids wasted GPU raymarching.
+            // Staggered screen-space passes across slots so raymarches never collide:
+            // slot 0 = HiZ + SSR (water reflections), slot 1 = ContactShadows (surface_lit feet/props).
             static unsigned int s_ssInterleave = 0;
             const unsigned int slot = s_ssInterleave & 3u;
             const bool runSsrThisFrame = !SSR_HasValidHistory() || (slot == 0u);
+            const bool runCsThisFrame = ContactShadows_IsEnabled() && (!ContactShadows_HasValidResult() || (slot == 1u));
             s_ssInterleave++;
             if (runSsrThisFrame) {
                 HiZ_BuildMaxMips(curLinearDepth, 4);
                 SSR_Render(curColor, curLinearDepth, gbufNrm, gbufVel, camera);
             } else {
                 SSR_KeepActiveFromHistory();
+            }
+            if (runCsThisFrame) {
+                Vector3 sunToLight = Vector3Negate(Vector3Normalize(Environment_GetSunDirection()));
+                ContactShadows_Build(curLinearDepth, camera, sunToLight);
+            } else if (ContactShadows_HasValidResult()) {
+                ContactShadows_KeepActiveFromHistory();
             }
 #if defined(GRAPHICS_API_VULKAN) || defined(WUXING_USE_VULKAN)
             rlvkPassEnd();

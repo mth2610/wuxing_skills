@@ -618,16 +618,16 @@ void VillageBake_EmitSphereEx(Vector3 center, float radius, int rings, int slice
     }
 }
 
-static const Color kVkWood      = { 88,  60,  38, 255 };
-static const Color kVkWoodDark  = { 62,  42,  28, 255 };
-static const Color kVkWoodLight = {138, 102,  68, 255 };
-static const Color kVkBamboo    = {112, 126,  66, 255 };
-static const Color kVkBambooFresh     = {112, 126, 66, 255};
-static const Color kVkBambooWeathered = {142, 143, 126, 255};
-static const Color kVkRopeDark        = {84, 66, 44, 255};
-static const Color kVkStone     = {136, 132, 120, 255 };
-static const Color kVkThatch    = {188, 166, 114, 255 };
-static const Color kVkClayTile  = {122,  76,  62, 255 };
+static const Color kVkWood      = { 98,  70,  47, 255 };
+static const Color kVkWoodDark  = { 64,  44,  30, 255 };
+static const Color kVkWoodLight = {132,  98,  68, 255 };
+static const Color kVkBamboo    = {118, 114,  78, 255 };
+static const Color kVkBambooFresh     = {114, 116, 76, 255};
+static const Color kVkBambooWeathered = {144, 132, 104, 255};
+static const Color kVkRopeDark        = {76, 58, 40, 255};
+static const Color kVkStone     = {132, 130, 120, 255 };
+static const Color kVkThatch    = {167, 138,  88, 255 };
+static const Color kVkClayTile  = {120,  72,  56, 255 };
 static const Color kVkClayPot   = {124,  86,  60, 255 };
 static const Color kVkLeaf      = { 68, 114,  54, 255 };
 static const Color kVkGourd     = {138, 174,  86, 255 };
@@ -730,12 +730,17 @@ static void VkSlopedBoxTex(Vector3 origin, float cosY, float sinY,
             }
             float u = uvW[f] * invScale;
             float vv = uvH[f] * invScale;
-            Color foot = texId == VK_TEX_WALL && f < 4 && !s_ctx.shadowPass ? ColorBrightness(col,-0.11f) : col;
+            // Ground-contact foot darkening on walls, bamboo pickets, and stone plinths +
+            // subtle under-eave top shading on vertical mud walls.
+            const bool groundedFoot = (texId == VK_TEX_WALL || texId == VK_TEX_BAMBOO || texId == VK_TEX_STONE) && f < 4 && !s_ctx.shadowPass;
+            const float footDim = (texId == VK_TEX_BAMBOO) ? -0.26f : (texId == VK_TEX_WALL ? -0.22f : -0.16f);
+            Color foot = groundedFoot ? ColorBrightness(col, footDim) : col;
+            Color head = (texId == VK_TEX_WALL && f < 4 && !s_ctx.shadowPass) ? ColorBrightness(col, -0.09f) : col;
             VillageBake_EmitQuad(texObj,col.a<255,
                 corners[faces[f][0]],(Vector2){uvOffset,vv},foot,
                 corners[faces[f][1]],(Vector2){u+uvOffset,vv},foot,
-                corners[faces[f][2]],(Vector2){u+uvOffset,0},col,
-                corners[faces[f][3]],(Vector2){uvOffset,0},col);
+                corners[faces[f][2]],(Vector2){u+uvOffset,0},head,
+                corners[faces[f][3]],(Vector2){uvOffset,0},head);
         }
         return;
     }
@@ -763,7 +768,10 @@ static void VkSlopedBoxTex(Vector3 origin, float cosY, float sinY,
         const float vCoords[4] = { vv, vv, 0.0f, 0.0f };
         for (int k = 0; k < 4; ++k) {
             const Vector3 wp = corners[faces[f][k]];
-            Color tone = texId == VK_TEX_WALL && f < 4 && k < 2 ? ColorBrightness(col,-0.11f) : col;
+            const bool groundedFoot = (texId == VK_TEX_WALL || texId == VK_TEX_BAMBOO || texId == VK_TEX_STONE) && f < 4 && k < 2;
+            const float footDim = (texId == VK_TEX_BAMBOO) ? -0.26f : (texId == VK_TEX_WALL ? -0.22f : -0.16f);
+            Color tone = groundedFoot ? ColorBrightness(col, footDim)
+                       : (texId == VK_TEX_WALL && f < 4 && k >= 2 ? ColorBrightness(col, -0.09f) : col);
             rlColor4ub(tone.r,tone.g,tone.b,tone.a);
             rlTexCoord2f(uCoords[k]+uvOffset, vCoords[k]);
             rlVertex3f(wp.x, wp.y, wp.z);
@@ -842,24 +850,26 @@ static void VkRoof(Vector3 origin, float cosY, float sinY,
     const bool dinh = style == VK_ROOF_DINH_CURVED;
     const bool indigo = style == VK_ROOF_INDIGO_TILE;
     const VkTexId tex = thatch ? VK_TEX_THATCH : VK_TEX_TILE;
+    // Calibrated weathered straw (#A78A58 family) & muted terracotta tile (reduces yellow cast)
     const Color surface = indigo ? (Color){98, 114, 146, 255}
-                        : s_tex[tex].id ? (thatch ? (Color){226,218,196,255} : (Color){228,222,214,255})
+                        : s_tex[tex].id ? (thatch ? (Color){192, 184, 170, 255} : (Color){212, 204, 196, 255})
                         : (thatch ? kVkThatch : kVkClayTile);
     const Color ridgeCol = indigo ? (Color){54, 62, 82, 255}
-                         : thatch ? (Color){138,114,72,255} : (Color){82,72,64,255};
-    const Color fascia = indigo ? (Color){78, 86, 108, 255} : (Color){176,132,88,255};
+                         : thatch ? (Color){114, 96, 68, 255} : (Color){78, 68, 60, 255};
+    const Color fascia = indigo ? (Color){78, 86, 108, 255} : (Color){142, 104, 72, 255};
     const float hip = w * (dinh ? 0.34f : 0.38f), hx = w * 0.5f, hz = d * 0.5f;
-    const float thickness = dinh ? 0.18f : thatch ? 0.22f : 0.12f;
+    const float thickness = dinh ? 0.18f : thatch ? 0.28f : 0.12f;
     const float lift = dinh ? fminf(0.45f, rise * 0.35f) : thatch ? 0.025f : 0.075f;
-    const float curve = dinh ? 0.42f : thatch ? -0.24f : 0.15f;
-    const int rows = dinh ? 5 : 3;
+    const float curve = dinh ? 0.42f : thatch ? -0.26f : 0.15f;
+    const float courseDepth = thatch ? 0.072f : 0.0f;
+    const int rows = dinh ? 5 : thatch ? 8 : 3;
     const Vector3 local[4] = {{lx-hx,yBase,lz+hz},{lx+hx,yBase,lz+hz},{lx+hx,yBase,lz-hz},{lx-hx,yBase,lz-hz}};
     const Vector3 l = VkLocalToWorld(origin,cosY,sinY,(Vector3){lx-hip,yBase+rise,lz});
     const Vector3 r = VkLocalToWorld(origin,cosY,sinY,(Vector3){lx+hip,yBase+rise,lz});
     const Vector3 ridges[4] = {l,r,r,l};
     for (int side=0; side<4; ++side) {
         int next = (side+1)%4;
-        VkRoofPatch patch = {VkLocalToWorld(origin,cosY,sinY,local[side]), VkLocalToWorld(origin,cosY,sinY,local[next]), ridges[side], ridges[next], rise, lift, curve, 0.0f, rows};
+        VkRoofPatch patch = {VkLocalToWorld(origin,cosY,sinY,local[side]), VkLocalToWorld(origin,cosY,sinY,local[next]), ridges[side], ridges[next], rise, lift, curve, courseDepth, rows};
         if (!thatch) {
             VillageKit_DrawTileSlope(patch.a, patch.b, patch.topA, patch.topB,
                                      lift, curve, thickness, surface, fascia);
@@ -953,9 +963,10 @@ void VillageKit_DrawHouse(const VillageHouseSpec *spec)
     const float d = spec->depth > 1.0f ? spec->depth : 5.0f;
     const float h = spec->wallHeight > 1.0f ? spec->wallHeight : 2.25f;
     const VkTexId wallTex = (spec->wallStyle == VK_WALL_TIMBER) ? VK_TEX_PLANK : VK_TEX_WALL;
+    // Muted earthen mud-plaster tint (#B59A72 perceptual target on warm wall_wattle.png)
     const Color wallCol = (spec->wallStyle == VK_WALL_TIMBER)
-                              ? (Color){218, 185, 146, 255}
-                              : (Color){218, 204, 174, 255};
+                              ? (Color){184, 152, 122, 255}
+                              : (Color){210, 204, 194, 255};
 
     // 1. Courtyard apron: ancient moss-grouted stone paving or swept earth
     if (spec->hasStonePaving && !s_ctx.shadowPass) {
@@ -1054,7 +1065,7 @@ void VillageKit_DrawHouse(const VillageHouseSpec *spec)
         const float kx = w * 0.5f + 1.75f;
         const float kw = 3.2f, kd = d * 0.78f, kh = h * 0.80f;
         VkBoxTex(spec->origin, cosY, sinY, kx, -0.10f, -0.15f, kw + 0.3f, 0.30f, kd + 0.3f, VK_TEX_STONE, kVkStone);
-        VkBoxTex(spec->origin, cosY, sinY, kx, 0.18f, -0.15f, kw, kh, kd, VK_TEX_WALL, (Color){206, 192, 162, 255});
+        VkBoxTex(spec->origin, cosY, sinY, kx, 0.18f, -0.15f, kw, kh, kd, VK_TEX_WALL, (Color){174, 168, 162, 255});
         VkRoof(spec->origin, cosY, sinY, kx, 0.18f + kh, -0.15f, kw + 1.0f, kd + 1.1f, 0.92f, VK_ROOF_THATCH);
     }
 
@@ -1513,7 +1524,7 @@ void VillageKit_DrawBambooFenceEx(Vector3 a, Vector3 b, const VillageBambooFence
         }
     }
 
-    // Dense split-bamboo pickets: jittered height/tint, embedded foot, capped count.
+    // Dense split-bamboo pickets: rustic height/depth/color variation & embedded foot, capped count.
     const float pitch = fmaxf(0.13f, len / 420.0f);
     const int pickets = (int)floorf(len / pitch);
     for (int i = 0; i <= pickets; ++i) {
@@ -1521,13 +1532,25 @@ void VillageKit_DrawBambooFenceEx(Vector3 a, Vector3 b, const VillageBambooFence
         if (inGap && dist > gapStart && dist < gapEnd) continue;
         const float h1 = VkHash01(seed + (unsigned int)i * 37u + 11u);
         const float h2 = VkHash01(seed + (unsigned int)i * 91u + 53u);
+        const float h3 = VkHash01(seed + (unsigned int)i * 157u + 29u);
         Vector3 p = Vector3Lerp(a, b, dist / len);
-        p.x += perp.x * ((h2 - 0.5f) * 0.012f);
-        p.z += perp.z * ((h2 - 0.5f) * 0.012f);
-        const float ph = height * (0.97f + 0.06f * h1);
-        Color tint = (h2 < 0.30f) ? ColorLerp(kVkBambooFresh, kVkBambooWeathered, 0.55f + 0.45f * h1)
-                                  : ColorLerp(kVkBambooFresh, kVkBambooWeathered, h1 * 0.30f);
-        VkBoxTex(p, cosY, sinY, 0.0f, -0.04f, 0.0f, 0.024f, ph + 0.04f, 0.085f, VK_TEX_BAMBOO, tint);
+        p.x += perp.x * ((h2 - 0.5f) * 0.028f);
+        p.z += perp.z * ((h2 - 0.5f) * 0.028f);
+        const float ph = height * (0.89f + 0.19f * h1);
+        const float pw = 0.072f + 0.024f * h3;
+        const float leanDeg = (h3 - 0.5f) * 6.5f;
+        const float radP = yaw + leanDeg * DEG2RAD;
+        const float cP = cosf(radP), sP = sinf(radP);
+        Color agedDark = (Color){102, 92, 68, 255};
+        Color tint = (h2 < 0.28f) ? ColorLerp(kVkBambooWeathered, agedDark, h1 * 0.65f)
+                   : (h2 < 0.72f) ? ColorLerp(kVkBambooFresh, kVkBambooWeathered, 0.35f + 0.55f * h1)
+                                  : ColorLerp(kVkBambooFresh, agedDark, h3 * 0.45f);
+        if (i == 0) {
+            VkBoxTex(p, cosY, sinY, 0.0f, -0.05f, 0.0f, 0.026f, ph + 0.05f, pw, VK_TEX_BAMBOO, tint);
+        } else {
+            VkSlopedBoxTex(p, cP, sP, 0.0f, -0.05f, 0.0f, 0.024f + 0.008f * h2, ph + 0.05f, pw,
+                           VK_TEX_BAMBOO, tint, (h2 - 0.5f) * 0.032f);
+        }
     }
 
     // Rope lashings where each rail crosses a post.
@@ -3113,9 +3136,9 @@ static void VkArchBox(float x, float y, float z, float w, float h, float d, Colo
     if (ColorIsEqual(color, kVkArchWattle)) tex = VK_TEX_WALL;
     else if (ColorIsEqual(color, kVkArchWood) || ColorIsEqual(color, kVkArchWoodCut)) tex = VK_TEX_PLANK;
     if (tex >= 0 && s_tex[tex].id != 0) {
-        const Color base = (tex == VK_TEX_WALL) ? (Color){235, 226, 211, 255}
-                         : ColorIsEqual(color, kVkArchWoodCut) ? (Color){206, 181, 149, 255}
-                         : (Color){153, 124, 100, 255};
+        const Color base = (tex == VK_TEX_WALL) ? (Color){212, 206, 196, 255}
+                         : ColorIsEqual(color, kVkArchWoodCut) ? (Color){184, 158, 128, 255}
+                         : (Color){142, 112, 88, 255};
         VillageKit_DrawTexBox((VillageKitTexId)tex, x, y, z, w, h, d, VkTint(base));
         return;
     }
@@ -3205,7 +3228,7 @@ void VillageKit_DrawWattleWall(float x, float z, float w, float d, float h, floa
         const float px = x + (alongX ? offset : 0.0f);
         const float pz = z + (alongX ? 0.0f : offset);
         const float variation = VkArchUnitHash((uint32_t)(int32_t)(x * 17.0f + z * 29.0f) + 31u * (uint32_t)i);
-        const Color clay = ColorLerp((Color){202, 198, 184, 255}, (Color){234, 231, 217, 255}, variation);
+        const Color clay = ColorLerp((Color){168, 164, 156, 255}, (Color){194, 190, 180, 255}, variation);
         const float pw = alongX ? bay : thickness;
         const float pd = alongX ? thickness : bay;
         VillageKit_DrawFinishBox(VK_TEX_WALL, px, groundY + base, pz, pw, h - base - head, pd, clay, kVkArchWattle);
@@ -3335,17 +3358,24 @@ static void VkRoofFace(VkRoofPatch patch, VillageKitTexId tex, Color tint, bool 
             uv[cur][col]=(Vector2){Vector3DotProduct(Vector3Subtract(grid[cur][col],patch.a),axis)*inv,(1.0f-t)*slope*inv};
         }
         if (!row) continue;
-        Color tone=shadow?WHITE:ColorBrightness(tint,(VkArchUnitHash((uint32_t)row+430u)-0.5f)*(near?0.055f:0.025f));
+        // Layered thatch bundle shading: darker weathered underside under each overlapping lap
+        // and aged patina along the lower drip edge + ridge crest.
+        const bool isThatchCourses = (tex == VK_TEX_THATCH && patch.courseDepth > 0.01f && underside <= 0.0f);
+        const float lapCrease = isThatchCourses ? ((row % 2 == 0) ? -0.10f : 0.04f) : 0.0f;
+        const float dripPatina = isThatchCourses ? ((row == 1) ? -0.12f : (row == rows ? -0.07f : 0.0f)) : 0.0f;
+        Color tone=shadow?WHITE:ColorBrightness(tint,(VkArchUnitHash((uint32_t)row+430u)-0.5f)*(near?0.075f:0.030f)+lapCrease+dripPatina);
+        Color toneLow = (isThatchCourses && !shadow) ? ColorBrightness(tone, -0.12f) : tone;
         if (!s_bake.active) { rlCheckRenderBatchLimit(cols*6); rlSetTexture(texture.id); rlBegin(RL_TRIANGLES); rlColor4ub(tone.r,tone.g,tone.b,tone.a); }
         for (int col=0;col<cols;++col) {
             Vector3 a=grid[prev][col], b=grid[prev][col+1], c=grid[cur][col+1], d=grid[cur][col];
             Vector2 ta=uv[prev][col], tb=uv[prev][col+1], tc=uv[cur][col+1], td=uv[cur][col];
-            if (underside>0) { Vector3 tmp=a;a=d;d=tmp;tmp=b;b=c;c=tmp; Vector2 v=ta;ta=td;td=v;v=tb;tb=tc;tc=v; }
+            Color ca=toneLow, cb=toneLow, cc=tone, cd=tone;
+            if (underside>0) { Vector3 tmp=a;a=d;d=tmp;tmp=b;b=c;c=tmp; Vector2 v=ta;ta=td;td=v;v=tb;tb=tc;tc=v; ca=tone; cb=tone; cc=tone; cd=tone; }
             const bool first=Vector3DistanceSqr(a,b)>=1e-10f, second=Vector3DistanceSqr(c,d)>=1e-10f;
             if (s_bake.active) {
-                if(first && second) VillageBake_EmitQuad(texture,false,a,ta,tone,b,tb,tone,c,tc,tone,d,td,tone);
-                else if(first) VillageBake_EmitTri(texture,false,a,ta,tone,b,tb,tone,c,tc,tone);
-                else if(second) VillageBake_EmitTri(texture,false,a,ta,tone,c,tc,tone,d,td,tone);
+                if(first && second) VillageBake_EmitQuad(texture,false,a,ta,ca,b,tb,cb,c,tc,cc,d,td,cd);
+                else if(first) VillageBake_EmitTri(texture,false,a,ta,ca,b,tb,cb,c,tc,cc);
+                else if(second) VillageBake_EmitTri(texture,false,a,ta,ca,c,tc,cc,d,td,cd);
             } else {
                 const Vector3 pts[6]={a,b,c,a,c,d}; const Vector2 uvv[6]={ta,tb,tc,ta,tc,td};
                 Vector3 normal=Vector3Normalize(Vector3CrossProduct(Vector3Subtract(first?b:c,a),Vector3Subtract(first?c:d,a)));
@@ -3361,22 +3391,27 @@ static void VkRoofEave(VkRoofPatch patch, VillageKitTexId tex, float thickness, 
 {
     const float width = Vector3Distance(patch.a, patch.b);
     if (!(width > 1e-5f) || !(thickness > 0)) return;
-    const int count = VkRoofCols(patch, near);
+    const bool shaggyThatch = (tex == VK_TEX_THATCH && near);
+    const int count = shaggyThatch ? (int)Clamp(ceilf(width / 0.55f), 4.0f, 22.0f) : VkRoofCols(patch, near);
     const float scale = 1.0f / kVkArchTexMeters[tex];
+    const uint32_t eaveSeed = (uint32_t)(int32_t)(patch.a.x * 37.0f + patch.a.z * 71.0f);
     if (VillageBake_IsActive()) {
         const Texture2D texObj = s_ctx.shadowPass ? (Texture2D){0} : s_tex[tex];
         for (int i = 0; i < count; ++i) {
             const float u = (float)i / count, next = (float)(i + 1) / count;
             Vector3 a = VkRoofPoint(patch, u, 0.0f, 0.0f);
             Vector3 b = VkRoofPoint(patch, next, 0.0f, 0.0f);
-            Vector3 aLow = {a.x, a.y - thickness, a.z};
-            Vector3 bLow = {b.x, b.y - thickness, b.z};
+            const float tA = shaggyThatch ? thickness * (0.86f + 0.30f * VkArchUnitHash(eaveSeed + (uint32_t)i * 19u)) : thickness;
+            const float tB = shaggyThatch ? thickness * (0.86f + 0.30f * VkArchUnitHash(eaveSeed + (uint32_t)(i + 1) * 19u)) : thickness;
+            Vector3 aLow = {a.x, a.y - tA, a.z};
+            Vector3 bLow = {b.x, b.y - tB, b.z};
+            Color eaveBot = s_ctx.shadowPass ? tint : ColorBrightness(tint, shaggyThatch ? -0.16f : 0.0f);
             VillageBake_EmitQuad(
                 texObj, false,
                 b, (Vector2){next * width * scale, 0.0f}, tint,
                 a, (Vector2){u * width * scale, 0.0f}, tint,
-                aLow, (Vector2){u * width * scale, thickness * scale}, tint,
-                bLow, (Vector2){next * width * scale, thickness * scale}, tint);
+                aLow, (Vector2){u * width * scale, tA * scale}, eaveBot,
+                bLow, (Vector2){next * width * scale, tB * scale}, eaveBot);
         }
         return;
     }
@@ -3410,8 +3445,8 @@ void VillageKit_DrawHippedRoof(float x, float y, float z, float w, float d, floa
     const bool thatch = (style == VK_HIP_ROOF_THATCH || home);
     const VillageKitTexId tex = thatch ? VK_TEX_THATCH :
         (s_tex[VK_TEX_TILE_NOSE].id ? VK_TEX_TILE_NOSE : VK_TEX_TILE);
-    const Color base = thatch ? (Color){225, 218, 197, 255} : (Color){229, 225, 217, 255};
-    const Color ridgeColor = thatch ? (Color){137, 116, 75, 255} : (Color){79, 72, 65, 255};
+    const Color base = thatch ? (Color){194, 186, 172, 255} : (Color){214, 208, 200, 255};
+    const Color ridgeColor = thatch ? (Color){114, 96, 68, 255} : (Color){76, 68, 60, 255};
     const float hip = w * (style == VK_HIP_ROOF_DINH ? 0.36f : home ? 0.45f : 0.39f);
     const float lift = style == VK_HIP_ROOF_DINH ? 0.46f : thatch ? 0.035f : 0.10f;
     const float curve = style == VK_HIP_ROOF_DINH ? 0.50f : home ? -0.46f : thatch ? -0.22f : 0.24f;

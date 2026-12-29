@@ -291,22 +291,26 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
     vec3 farFaceN = vec3(worldNormal.x * 0.55, 0.835, worldNormal.z * 0.55);
     vec3 farCanopyN = vec3(worldNormal.x * 0.055, 0.998, worldNormal.z * 0.055);
     if (distToCam < 34.0) {
-        vec3 rawFaceN = vec3(worldNormal.x * 0.72, max(abs(worldNormal.y), 0.48), worldNormal.z * 0.72);
+        vec3 rawFaceN = vec3(worldNormal.x * 0.68, max(abs(worldNormal.y), 0.52), worldNormal.z * 0.68);
         faceNormal = rawFaceN * inversesqrt(max(dot(rawFaceN, rawFaceN), 1e-8));
         // Use the actual horizontal length; 1-y*y loses precision near vertical.
         float sideLenSq = dot(faceNormal.xz, faceNormal.xz);
         if (sideLenSq > 1e-6) {
             float nearCurvatureFade = 1.0 - FastRamp(10.0, 22.0, distToCam);
             vec3 bladeSide = vec3(-faceNormal.z, 0.0, faceNormal.x) * inversesqrt(sideLenSq);
-            float curvature = u * 0.16 * (1.0 - antiShimmer * 0.90) * nearCurvatureFade;
+            float curvature = u * 0.14 * (1.0 - antiShimmer * 0.90) * nearCurvatureFade;
             vec3 curvedN = faceNormal + bladeSide * curvature;
             faceNormal = curvedN * inversesqrt(1.0 + curvature * curvature);
         }
-        float groundBlend = (1.0 - FastRamp(0.0, 0.42, h)) * 0.56;
-        float baseCanopySmooth = mix(0.64, 0.92, antiShimmer);
+        // Blend blade normals ~38..54% toward terrain up (calm cohesive canopy, zero plastic sparkle)
+        float groundBlend = (1.0 - FastRamp(0.0, 0.38, h)) * 0.36;
+        float baseCanopySmooth = mix(0.42, 0.78, antiShimmer);
         float terrainBlend = 1.0 - (1.0 - baseCanopySmooth) * (1.0 - groundBlend);
         vec3 rawCanopyN = mix(faceNormal, vec3(0.0, 1.0, 0.0), terrainBlend);
         n = rawCanopyN * inversesqrt(max(dot(rawCanopyN, rawCanopyN), 1e-8));
+        // Soften faceNormal slightly toward terrain up so foreground blades don't pop harshly
+        vec3 softFaceN = mix(faceNormal, vec3(0.0, 1.0, 0.0), 0.22);
+        faceNormal = softFaceN * inversesqrt(max(dot(softFaceN, softFaceN), 1e-8));
         // Smooth transition into far-canopy normals across 22..34m (no discontinuity at 28m)
         float farBlend = FastRamp(22.0, 34.0, distToCam);
         if (farBlend > 0.0) {
@@ -411,38 +415,38 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
 
     // Lift root darkness smoothly across near-to-far so camera movement never shifts grass value
     float distRootLift = FastRamp(12.0, 42.0, distToCam);
-    float rootBlend = (1.0 - FastRamp(0.0, 0.30, h)) * mix(0.30, 0.14, distRootLift);
+    float rootBlend = (1.0 - FastRamp(0.0, 0.28, h)) * mix(0.24, 0.12, distRootLift);
     baseColor = mix(baseColor, rootSubstrateTone, rootBlend);
-    // Organic botanical chroma discipline: natural earthy olive-green (not chalky, not neon).
+    // Natural earthy sage/olive chroma discipline (~0.88x saturation, avoiding neon-plastic blades).
     float bladeLuma = dot(baseColor, vec3(0.2126, 0.7152, 0.0722));
     float lush = (1.0 - frostNeutral) * (1.0 - max(dryness, scorch));
-    baseColor = mix(baseColor, vec3(bladeLuma), lush * (0.055 + 0.040 * distRootLift));
+    baseColor = mix(baseColor, vec3(bladeLuma), lush * (0.11 + 0.04 * distRootLift));
 
-    vec3 skyAmbient = clamp(u_ambientColor * vec3(1.06, 1.10, 1.00), 0.0, 1.0);
+    vec3 skyAmbient = clamp(u_ambientColor * vec3(1.18, 1.24, 1.10), 0.0, 1.0);
     vec3 groundBounce = clamp(u_ambientColor * mix(u_groundBounceTint, vec3(0.66, 0.72, 0.80), frostNeutral), 0.0, 1.0);
-    vec3 bounceOffset = mix(mix(vec3(0.028, 0.048, 0.014), vec3(0.052, 0.042, 0.022), dryness),
-                            vec3(0.042, 0.048, 0.058), frostNeutral);
-    vec3 greenBounce = baseColor * (u_ambientColor * 1.18 + bounceOffset);
+    vec3 bounceOffset = mix(mix(vec3(0.026, 0.044, 0.016), vec3(0.042, 0.036, 0.020), dryness),
+                            vec3(0.036, 0.042, 0.052), frostNeutral);
+    vec3 greenBounce = baseColor * (u_ambientColor * 1.10 + bounceOffset);
     float reflected = max(frostNeutral, dryness) * (1.0 - scorch);
-    vec3 ambientGround = mix(groundBounce, greenBounce, mix(0.74, 0.24, reflected));
+    vec3 ambientGround = mix(groundBounce, greenBounce, mix(0.68, 0.22, reflected));
     // Lower turf cavities sit inside the green canopy and receive green inter-reflection
     // instead of open blue sky (even when canopy normals blend upward for cohesion).
-    float skyExposure = (n.y * 0.5 + 0.5) * mix(0.28, 0.90, smoothstep(0.06, 0.82, h));
+    float skyExposure = (n.y * 0.5 + 0.5) * mix(0.34, 0.92, smoothstep(0.04, 0.76, h));
     vec3 ambient = mix(ambientGround, skyAmbient, skyExposure);
 
-    // Sculpt rich emerald lower-turf depth contrasting naturally with luminous sunlit tips,
-    // without stacking multiple dark multipliers that crush shoreline blade bases to black.
-    float rootAO = mix(mix(mix(0.62, 0.86, reflected), 0.86, distRootLift), 1.0, smoothstep(0.0, 0.44, h));
+    // Soft botanical root AO (~0.84 floor) grounds tufts smoothly without turning overhead
+    // views into dark bristle dots against the sunlit ground bed.
+    float rootAO = mix(mix(mix(0.84, 0.92, reflected), 0.92, distRootLift), 1.0, smoothstep(0.0, 0.36, h));
     if ((u_gfxDebugFlags & 1) != 0) rootAO = 1.0;
     if (u_gfxDebugView == 17) baseColor = vec3(0.5);
-    ambient *= 1.0 - lush * (0.02 + 0.05 * (1.0 - h) * (1.0 - distRootLift * 0.65));
+    ambient *= 1.0 - lush * (0.02 + 0.04 * (1.0 - h) * (1.0 - distRootLift * 0.65));
     vec3 indirectLit = baseColor * ambient * rootAO;
     vec3 lit = indirectLit;
 
     if (distToCam < 24.0 && archWindow > 0.005 && specScale > 0.01) {
         float nv = max(dot(faceNormal, viewDir), 0.0);
         float waxFresnel = FastPow4(1.0 - nv);
-        lit += skyAmbient * (waxFresnel * 0.055 * archWindow * specScale * (1.0 - antiShimmer * 0.82) * rootAO);
+        lit += skyAmbient * (waxFresnel * 0.022 * archWindow * specScale * (1.0 - antiShimmer * 0.85) * rootAO);
     }
 
     float shadow = FoliageShadowVisibility(lightSpace, staticLightSpace, n, lightDir, worldPosition, distToCam);
@@ -468,15 +472,15 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
             float wrappedModel = clamp((dot(shadingN, modelLightDir) + 0.38) * 0.7246, 0.0, 1.0);
             float wrapped = mix(wrappedFace, wrappedModel, clamp((lightDir.y - 0.50) * 1.5, 0.0, 0.60));
 
-            float canopyDepth = 0.42 * (1.0 - h) * (1.0 - distRootLift * 0.62);
-            float opticalDepth = canopyDepth * 0.72 / max(lightDir.y, 0.28);
+            float canopyDepth = 0.26 * (1.0 - h) * (1.0 - distRootLift * 0.62);
+            float opticalDepth = canopyDepth * 0.62 / max(lightDir.y, 0.28);
             float expCanopy = 1.0 / (1.0 + opticalDepth + 0.35 * opticalDepth * opticalDepth);
-            float verticalSelfShadow = mix(mix(0.68, 0.86, distRootLift), 1.0, clamp(h * 1.85, 0.0, 1.0));
-            float canopy = (mix(0.66, 0.84, distRootLift) + mix(0.34, 0.16, distRootLift) * expCanopy) * verticalSelfShadow;
+            float verticalSelfShadow = mix(mix(0.84, 0.93, distRootLift), 1.0, clamp(h * 1.95, 0.0, 1.0));
+            float canopy = (mix(0.82, 0.92, distRootLift) + mix(0.18, 0.08, distRootLift) * expCanopy) * verticalSelfShadow;
 
             vec3 specHighlight = vec3(0.0);
-            // Controlled velvety grass glint (tamed to prevent high-frequency pixel sparkle)
-            if (archWindow > 0.005 && distToCam < 26.0 && specScale > 0.01 && antiShimmer < 1.0) {
+            // Matte-roughness botanical specular (0.78..0.90 roughness -> broad subdued sheen, never plastic)
+            if (archWindow > 0.005 && distToCam < 24.0 && specScale > 0.01 && antiShimmer < 1.0) {
                 vec3 halfSum = modelLightDir + viewDir;
                 vec3 halfDir = halfSum * inversesqrt(max(dot(halfSum, halfSum), 1e-6));
                 float signedNdotH = dot(faceNormal, halfDir);
@@ -485,44 +489,43 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
                 float shiftedTH = tDotHUnnorm - (h - 0.48) * 0.10;
                 float invTangentLenSq = 1.0 / max(dot(faceNormal.xz, faceNormal.xz), 1e-4);
                 float sinTHSq = clamp(1.0 - (shiftedTH * shiftedTH) * invTangentLenSq, 0.0, 1.0);
-                float specAA = (1.0 - antiShimmer) * archWindow * specScale * (1.0 - FastRamp(10.0, 26.0, distToCam));
+                float specAA = (1.0 - antiShimmer) * archWindow * specScale * (1.0 - FastRamp(9.0, 24.0, distToCam));
                 float sinTH4 = sinTHSq * sinTHSq;
-                float sinTH8 = sinTH4 * sinTH4;
-                vec3 anisoSpec = mix(baseColor, vec3(0.98, 0.96, 0.86), 0.56) * (sinTH8 * 0.10 * specAA * max(NdotH + 0.22, 0.0));
-                float waxySpec = FastPow16(NdotH) * (0.030 * h) * specAA;
-                specHighlight = anisoSpec + vec3(waxySpec * 0.32) * baseColor;
+                vec3 anisoSpec = mix(baseColor, vec3(0.92, 0.91, 0.82), 0.36) * (sinTH4 * 0.042 * specAA * max(NdotH + 0.18, 0.0));
+                float waxySpec = FastPow8(NdotH) * (0.012 * h) * specAA;
+                specHighlight = anisoSpec + vec3(waxySpec * 0.25) * baseColor;
             }
 
-            // Continuous Mie backlit chlorophyll SSS from foreground through midground (no 24m drop band)
+            // Continuous Mie backlit chlorophyll SSS from foreground through midground (restrained natural olive)
             vec3 jadeTrans = vec3(0.0);
             float sssDistFade = 1.0 - FastRamp(64.0, 96.0, distToCam);
-            float sssWindow = FastRamp(0.16, 0.56, h) * (1.0 - FastRamp(0.84, 1.0, h) * 0.28) * sssDistFade;
+            float sssWindow = FastRamp(0.18, 0.58, h) * (1.0 - FastRamp(0.84, 1.0, h) * 0.30) * sssDistFade;
             if (sssWindow > 0.001 && sssScale > 0.01) {
                 float viewForward = max(-dot(lightDir, viewDir), 0.0);
-                float farCanopyTrans = (viewForward * viewForward * 0.55 + 0.24) * (0.36 + 0.64 * h);
+                float farCanopyTrans = (viewForward * viewForward * 0.48 + 0.18) * (0.36 + 0.64 * h);
                 float nearDetailWeight = 1.0 - FastRamp(16.0, 34.0, distToCam);
                 float transmission = farCanopyTrans;
                 if (nearDetailWeight > 0.001) {
                     vec3 rawDistortedSun = lightDir + faceNormal * 0.34;
                     float forwardScatter = max(-dot(rawDistortedSun, viewDir) * inversesqrt(max(dot(rawDistortedSun, rawDistortedSun), 1e-8)), 0.0);
                     float backLight = max(-dot(faceNormal, modelLightDir), 0.0);
-                    float forwardLobe = forwardScatter * forwardScatter * (0.78 + 0.46 * forwardScatter);
-                    float backLobe = FastPow2(backLight) * (0.40 + 0.55 * forwardScatter);
-                    float upperCrownGlow = FastRamp(0.50, 0.96, h) * (0.08 + 0.10 * warmShift);
+                    float forwardLobe = forwardScatter * forwardScatter * (0.70 + 0.40 * forwardScatter);
+                    float backLobe = FastPow2(backLight) * (0.35 + 0.45 * forwardScatter);
+                    float upperCrownGlow = FastRamp(0.52, 0.96, h) * (0.04 + 0.06 * warmShift);
                     float edgeThinness = 0.72 + 0.28 * absU;
-                    float nearTrans = (backLobe * 0.50 + forwardLobe * 0.76 * (0.34 + 0.66 * h) + upperCrownGlow) * edgeThinness;
+                    float nearTrans = (backLobe * 0.42 + forwardLobe * 0.62 * (0.34 + 0.66 * h) + upperCrownGlow) * edgeThinness;
                     transmission = mix(farCanopyTrans, nearTrans, nearDetailWeight);
                 }
                 transmission *= sssWindow * sssScale;
-                vec3 sssTint = mix(mix(vec3(1.18, 1.18, 0.44), vec3(1.12, 0.98, 0.62), dryness),
+                vec3 sssTint = mix(mix(vec3(0.94, 1.04, 0.48), vec3(1.04, 0.94, 0.60), dryness),
                                    vec3(0.92, 1.06, 1.22), frostNeutral);
-                vec3 sssOffset = mix(vec3(0.022, 0.028, 0.008), vec3(0.018, 0.015, 0.008), dryness);
-                jadeTrans = (baseColor * sssTint + sssOffset * sssScale) * (transmission * 0.76);
+                vec3 sssOffset = mix(vec3(0.012, 0.018, 0.006), vec3(0.012, 0.010, 0.006), dryness);
+                jadeTrans = (baseColor * sssTint + sssOffset * sssScale) * (transmission * 0.62);
             }
 
-            float diffuseLobe = wrapped * (0.46 + 0.54 * wrapped);
-            float crestLift = 1.0 + (warmShift - 0.5) * 0.10 * tipHeightMask * lush;
-            vec3 directDiffuse = baseColor * (diffuseLobe * 0.92 * crestLift);
+            float diffuseLobe = wrapped * (0.52 + 0.48 * wrapped);
+            float crestLift = 1.0 + (warmShift - 0.5) * 0.11 * tipHeightMask * lush;
+            vec3 directDiffuse = baseColor * (diffuseLobe * 1.02 * crestLift);
             dbgDirectDiffuse = (directDiffuse * canopy) * (sunVis * effectiveSunColor);
             dbgSpecular = (jadeTrans * canopy + specHighlight) * (sunVis * effectiveSunColor);
             vec3 directSun = ((directDiffuse + jadeTrans) * canopy + specHighlight) * sunVis;

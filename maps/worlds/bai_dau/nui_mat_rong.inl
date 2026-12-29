@@ -32,11 +32,24 @@ static float MatRong_ShapeHeight(float x, float z, float demY, void *user)
         Smooth(-300.0f, -278.0f, z) * (1.0f - Smooth(-142.0f, -120.0f, z));
     if (edgeMask <= 0.0f) return demY;
 
-    // Main mountain mass centered at (-20, -198) rising from Bãi Dâu's north edge
+    // Main mountain mass centered at (-20, -198) rising from Bãi Dâu's north edge:
+    // sculpted with asymmetric limestone ribs, eroded rain-gully channels, and karst ledges
+    // so the south face reads as real geological strata instead of a smooth radial cone.
     const float dx = (x + 20.0f) / 72.0f;
     const float dz = (z + 198.0f) / 68.0f;
     const float mass = 1.0f - Smooth(0.18f, 1.05f, sqrtf(dx * dx + dz * dz));
     float y = fmaxf(demY, Lerp(demY, MAT_RONG_RIDGE_Y, mass));
+    const float flankMask = Smooth(0.08f, 0.45f, mass) * (1.0f - Smooth(0.86f, 0.99f, mass));
+    if (flankMask > 0.001f) {
+        const float rA = 1.0f - fabsf(sinf((x + 22.0f) * 0.075f + (z + 188.0f) * 0.048f + 0.65f * cosf((z + 196.0f) * 0.062f)));
+        const float rB = 1.0f - fabsf(sinf((x - 4.0f) * 0.092f - (z + 178.0f) * 0.064f + 0.95f));
+        const float rC = 1.0f - fabsf(sinf((x + 36.0f) * 0.058f - (z + 165.0f) * 0.082f + 1.85f));
+        const float spurRibs = (rA * rA * 4.4f + rB * rB * 3.2f + rC * 1.8f);
+        const float gullySin = 0.5f + 0.5f * sinf((x + 26.0f) * 0.105f - (z + 174.0f) * 0.055f + 0.70f * sinf((x + 18.0f) * 0.040f));
+        const float gullySin2 = 0.5f + 0.5f * cosf((x - 8.0f) * 0.086f + (z + 168.0f) * 0.068f);
+        const float erosionGully = -3.4f * gullySin * gullySin - 2.2f * gullySin2 * gullySin2;
+        y += flankMask * (spurRibs + erosionGully);
+    }
 
     // Gentle walkable trail ramp from Khe Nước (-48, -92) -> Đầu Trâu (-40, -145) -> Saddle (-20, -178)
     const Vector2 p = {x, z};
@@ -146,35 +159,56 @@ static void DrawMatRongGroupCb(void *idxPtr)
     if (idx >= 0 && idx < MAT_RONG_GROUP_COUNT && kFns[idx]) kFns[idx]();
 }
 
+static bool MatRong_AllowRockSite(float x, float z, float r, void *ctx)
+{
+    (void)ctx;
+    const float pad = r + 1.2f;
+    if (fabsf(x + 23.5f) < 4.0f + pad && z > -220.0f && z < -183.0f) return false;
+    if (fabsf(x + 20.0f) < 7.5f + pad && z > -190.0f && z < -166.0f) return false;
+    if (hypotf(x + 20.0f, z + 222.0f) < 7.5f + pad) return false;
+    if (hypotf(x + 6.0f, z + 195.0f) < 8.0f + pad) return false;
+    if (PointSegmentDistance((Vector2){x, z}, (Vector2){-48.0f, -92.0f}, (Vector2){-40.0f, -145.0f}) < 5.0f + pad ||
+        PointSegmentDistance((Vector2){x, z}, (Vector2){-40.0f, -145.0f}, (Vector2){-20.0f, -180.0f}) < 5.0f + pad)
+        return false;
+    return true;
+}
+
 static void MatRong_CreateRocks(void)
 {
-    s_matRongRocks = MapProp_CreateRockSystem("assets/textures/rock_diffuse.png",
-                                              "assets/textures/rock_normal.png",
-                                              "assets/textures/rock_roughness.png", 80);
+    s_matRongRocks = MapProp_CreateRockSystem("assets/textures/rocks/limestone_diffuse.png",
+                                              "assets/textures/rocks/limestone_normal.png",
+                                              "assets/textures/rocks/limestone_roughness.png", 96);
     // The broken stone divide follows the solid between the hollows.
     for (int i=0; i<8; ++i) {
         Vector3 p = Grounded(-20.0f+0.24f*sinf(3.8f*i), -200.7f+1.63f*i);
         MapProp_AddGroundedRock(&s_matRongRocks,p,1.15f,0.88f+0.82f*UnitHash(i+18u),
-                            360*UnitHash(i+61u),i%3 ? MAP_ROCK_BOULDER : MAP_ROCK_SLATE, LamKinhTerrainHeightCb, NULL);
+                            360*UnitHash(i+61u),i%3 ? MAP_ROCK_LIMESTONE : MAP_ROCK_SLATE, LamKinhTerrainHeightCb, NULL);
     }
-    for (int i = 0; i < 72; ++i) {
-        const uint32_t s = 6101u + (uint32_t)i * 47u;
-        const float x = Lerp(-98.0f, 65.0f, UnitHash(s));
-        const float z = Lerp(-272.0f, -126.0f, UnitHash(s + 11u));
-        // Keep cave floor, Am Đá, East Hollow pool, and approach trail clear
-        if (fabsf(x + 23.5f) < 4.0f && z > -220.0f && z < -183.0f) continue;
-        if (fabsf(x + 20.0f) < 7.5f && z > -190.0f && z < -166.0f) continue;
-        if (hypotf(x + 20.0f, z + 222.0f) < 7.5f) continue;
-        if (hypotf(x + 6.0f, z + 195.0f) < 8.0f) continue;
-        if (PointSegmentDistance((Vector2){x, z}, (Vector2){-48.0f, -92.0f}, (Vector2){-40.0f, -145.0f}) < 5.0f ||
-            PointSegmentDistance((Vector2){x, z}, (Vector2){-40.0f, -145.0f}, (Vector2){-20.0f, -180.0f}) < 5.0f)
-            continue;
+    // Anchor multi-rock karst outcrop clusters onto convex mountain spurs, summit shoulders,
+    // and foot-ledges instead of sprinkling isolated round pebbles on smooth open slopes.
+    static const Vector3 kKarstClusters[] = {
+        // (x, z, anchorRadius) — convex rocky ribs & summit buttresses around Núi Mắt Rồng
+        {-36.0f, -184.0f, 3.2f}, {-5.0f, -176.0f, 3.0f}, {-48.0f, -162.0f, 3.4f},
+        { 14.0f, -168.0f, 3.1f}, {-28.0f, -152.0f, 2.8f}, {  4.0f, -150.0f, 2.9f},
+        {-62.0f, -174.0f, 3.5f}, { 28.0f, -182.0f, 3.3f}, {-12.0f, -138.0f, 2.7f},
+        {-54.0f, -136.0f, 2.9f}, { 22.0f, -148.0f, 2.6f}, {-32.0f, -214.0f, 3.2f},
+        {  8.0f, -218.0f, 3.0f}, {-64.0f, -206.0f, 3.4f},
+    };
+    for (size_t i = 0; i < sizeof(kKarstClusters) / sizeof(kKarstClusters[0]); ++i) {
+        const uint32_t s = 6101u + (uint32_t)i * 73u;
+        const float x = kKarstClusters[i].x, z = kKarstClusters[i].y, r = kKarstClusters[i].z;
+        if (!MatRong_AllowRockSite(x, z, r, NULL)) continue;
         Vector3 p, n;
         SampleGroundSurfaceLamKinhMap(x, z, &p, &n);
-        const float r = 1.1f + 2.4f * UnitHash(s + 23u);
-        const float h = r * (0.55f + 0.35f * UnitHash(s + 31u));
-        MapProp_AddGroundedRock(&s_matRongRocks, p, r, h, 360.0f * UnitHash(s + 41u),
-                            (i % 3 == 0) ? MAP_ROCK_GRANITE : MAP_ROCK_BOULDER, LamKinhTerrainHeightCb, NULL);
+        MapRockItem anchor = {
+            .position = p,
+            .radiusScale = r,
+            .heightScale = r * (0.46f + 0.24f * UnitHash(s + 13u)),
+            .rotationDeg = 360.0f * UnitHash(s + 29u),
+            .archetype = (i % 2 == 0) ? MAP_ROCK_LIMESTONE : MAP_ROCK_SLATE,
+        };
+        MapProp_AddGroundedRockCluster(&s_matRongRocks, anchor, 5, r * 2.5f, s,
+                                       LamKinhTerrainHeightCb, MatRong_AllowRockSite, NULL);
     }
 }
 

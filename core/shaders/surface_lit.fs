@@ -110,6 +110,7 @@ uniform sampler2D staticShadowMap;
 uniform mat4      u_staticLightVP;
 uniform float     u_staticShadowEnabled;
 uniform float     u_staticShadowTexel;
+uniform int       u_gfxDebugView;
 
 out vec4 finalColor;
 
@@ -256,6 +257,8 @@ void main() {
         shadow *= texture(u_contactShadowTex, csUv).r;
     }
 
+    if (u_gfxDebugView == 17) albedo = vec3(0.5);
+
     vec3 color;
 
     // --- AAA Phase 3: Unified Stylized-Realism Wuxia PBR + Dynamic Sky IBL + Clustered Forward+ ---
@@ -279,7 +282,7 @@ void main() {
         mat.sssColor      = (length(u_sssColor) > 0.01) ? u_sssColor : vec3(1.0, 0.40, 0.20);
         mat.sssDistortion = (u_sssDistortion > 0.001) ? u_sssDistortion : 0.35;
         mat.stylizedWrap  = clamp(u_pbrWrap, 0.0, 0.65);
-        mat.rimStrength   = u_rimStrength;
+        mat.rimStrength   = u_rimStrength * 0.65;
         mat.rimPower      = max(u_rimPower * (1.0 - normalVar * 0.25), 1.0);
         mat.rimColor      = u_rimColor;
         mat.emissive      = u_emissiveColor;
@@ -301,18 +304,20 @@ void main() {
             }
         }
 
-        // Dynamic Sky IBL: L2 SH9 diffuse irradiance + prefiltered GGX specular cubemap
-        vec3 diffIrr = WuxiaPBR_EvalSH9(bentN, u_iblSH);
-        // Preserve artistic moonlit night floor from environment sky/ground hemisphere
+        // Dynamic Sky IBL: L2 SH9 diffuse irradiance + prefiltered GGX specular cubemap.
+        // Keep indirect fill restrained (~0.76x SH / 0.54x envFloor) while scaling direct sun
+        // radiance to compensate WUXIA_INV_PI inside WuxiaPBR_EvalDirect, so characters retain
+        // crisp sculptural sun-to-shadow form instead of looking flat and chalky in daylight.
+        vec3 diffIrr = WuxiaPBR_EvalSH9(bentN, u_iblSH) * 0.76;
         float hemi = N.y * 0.5 + 0.5;
         vec3 envFloor = mix(u_groundColor, u_skyColor, hemi);
-        diffIrr = max(diffIrr, envFloor * 0.78);
+        diffIrr = max(diffIrr, envFloor * 0.54);
 
         vec3 R = reflect(-V, N);
-        vec3 specEnv = textureLod(u_iblSpecCube, R, mat.roughness * 4.0).rgb;
+        vec3 specEnv = textureLod(u_iblSpecCube, R, mat.roughness * 4.0).rgb * 0.85;
 
         // 1. Direct sun radiance (multi-scatter GGX + Charlie sheen + clearcoat + SSS)
-        vec3 directSun = WuxiaPBR_EvalDirect(mat, V, L, u_sunColor * shadow, brdfDFG);
+        vec3 directSun = WuxiaPBR_EvalDirect(mat, V, L, u_sunColor * (2.35 * shadow), brdfDFG);
 
         // 2. Indirect IBL + Ambient-Only GTAO + Hi-Z SSR + Half-Res SSGI + Wuxia Hero Rim + Emissive
         vec3 ssrCol = vec3(0.0);
@@ -416,7 +421,7 @@ void main() {
         }
     }
 
-    if (u_fogEnabled > 0.5) {
+    if (u_fogEnabled > 0.5 && u_gfxDebugView != 17) {
         float dist = length(u_viewPos - fragWorldPos);
         float linearDistFactor = clamp((dist - u_fogStart) / max(u_fogEnd - u_fogStart, 0.001), 0.0, 1.0);
 
@@ -471,6 +476,14 @@ void main() {
         }
 
         color = mix(color, fogTone, f);
+    }
+
+    if (u_gfxDebugView != 0 && u_gfxDebugView != 17 && u_gfxDebugView != 16) {
+        if (u_gfxDebugView == 1) color = vec3(1.0);
+        else if (u_gfxDebugView == 2) color = albedo;
+        else if (u_gfxDebugView == 3) color = N * 0.5 + 0.5;
+        else if (u_gfxDebugView == 7) color = vec3(shadow);
+        else if (u_gfxDebugView == 9) color = vec3(1.0);
     }
 
     finalColor = vec4(color, alpha);

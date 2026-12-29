@@ -695,13 +695,13 @@ static void ShieldShell_DrawGroundPass(bool emissionPass)
 
 void VFX_ShieldShell_DrawRefraction(Camera3D cam)
 {
-    ShieldShell_InitShared();
-    if (s_shieldShader.shader.id == 0) return;
-
     bool anyActive = false;
     for (int i = 0; i < VFX_SHIELD_SHELL_MAX; ++i)
         if (s_shieldShells[i].active && s_shieldShells[i].level > 0.004f) { anyActive = true; break; }
     if (!anyActive) return;
+
+    ShieldShell_InitShared();
+    if (s_shieldShader.shader.id == 0) return;
 
     Vector3 forward = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
     Vector3 right   = Vector3Normalize(Vector3CrossProduct(forward, cam.up));

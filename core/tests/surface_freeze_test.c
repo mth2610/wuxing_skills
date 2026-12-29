@@ -1,7 +1,7 @@
 /* Headless Tier-2 test — Realistic Surface Freezing VFX (Radial & Path A -> B)
  * Verifies:
  *   1. surface_freeze.vs/.fs contract: VS_FinalOutput, VFX_ResolveBody,
- *      u_sceneTex refraction, u_iceNoise, sf_hexDendrite, zero GLSL 'f' suffixes,
+ *      u_sceneTex refraction, u_iceNoise, sf_frostPatterns, zero GLSL 'f' suffixes,
  *      and zero commented-out include directives.
  *   2. Radial circular freeze: terrain & water conformity (waterMask), baked
  *      arrival field grows outward from center to perimeter, macro fractures
@@ -58,6 +58,8 @@ static inline Vector3 Vector3Normalize(Vector3 v) {
 /* Headless stubs for raylib / engine APIs used by vc_surface_freeze.inl */
 static int g_snapshotRequests = 0;
 static int g_updateTexCalls = 0;
+static int g_noiseLoads = 0;
+static int g_fieldLoads = 0;
 
 static Shader ResourceManager_LoadShader(const char *vs, const char *fs) {
     (void)vs; (void)fs; return (Shader){ 0 };
@@ -69,6 +71,7 @@ static void BeginShaderMode(Shader s) { (void)s; }
 static void EndShaderMode(void) {}
 static unsigned int rlGetShaderIdDefault(void) { return 1; }
 static Texture2D LoadTextureFromImage(Image img) {
+    g_fieldLoads++;
     Texture2D t = { 0 };
     t.id = 42;
     t.width = img.width;
@@ -78,7 +81,11 @@ static Texture2D LoadTextureFromImage(Image img) {
     return t;
 }
 static Texture2D ResourceManager_LoadTextureVariant(const char *path, bool mip, int filter, int wrap) {
-    (void)path; (void)mip; (void)filter; (void)wrap;
+    g_noiseLoads++;
+    if (!mip || filter != TEXTURE_FILTER_TRILINEAR || wrap != TEXTURE_WRAP_REPEAT) return (Texture2D){0};
+    FILE *tile = fopen(path, "rb");
+    if (!tile) return (Texture2D){0};
+    fclose(tile);
     return (Texture2D){ .id = 43 };
 }
 static void SetTextureWrap(Texture2D t, int w) { (void)t; (void)w; }
@@ -163,6 +170,7 @@ typedef enum VFX_SurfaceFreezeStyle {
     VFX_SURFACE_FREEZE_STYLE_BLACK_ICE,
     VFX_SURFACE_FREEZE_STYLE_HOARFROST_RIME,
     VFX_SURFACE_FREEZE_STYLE_PERMAFROST_CRUST,
+    VFX_SURFACE_FREEZE_STYLE_SNOW_ICE,
     VFX_SURFACE_FREEZE_STYLE_COUNT
 } VFX_SurfaceFreezeStyle;
 
@@ -172,6 +180,7 @@ typedef enum VFX_SurfaceFreezePreset {
     VFX_SURFACE_FREEZE_PRESET_RADIAL_BLACK_ICE,
     VFX_SURFACE_FREEZE_PRESET_PATH_HOARFROST,
     VFX_SURFACE_FREEZE_PRESET_PERMAFROST_FIELD,
+    VFX_SURFACE_FREEZE_PRESET_SNOW_ICE,
     VFX_SURFACE_FREEZE_PRESET_COUNT
 } VFX_SurfaceFreezePreset;
 
@@ -289,6 +298,9 @@ int main(void) {
           "surface_freeze.fs implements multi-scale frost patterns, Snell refraction, and 3D depth projection");
     CHECK(!HasGlslFloatSuffix(buf), "surface_freeze.fs has no GLSL 'f' float suffixes");
     CHECK(!HasCommentedInclude(buf), "surface_freeze.fs has no commented #include");
+    SurfaceFreeze_EnsureGpuResources();
+    SurfaceFreeze_EnsureGpuResources();
+    CHECK(s_sfrzIceTex.id && g_noiseLoads == 1, "Prebaked repeating rime tile loads once");
 
     /* 2. Radial circular freeze: ground & water conformity + baked field invariants */
     VFX_SurfaceFreeze_KillAll();
@@ -308,7 +320,7 @@ int main(void) {
     SurfaceFreeze_EnsureFieldTex(radInst->fieldSlot);
     SurfaceFreeze_UploadFieldSlot(radInst);
     SurfaceFreeze_UploadFieldSlot(radInst);
-    CHECK(g_updateTexCalls == 1, "Prewarmed field uploads only once across repeated draws");
+    CHECK(g_fieldLoads == 1 && g_updateTexCalls == 1, "Prewarmed field uploads only once across repeated draws");
     CHECK(!radInst->fieldDirty, "Radial field upload clears dirty flag");
     unsigned char arrCenter = SampleBakedChannel(0.0f, 0.0f, radInst->halfU, radInst->halfV, 0);
     unsigned char arrMid    = SampleBakedChannel(1.5f, 0.0f, radInst->halfU, radInst->halfV, 0);
@@ -324,6 +336,13 @@ int main(void) {
         if (s_sfrzBakeRgba[i * 4 + 2] > 60) carvedCracks++;
     }
     CHECK(carvedCracks > 400, "Radial bake carves tapered brittle glass fractures into crack channel");
+    static unsigned char firstField[sizeof(s_sfrzBakeRgba)];
+    memcpy(firstField, s_sfrzBakeRgba, sizeof(firstField));
+    memset(s_sfrzBakeRgba, 0xff, sizeof(s_sfrzBakeRgba));
+    radInst->fieldDirty = true;
+    SurfaceFreeze_UploadFieldSlot(radInst);
+    CHECK(memcmp(firstField, s_sfrzBakeRgba, sizeof(firstField)) == 0,
+          "Every worker row and crack texel is deterministic after scratch reuse");
 
     /* Water surface conformity */
     g_stubHasWater = true;
@@ -373,11 +392,19 @@ int main(void) {
     for (int i = 0; i < 16; ++i) curveCfg.pathPoints[i] = (Vector3){(float)i,0,0};
     VFX_ComposeSurfaceFreeze(&curveCfg);
     CHECK(s_sfrzInstances[2].spineCount == 16, "Oversized paths stop at the public array capacity");
-    int uploads = g_updateTexCalls;
+    int uploads = g_updateTexCalls, loads = g_fieldLoads;
     SurfaceFreeze_UploadFieldSlot(&s_sfrzInstances[2]);
-    CHECK(s_sfrzFields[2].tex.id && g_updateTexCalls == uploads, "Cold slot receives a single initial upload");
+    CHECK(s_sfrzFields[2].tex.id && g_updateTexCalls == uploads && g_fieldLoads == loads + 1,
+          "Cold slot receives a single initial upload");
     for (int i = 0; i < VC_SF_FIELD_SLOTS; ++i) VFX_ComposeSurfaceFreeze(&curveCfg);
     CHECK(VC_SurfaceFreeze_GetActiveCount() == VC_SF_FIELD_SLOTS, "Evicted fields no longer remain active");
+    for (int i = 0; i < VC_SF_MAX_INSTANCES; ++i) {
+        const VC_SurfaceFreezeInstance *inst = &s_sfrzInstances[i];
+        if (inst->active) {
+            CHECK(inst->fieldSlot >= 0 && inst->fieldSlot < VC_SF_FIELD_SLOTS &&
+                  s_sfrzFields[inst->fieldSlot].ownerId == inst->id, "Overlapping casts keep distinct fields");
+        }
+    }
 
     /* 4. Lifecycle expiration */
     for (int step = 0; step < 400; step++) {
@@ -390,6 +417,25 @@ int main(void) {
     VFX_ParamDef params[32];
     int nParams = VFX_SurfaceFreeze_GetParams(&pCfg, params, 32);
     CHECK(nParams >= 12, "VFX_SurfaceFreeze_GetParams exposes full inspector suite");
+    CHECK(params[0].enumCount == VFX_SURFACE_FREEZE_PRESET_COUNT &&
+          !strcmp(params[0].enumNames[VFX_SURFACE_FREEZE_PRESET_SNOW_ICE], "SNOW ICE") &&
+          params[2].enumCount == VFX_SURFACE_FREEZE_STYLE_COUNT &&
+          !strcmp(params[2].enumNames[VFX_SURFACE_FREEZE_STYLE_SNOW_ICE], "SNOW ICE"),
+          "Snow Ice appears in both inspector selectors");
+    VFX_SurfaceFreeze_ApplyPreset(&pCfg, VFX_SURFACE_FREEZE_PRESET_SNOW_ICE);
+    CHECK(pCfg.mode == VFX_SURFACE_FREEZE_MODE_RADIAL &&
+          pCfg.style == VFX_SURFACE_FREEZE_STYLE_SNOW_ICE &&
+          pCfg.rimeFrostColor.r >= 245 && pCfg.glazeTintColor.r >= 200 &&
+          pCfg.glazeTintColor.b > pCfg.glazeTintColor.r, "White powder covers pale blue radial ice");
+    VFX_SurfaceFreeze_ApplyPreset(&pCfg, VFX_SURFACE_FREEZE_PRESET_PATH_FROST_TRAIL);
+    pCfg.pathPointCount = 3;
+    pCfg.pathPoints[1] = (Vector3){2.5f, 0.0f, 1.8f};
+    pCfg.linearSpread = true;
+    pCfg.spreadDuration = 0.32f;
+    VFX_SurfaceFreeze_ApplyStyle(&pCfg, VFX_SURFACE_FREEZE_STYLE_SNOW_ICE);
+    CHECK(pCfg.mode == VFX_SURFACE_FREEZE_MODE_PATH_AB && pCfg.pathPointCount == 3 &&
+          pCfg.pathPoints[1].z == 1.8f && pCfg.linearSpread && pCfg.spreadDuration == 0.32f &&
+          pCfg.style == VFX_SURFACE_FREEZE_STYLE_SNOW_ICE, "Snow Ice preserves curved skill paths and timing");
     for (int p = 0; p < VFX_SURFACE_FREEZE_PRESET_COUNT; p++) {
         VFX_SurfaceFreeze_ApplyPreset(&pCfg, (VFX_SurfaceFreezePreset)p);
         CHECK(VFX_SurfaceFreezePreset_Name((VFX_SurfaceFreezePreset)p) != NULL, "Preset name valid");

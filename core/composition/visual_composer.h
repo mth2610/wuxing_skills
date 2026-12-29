@@ -41,6 +41,7 @@
 #include "core/trails/trail_ribbon.h"
 #include "environment/volumetric/volumetric_gas.h"                 // Volumetric smoke/fire/energy simulation
 #include "core/liquid/liquid_motion.h"
+#include "core/composition/fire/surface_burn.h"
 #include "core/composition/common/vc_params.h"   // Universal VFX Parameter System
 
 // ── Per-frame drivers ───────────────────────────────────────────────────────
@@ -50,6 +51,7 @@
 void VFX_Compose_PrewarmCombat(void);
 // Borrowed shader handles for render-target pipeline prewarming. Getters never
 // allocate or draw and can return a zero handle before VFX_Compose_PrewarmCombat.
+Shader VFX_Compose_GetSurfaceBurnShader(void);
 Shader VFX_Compose_GetSurfaceFreezeShader(void);
 Shader VFX_Compose_GetEarthCrackFieldShader(void);
 Shader VFX_Compose_GetEarthCrackParticleShader(void);
@@ -1159,6 +1161,7 @@ typedef enum VFX_SurfaceFreezeStyle {
     VFX_SURFACE_FREEZE_STYLE_BLACK_ICE,         // Thick dark glassy lake ice, deep parallax cracks, sparse frost
     VFX_SURFACE_FREEZE_STYLE_HOARFROST_RIME,    // Feathered crystalline winter hoarfrost & matte rime crust
     VFX_SURFACE_FREEZE_STYLE_PERMAFROST_CRUST,  // Heavy compacted glacier crust with raised frost ridges
+    VFX_SURFACE_FREEZE_STYLE_SNOW_ICE,
     VFX_SURFACE_FREEZE_STYLE_COUNT
 } VFX_SurfaceFreezeStyle;
 
@@ -1168,6 +1171,7 @@ typedef enum VFX_SurfaceFreezePreset {
     VFX_SURFACE_FREEZE_PRESET_RADIAL_BLACK_ICE,
     VFX_SURFACE_FREEZE_PRESET_PATH_HOARFROST,
     VFX_SURFACE_FREEZE_PRESET_PERMAFROST_FIELD,
+    VFX_SURFACE_FREEZE_PRESET_SNOW_ICE,
     VFX_SURFACE_FREEZE_PRESET_COUNT
 } VFX_SurfaceFreezePreset;
 

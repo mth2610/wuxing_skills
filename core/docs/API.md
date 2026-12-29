@@ -978,9 +978,27 @@ _Inline helpers / macros only — see header._
 ```
 **Structs** (fields in header): PMTubeConfig, PMTubeMesh, PMDropletConfig, PMDropletMesh, PMCapsuleConfig, PMCapsuleMesh, WavePlaneConfig, WavePlaneMeshData, ShockwaveMeshConfig, ShockwaveMeshData, CurlingWaveConfig, CurlingWaveMeshData, RockMeshData, ShardClusterConfig, ShardClusterMeshData, VortexFunnelConfig, VortexFunnelMeshData, FissureMeshData, MeshDisplacementParams, CrystalDesc, CrystalClusterMeshData, PMRmfTubeConfig, PMRmfTubeMesh
 
+### `core/composition/fire/surface_burn.h`
+```c
+  VFX_SurfaceBurnConfig VFX_SurfaceBurn_DefaultConfig(void);
+  VFX_SurfaceBurnConfig *VFX_SurfaceBurn_GetLiveConfig(void);
+  const char *VFX_SurfaceBurnMode_Name(VFX_SurfaceBurnMode mode);
+  int VFX_SurfaceBurn_GetParams(VFX_SurfaceBurnConfig *cfg, VFX_ParamDef *out, int max);
+  int VFX_ComposeSurfaceBurn(const VFX_SurfaceBurnConfig *cfg);
+  int VFX_ComposeSurfaceBurnRadial(Vector3 center, float radius, const VFX_SurfaceBurnConfig *cfg);
+  int VFX_ComposeSurfaceBurnPath(Vector3 a, Vector3 b, float halfWidth, const VFX_SurfaceBurnConfig *cfg);
+  void VFX_KillSurfaceBurn(int handle);
+  void VFX_SurfaceBurn_KillAll(void);
+  int VC_SurfaceBurn_GetActiveCount(void);
+  void VC_SurfaceBurn_Update(float dt);
+```
+**Structs** (fields in header): VFX_SurfaceBurnConfig
+
 ### `core/composition/visual_composer.h`
 ```c
   void VFX_Compose_PrewarmCombat(void);
+  Shader VFX_Compose_GetSurfaceBurnShader(void);
+  Shader VFX_Compose_GetSurfaceFreezeShader(void);
   Shader VFX_Compose_GetEarthCrackFieldShader(void);
   Shader VFX_Compose_GetEarthCrackParticleShader(void);
   Shader VFX_Compose_GetEarthFractureShader(void);

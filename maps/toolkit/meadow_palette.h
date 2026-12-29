@@ -21,10 +21,10 @@
  * Colour-space note: this file passes the values through unchanged. Whether they are read as
  * linear or display-referred is decided by the consuming shader, not here.
  */
-#define MEADOW_PALETTE_DEEP_MOSS 0.118f, 0.205f, 0.068f
-#define MEADOW_PALETTE_LUSH_CLOVER 0.188f, 0.268f, 0.088f
-#define MEADOW_PALETTE_SUNLIT_GOLD 0.280f, 0.318f, 0.106f
-#define MEADOW_PALETTE_DRY_CREST 0.365f, 0.338f, 0.128f
+#define MEADOW_PALETTE_DEEP_MOSS 0.132f, 0.205f, 0.088f
+#define MEADOW_PALETTE_LUSH_CLOVER 0.195f, 0.264f, 0.104f
+#define MEADOW_PALETTE_SUNLIT_GOLD 0.272f, 0.312f, 0.118f
+#define MEADOW_PALETTE_DRY_CREST 0.340f, 0.318f, 0.136f
 #define MEADOW_PALETTE_CLOVER_EDGE0 0.14f
 #define MEADOW_PALETTE_CLOVER_EDGE1 0.42f
 #define MEADOW_PALETTE_GOLD_EDGE0 0.36f

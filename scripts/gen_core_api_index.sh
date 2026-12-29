@@ -40,6 +40,7 @@ HEADERS=(
   core/debug_draw.h core/motion_controller.h core/status_vfx.h core/afterimage.h core/vfx_model/vfx_model.h
   core/surface_material.h core/gfx_quality.h core/gfx_settings.h
   core/material/material_system.h core/geometry/procedural_mesh_utils.h
+  core/composition/fire/surface_burn.h
   core/composition/visual_composer.h core/composition/vc_emission.h core/composition/vfx_sequence.h core/presets/vfx_presets.h core/utils_math.h
 )
 

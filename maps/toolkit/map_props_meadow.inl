@@ -403,6 +403,10 @@ typedef struct
     float flowX;
     float flowZ;
     float clumpHashVal;
+    float growthStage;    // Correlated per meso-patch: 0 = young tender shoots, 0.5 = mature, 1 = aged/dry-tipped
+    float clumpWidthMul;  // Correlated per clump width diversity
+    float clumpCurveMul;  // Correlated per clump curvature & arch droop diversity
+    float clumpLeanMul;   // Correlated per clump rest-lean amplitude
     int archetype;
     float habit;
     float stretchBase;
@@ -585,22 +589,55 @@ static void Nature_PrepareClumpContext(const MapMeadowPlacement *clump, MapMeado
                               ? ctx->tierSpec.rootTint : style.rootColor;
     const Color effTip = (ctx->grassTier != MAP_GRASS_TIER_AUTO && ctx->tierSpec.tipTint.a > 0)
                              ? ctx->tierSpec.tipTint : style.tipColor;
-    // Meso-clump (~1.8m cell) correlated tone so neighboring tufts share cohesive coloration
-    // instead of high-frequency per-tuft salt-and-pepper contrast.
+    // Meso-clump (~1.8 m cell) correlated botanical traits: growth stage, width, curvature,
+    // rest direction, and tip hue vary together per clump/patch while keeping wind coherent.
     const float mfx = floorf(clump->position.x * 0.55f);
     const float mfz = floorf(clump->position.z * 0.55f);
     const uint32_t mhx = (isfinite(mfx) && (double)mfx >= INT32_MIN && (double)mfx <= INT32_MAX)
         ? (uint32_t)(int32_t)mfx : 0u;
     const uint32_t mhz = (isfinite(mfz) && (double)mfz >= INT32_MIN && (double)mfz <= INT32_MAX)
         ? (uint32_t)(int32_t)mfz : 0u;
-    const float mesoTone = Nature_Hash01((unsigned int)((mhx * 73856093u) ^ (mhz * 19349663u) ^ 0x517CC1B7u));
-    const float baseTone = 0.97f + ctx->colorField * 0.055f + (mesoTone - 0.5f) * 0.07f + (ctx->clumpHashVal - 0.5f) * 0.03f;
+    const unsigned int mesoSeed = (unsigned int)((mhx * 73856093u) ^ (mhz * 19349663u) ^ 0x517CC1B7u);
+    const float mesoTone  = Nature_Hash01(mesoSeed);
+    const float mesoStage = Nature_Hash01(mesoSeed ^ 0x9E3779B9u);
+    const float mesoForm  = Nature_Hash01(mesoSeed ^ 0x243F6A88u);
+    const float mesoDir   = Nature_Hash01(mesoSeed ^ 0xB7E15162u);
+
+    // Blend meso-patch rest direction with per-clump yaw so neighboring clumps share organic drift
+    // instead of looking identical or chaotically scrambled.
+    const float mesoAngle = mesoDir * (2.0f * PI);
+    float mFlowZ, mFlowX;
+    Nature_FastSinCos(mesoAngle, &mFlowZ, &mFlowX);
+    {
+        const float mixX = ctx->flowX * 0.62f + mFlowX * 0.38f;
+        const float mixZ = ctx->flowZ * 0.62f + mFlowZ * 0.38f;
+        const float l2 = mixX * mixX + mixZ * mixZ;
+        if (l2 > 1e-4f) {
+            const float inv = Nature_FastInvSqrt(l2);
+            ctx->flowX = mixX * inv;
+            ctx->flowZ = mixZ * inv;
+        }
+    }
+
+    ctx->growthStage   = fminf(fmaxf(mesoStage * 0.70f + ctx->clumpHashVal * 0.30f, 0.0f), 1.0f);
+    ctx->clumpWidthMul = 0.84f + 0.34f * (mesoForm * 0.65f + ctx->clumpHashVal * 0.35f);
+    ctx->clumpCurveMul = 0.66f + 0.72f * (mesoStage * 0.55f + (1.0f - mesoForm) * 0.45f);
+    ctx->clumpLeanMul  = 0.76f + 0.48f * (mesoForm * 0.50f + ctx->clumpHashVal * 0.50f);
+
+    const float baseTone = 0.94f + ctx->colorField * 0.065f + (mesoTone - 0.5f) * 0.11f + (ctx->clumpHashVal - 0.5f) * 0.04f;
+    // Growth-stage palette correlation: young (#829E45 brighter olive) -> mature (#526E32 deeper sage)
+    // -> sun-cured mature (warmer dry olive-tan tips).
+    const float youngW = fmaxf(0.0f, 1.0f - ctx->growthStage * 2.2f);
+    const float curedW = fmaxf(0.0f, (ctx->growthStage - 0.60f) * 2.5f);
+    const float tipRMul = 0.95f + 0.10f * youngW + 0.13f * curedW;
+    const float tipGMul = 0.97f + 0.08f * youngW - 0.03f * curedW;
+    const float tipBMul = 0.96f - 0.05f * youngW - 0.06f * curedW;
     ctx->baseRootR = (int)(effRoot.r * baseTone * 1.02f + 2.0f);
-    ctx->baseRootG = (int)(effRoot.g * baseTone * 1.03f + 4.0f);
-    ctx->baseRootB = (int)(effRoot.b * baseTone * 1.01f + 2.0f);
-    ctx->baseTipR = (int)(effTip.r * baseTone * 0.96f);
-    ctx->baseTipG = (int)(effTip.g * baseTone * 0.99f);
-    ctx->baseTipB = (int)(effTip.b * baseTone * 0.96f);
+    ctx->baseRootG = (int)(effRoot.g * baseTone * 1.02f + 3.0f);
+    ctx->baseRootB = (int)(effRoot.b * baseTone * 1.02f + 2.0f);
+    ctx->baseTipR = (int)(effTip.r * baseTone * tipRMul);
+    ctx->baseTipG = (int)(effTip.g * baseTone * tipGMul);
+    ctx->baseTipB = (int)(effTip.b * baseTone * tipBMul);
 
     if (!ctx->isReed && !ctx->isPampas && !ctx->biomeForm && ctx->botanical > 0.0f)
         ctx->canopy = MeadowCanopyColor(MeadowHabitat(clump->position.x, clump->position.z));
@@ -934,16 +971,16 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
         float collarScale = (ctx->biomeForm == 1) ? 0.52f : 1.0f;
         if (isTiered)
             collarScale *= ctx->tierSpec.collarScale;
-        const float collarRadius = clump->radius * (0.15f + 0.44f * sqrtf(diskFrac)) * (0.86f + 0.28f * bHash3) * collarScale;
+        const float collarRadius = clump->radius * (0.20f + 0.58f * sqrtf(diskFrac)) * (0.86f + 0.28f * bHash3) * collarScale;
         const float bx = clump->position.x + radX * collarRadius;
         const float bz = clump->position.z + radZ * collarRadius;
 
-        // Organic botanical rosette spread (66-76% radial fountain + 24-34% gentle flow cohesion)
-        // so clumps blossom naturally instead of looking uniformly combed flat.
-        float flowBias = (archetype == 0) ? (0.24f + 0.08f * (1.0f - diskFrac))
-                                          : (0.28f + 0.08f * (1.0f - diskFrac));
+        // Organic botanical rosette spread (76-88% 360-deg radial fountain + 12-24% gentle flow cohesion)
+        // so clumps blossom naturally from high camera angles instead of combing into parallel hatches.
+        float flowBias = (archetype == 0) ? (0.16f + 0.06f * (1.0f - diskFrac))
+                                          : (0.20f + 0.06f * (1.0f - diskFrac));
         if (isTiered)
-            flowBias = fminf(0.68f, fmaxf(0.08f, (0.28f + 0.08f * (1.0f - diskFrac)) * ctx->tierSpec.flowBiasScale));
+            flowBias = fminf(0.52f, fmaxf(0.06f, (0.22f + 0.06f * (1.0f - diskFrac)) * ctx->tierSpec.flowBiasScale));
         if (ctx->biomeForm == 1)
             flowBias *= 0.42f; // Xeric tussocks splay radially like spiny cushions
         else if (ctx->biomeForm == 2)
@@ -1020,10 +1057,11 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
         float bladeMul = (lowMul + (highMul - lowMul) * tierNorm) * (0.94f + 0.12f * bHash3);
         height = clumpBase * bladeMul;
 
-        // Graceful cantilevered posture stratified by tier:
-        // upright basal & mid shoots hold lush depth while hero spires arch in silky fountains.
-        float leanFactor = 0.44f - 0.14f * tierNorm + 0.14f * bHash;
-        float droopFactor = 0.07f + 0.11f * tierNorm + 0.06f * bHash3;
+        // Graceful cantilevered posture stratified by tier + correlated per-clump curvature & lean:
+        // outer rosette blades arch broadly outward (35-55 deg) for lush overhead coverage while
+        // inner hero spires rise tall and slender for crisp horizon silhouettes.
+        float leanFactor = (0.64f - 0.18f * tierNorm + 0.18f * bHash) * ctx->clumpLeanMul;
+        float droopFactor = (0.14f + 0.16f * tierNorm + 0.09f * bHash3) * ctx->clumpCurveMul;
         if (isTiered)
         {
             leanFactor *= ctx->tierSpec.leanScale;
@@ -1069,7 +1107,7 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
                                     : (ctx->biomeForm == 3) ? 0.95f
                                                             : 1.0f;
         float baseWidth = (minW + (maxW - minW) * (0.14f + 0.86f * sqrtf(hFrac))) *
-                          styleScale * biomeWidthMul * (0.91f + 0.18f * bHash3);
+                          styleScale * biomeWidthMul * ctx->clumpWidthMul * (0.88f + 0.24f * bHash3);
         // Preserve botanical aspect proportions per tier before floor clamp:
         // short creeping turf has broader leaves (~7.5:1), medium (~15:1), tall ribbons (~22:1).
         float invMinAspect = 1.0f / 16.0f;

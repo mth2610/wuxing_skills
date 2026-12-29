@@ -158,58 +158,58 @@ static const Vector2 kBroadleafPosition[] = {
 // Phase order matches story time: dawn, morning, noon, afternoon, dusk, night, midnight.
 static const MapLightingPhase kLightingPhases[7] = {
     {
-        .sky = {166, 184, 194, 255}, .propTint = {222, 224, 214, 255},
-        .ambient = {118, 138, 168, 255}, .sun = {255, 206, 146, 255},
-        .sunDirection = {0.80f, -0.31f, -0.52f}, .direct = 1.20f,
+        .sky = {166, 184, 194, 255}, .propTint = {216, 214, 206, 255},
+        .ambient = {90, 106, 130, 255}, .sun = {255, 208, 152, 255},
+        .sunDirection = {0.80f, -0.31f, -0.52f}, .direct = 1.26f,
         .fogNear = 52.0f, .fogFar = 190.0f, .fogDensity = 0.0085f, .fogCoverage = 0.50f,
-        .post = {.enabled = true, .exposure = 1.06f, .contrast = 1.03f, .saturation = 1.04f,
-                 .bloomIntensity = 0.26f, .bloomThreshold = 1.08f, .bloomKnee = 0.40f, .bloomScatter = 0.62f,
-                 .hueRestore = 0.22f, .highlightProtection = 0.46f, .gtaoStrength = 0.34f,
-                 .shadowTint = {0.92f, 0.96f, 1.08f}, .highlightTint = {1.08f, 1.00f, 0.88f}, .gtaoTint = {0.72f, 0.76f, 0.66f}},
+        .post = {.enabled = true, .exposure = 1.02f, .contrast = 1.04f, .saturation = 0.98f,
+                 .bloomIntensity = 0.24f, .bloomThreshold = 1.08f, .bloomKnee = 0.40f, .bloomScatter = 0.62f,
+                 .hueRestore = 0.20f, .highlightProtection = 0.40f, .gtaoStrength = 0.42f,
+                 .shadowTint = {0.91f, 0.95f, 1.07f}, .highlightTint = {1.06f, 1.00f, 0.90f}, .gtaoTint = {0.64f, 0.68f, 0.60f}},
         .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 1.15f, .cloud = 0.36f, .mist = 1.35f,
     },
     {
-        .sky = {164, 196, 214, 255}, .propTint = {252, 246, 224, 255},
-        .ambient = {132, 152, 176, 255}, .sun = {255, 236, 196, 255},
-        .sunDirection = {0.74f, -0.46f, -0.49f}, .direct = 1.28f,
+        .sky = {164, 196, 214, 255}, .propTint = {234, 230, 220, 255},
+        .ambient = {96, 114, 136, 255}, .sun = {255, 240, 208, 255},
+        .sunDirection = {0.74f, -0.46f, -0.49f}, .direct = 1.34f,
         .fogNear = 72.0f, .fogFar = 225.0f, .fogDensity = 0.0054f, .fogCoverage = 0.42f,
-        .post = {.enabled = true, .exposure = 1.04f, .contrast = 1.04f, .saturation = 1.06f,
-                 .bloomIntensity = 0.21f, .bloomThreshold = 1.15f, .bloomKnee = 0.38f, .bloomScatter = 0.58f,
-                 .hueRestore = 0.19f, .highlightProtection = 0.54f, .gtaoStrength = 0.34f,
-                 .shadowTint = {0.93f, 0.97f, 1.06f}, .highlightTint = {1.05f, 1.01f, 0.92f}, .gtaoTint = {0.74f, 0.78f, 0.68f}},
+        .post = {.enabled = true, .exposure = 1.00f, .contrast = 1.05f, .saturation = 0.98f,
+                 .bloomIntensity = 0.19f, .bloomThreshold = 1.16f, .bloomKnee = 0.38f, .bloomScatter = 0.58f,
+                 .hueRestore = 0.18f, .highlightProtection = 0.42f, .gtaoStrength = 0.42f,
+                 .shadowTint = {0.92f, 0.96f, 1.05f}, .highlightTint = {1.03f, 1.00f, 0.94f}, .gtaoTint = {0.64f, 0.68f, 0.60f}},
         .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.85f, .cloud = 0.40f, .mist = 0.85f,
     },
     {
-        .sky = {168, 204, 224, 255}, .propTint = {255, 255, 246, 255},
-        .ambient = {128, 150, 172, 255}, .sun = {255, 250, 226, 255},
-        .sunDirection = {0.17f, -0.98f, -0.10f}, .direct = 1.42f,
+        .sky = {168, 204, 224, 255}, .propTint = {242, 240, 234, 255},
+        .ambient = {94, 112, 134, 255}, .sun = {255, 250, 230, 255},
+        .sunDirection = {0.17f, -0.98f, -0.10f}, .direct = 1.46f,
         .fogNear = 88.0f, .fogFar = 260.0f, .fogDensity = 0.0044f, .fogCoverage = 0.35f,
-        .post = {.enabled = true, .exposure = 1.02f, .contrast = 1.03f, .saturation = 1.04f,
-                 .bloomIntensity = 0.18f, .bloomThreshold = 1.20f, .bloomKnee = 0.35f, .bloomScatter = 0.52f,
-                 .hueRestore = 0.18f, .highlightProtection = 0.60f, .gtaoStrength = 0.32f,
-                 .shadowTint = {0.93f, 0.98f, 1.05f}, .highlightTint = {1.04f, 1.01f, 0.94f}, .gtaoTint = {0.74f, 0.78f, 0.68f}},
+        .post = {.enabled = true, .exposure = 0.98f, .contrast = 1.05f, .saturation = 0.96f,
+                 .bloomIntensity = 0.16f, .bloomThreshold = 1.22f, .bloomKnee = 0.35f, .bloomScatter = 0.52f,
+                 .hueRestore = 0.16f, .highlightProtection = 0.46f, .gtaoStrength = 0.40f,
+                 .shadowTint = {0.92f, 0.97f, 1.04f}, .highlightTint = {1.02f, 1.00f, 0.95f}, .gtaoTint = {0.64f, 0.68f, 0.60f}},
         .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.48f, .cloud = 0.42f, .mist = 0.48f,
     },
     {
-        .sky = {160, 190, 204, 255}, .propTint = {254, 238, 204, 255},
-        .ambient = {122, 140, 164, 255}, .sun = {255, 218, 158, 255},
-        .sunDirection = {-0.52f, -0.70f, 0.30f}, .direct = 1.34f,
+        .sky = {160, 190, 204, 255}, .propTint = {238, 228, 210, 255},
+        .ambient = {90, 104, 126, 255}, .sun = {255, 222, 168, 255},
+        .sunDirection = {-0.52f, -0.70f, 0.30f}, .direct = 1.38f,
         .fogNear = 72.0f, .fogFar = 225.0f, .fogDensity = 0.0058f, .fogCoverage = 0.44f,
-        .post = {.enabled = true, .exposure = 1.05f, .contrast = 1.04f, .saturation = 1.05f,
-                 .bloomIntensity = 0.24f, .bloomThreshold = 1.12f, .bloomKnee = 0.38f, .bloomScatter = 0.58f,
-                 .hueRestore = 0.21f, .highlightProtection = 0.50f, .gtaoStrength = 0.34f,
-                 .shadowTint = {0.91f, 0.96f, 1.08f}, .highlightTint = {1.07f, 1.01f, 0.89f}, .gtaoTint = {0.72f, 0.76f, 0.65f}},
+        .post = {.enabled = true, .exposure = 1.01f, .contrast = 1.05f, .saturation = 0.98f,
+                 .bloomIntensity = 0.22f, .bloomThreshold = 1.14f, .bloomKnee = 0.38f, .bloomScatter = 0.58f,
+                 .hueRestore = 0.19f, .highlightProtection = 0.42f, .gtaoStrength = 0.42f,
+                 .shadowTint = {0.90f, 0.95f, 1.07f}, .highlightTint = {1.05f, 1.00f, 0.90f}, .gtaoTint = {0.64f, 0.68f, 0.59f}},
         .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.85f, .cloud = 0.40f, .mist = 0.75f,
     },
     {
-        .sky = {168, 134, 138, 255}, .propTint = {246, 192, 152, 255},
-        .ambient = {110, 118, 150, 255}, .sun = {255, 160, 88, 255},
-        .sunDirection = {-0.80f, -0.27f, 0.49f}, .direct = 1.18f,
+        .sky = {168, 134, 138, 255}, .propTint = {236, 188, 152, 255},
+        .ambient = {86, 94, 122, 255}, .sun = {255, 162, 92, 255},
+        .sunDirection = {-0.80f, -0.27f, 0.49f}, .direct = 1.24f,
         .fogNear = 52.0f, .fogFar = 195.0f, .fogDensity = 0.0125f, .fogCoverage = 0.54f,
-        .post = {.enabled = true, .exposure = 1.08f, .contrast = 1.04f, .saturation = 1.03f,
-                 .bloomIntensity = 0.30f, .bloomThreshold = 1.02f, .bloomKnee = 0.42f, .bloomScatter = 0.64f,
-                 .hueRestore = 0.26f, .highlightProtection = 0.46f, .gtaoStrength = 0.34f,
-                 .shadowTint = {0.88f, 0.93f, 1.12f}, .highlightTint = {1.10f, 0.98f, 0.82f}, .gtaoTint = {0.68f, 0.70f, 0.74f}},
+        .post = {.enabled = true, .exposure = 1.05f, .contrast = 1.05f, .saturation = 0.98f,
+                 .bloomIntensity = 0.28f, .bloomThreshold = 1.04f, .bloomKnee = 0.42f, .bloomScatter = 0.64f,
+                 .hueRestore = 0.24f, .highlightProtection = 0.40f, .gtaoStrength = 0.42f,
+                 .shadowTint = {0.88f, 0.93f, 1.10f}, .highlightTint = {1.08f, 0.98f, 0.84f}, .gtaoTint = {0.62f, 0.64f, 0.68f}},
         .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 1.18f, .cloud = 0.34f, .mist = 1.18f,
     },
     {
@@ -252,17 +252,17 @@ static const MapSurfaceTerrainParams kBaiDauTerrainParams = {
     .streamRange = {-71.0f, -58.0f, -17.0f, -12.0f},
     // paddyRect/paddyGrid/paddyGridNS are filled from kRiceLayout at draw time.
     .clayGradient = {34.0f, 88.0f, 0.0f, 0.0f},
-    .clayColorA = {0.63f, 0.52f, 0.385f},
-    .clayColorB = {0.59f, 0.40f, 0.30f},
+    .clayColorA = {0.56f, 0.46f, 0.34f},
+    .clayColorB = {0.52f, 0.38f, 0.28f},
 };
 
-static const Color kWood = {93, 65, 49, 255};
-static const Color kWoodCut = {141, 106, 72, 255};
-static const Color kWattle = {153, 126, 86, 255};
-static const Color kTile = {125, 65, 46, 255};
-static const Color kThatch = {118, 115, 71, 255};
-static const Color kStone = {107, 111, 97, 255};
-static const Color kBamboo = {108, 128, 63, 255};
+static const Color kWood = {98, 70, 47, 255};
+static const Color kWoodCut = {134, 100, 68, 255};
+static const Color kWattle = {166, 144, 112, 255};
+static const Color kTile = {120, 66, 48, 255};
+static const Color kThatch = {160, 134, 88, 255};
+static const Color kStone = {108, 112, 100, 255};
+static const Color kBamboo = {114, 114, 76, 255};
 static const Color kLantern = {225, 153, 74, 255};
 
 static Model s_terrain;
@@ -743,11 +743,12 @@ static Color RegionColor(float x, float y, float z, Vector3 normal)
     const float grain = Clamp(0.50f + 0.17f * sinf(x * 0.044f + z * 0.023f)
                            + 0.16f * cosf(z * 0.046f - x * 0.033f)
                            + 0.12f * sinf(x * 0.014f + z * 0.012f), 0.0f, 1.0f);
-    const float upland = Smooth(34.0f, 125.0f, y);
-    const float scree = fmaxf(Smooth(170.0f, 390.0f, y), (1.0f - Smooth(0.63f, 0.81f, normal.y)) * 0.72f);
-    Color color = ColorLerp((Color){78, 100, 69, 255}, (Color){116, 129, 81, 255}, grain);
-    color = ColorLerp(color, ColorLerp((Color){47, 82, 62, 255}, (Color){76, 102, 73, 255}, grain), upland * 0.78f);
-    color = ColorLerp(color, ColorLerp((Color){99, 101, 91, 255}, (Color){142, 132, 106, 255}, grain), scree * 0.68f);
+    const float upland = Smooth(26.0f, 115.0f, y);
+    const float scree = fmaxf(Smooth(160.0f, 360.0f, y), (1.0f - Smooth(0.66f, 0.86f, normal.y)) * 0.82f);
+    // Cool sage-slate mountain base (#778B83 family) instead of yellow-grey hill wash
+    Color color = ColorLerp((Color){68, 92, 68, 255}, (Color){96, 112, 82, 255}, grain);
+    color = ColorLerp(color, ColorLerp((Color){54, 82, 72, 255}, (Color){88, 108, 98, 255}, grain), upland * 0.82f);
+    color = ColorLerp(color, ColorLerp((Color){88, 96, 92, 255}, (Color){124, 124, 114, 255}, grain), scree * 0.74f);
     const float canopy = fmaxf(ValleyWoodland(x, z) * Smooth(-0.9f, 2.4f, y), RoadWoodland(x, z)) * Smooth(0.65f, 0.88f, normal.y);
     const Color forestFloor = ColorLerp((Color){49, 74, 49, 255}, (Color){79, 98, 61, 255}, grain);
     color = ColorLerp(color, forestFloor, canopy * 0.74f);
@@ -1014,7 +1015,7 @@ static void AddForestTree(MapTreePlacement *trees, int *count, float x, float z,
     if (fabsf(x + 20.0f) < 10.0f && z > -231.0f && z < -161.0f) return;
     Vector3 ground, normal;
     SampleGroundSurfaceLamKinhMap(x, z, &ground, &normal);
-    if (ground.y < -6.5f || (authored && ground.y < WATER_Y) || normal.y < 0.70f ||
+    if (ground.y < -6.5f || (authored && ground.y < WATER_Y) || normal.y < 0.52f ||
         MapWorldStream_IsFoliageExcluded(&s_worldStream, x, z) ||
         MapZoneData_IsFoliageExcluded(&s_baiDauPatchData, x, z) ||
         OnApproach(x, z, 9.0f) || GetWaterInfoLamKinhMap(x, z, NULL, NULL)) return;
@@ -1053,18 +1054,40 @@ static bool InValleyWoodlandGrid(float x, float z)
 
 static void AddValleyWoodland(MapTreePlacement *trees, int *count)
 {
-    // One jittered candidate per cell avoids regular rows and overlapping
-    // trunks. The woodland mask creates clearings within the same budget.
+    // Drive mountain & foothill tree placement from shared terrain masks (elevation, slope,
+    // curvature/concavity, and gully flow accumulation) so trees climb up moist gullies onto
+    // mountain mid-slopes while steep convex limestone spurs stay exposed and ridge crests
+    // break into natural asymmetric groves instead of a uniform ring.
     const int begin = *count;
-    const float spacing = 8.5f;
-    for (int row = 0; row < 48; ++row) {
-        for (int col = 0; col < 84; ++col) {
+    const float spacing = 7.6f;
+    for (int row = 0; row < 54; ++row) {
+        for (int col = 0; col < 95; ++col) {
             const uint32_t seed = (uint32_t)(row * 487 + col * 13 + 32171);
             const float x = -395.0f + spacing * (col + 0.14f + 0.72f * UnitHash(seed + 11u));
             const float z = -310.0f + spacing * (row + 0.14f + 0.72f * UnitHash(seed + 147u));
             if (InsideVillageTerrain(x, z)) continue;
             const float woodland = ValleyWoodland(x, z);
-            if (woodland < 0.13f || UnitHash(seed + 347u) > woodland * 0.91f) continue;
+            if (woodland < 0.13f) continue;
+            Vector3 gPos, gN;
+            SampleGroundSurfaceLamKinhMap(x, z, &gPos, &gN);
+            const float yc = gPos.y;
+            // Tight local concavity (4.5 m) plus shared drainage-gully flow mask so dome-scale
+            // negative curvature does not wipe out mid-slope gully vegetation.
+            const float avgN = 0.25f * (BlendedHeight(x + 4.5f, z) + BlendedHeight(x - 4.5f, z) +
+                                        BlendedHeight(x, z + 4.5f) + BlendedHeight(x, z - 4.5f));
+            const float localConc = Clamp((avgN - yc) * 0.65f + 0.56f, 0.0f, 1.0f);
+            const float fx = 0.82f * x - 0.57f * z, fz = 0.57f * x + 0.82f * z;
+            const float gullyFlow = 1.0f - fabsf(sinf(fx * 0.068f + 1.2f * cosf(fz * 0.036f)) *
+                                                 cosf(fz * 0.048f - 0.9f * sinf(fx * 0.031f)));
+            const float moisture = Clamp(localConc * 0.55f + Smooth(0.28f, 0.82f, gullyFlow) * 0.55f, 0.0f, 1.0f);
+            // Steep dry convex spurs stay exposed weathered karst; moist gullies carry woodland up the flank
+            const float steepRock = (1.0f - Smooth(0.50f, 0.78f, gN.y)) * (1.0f - Smooth(0.42f, 0.72f, moisture));
+            // Break up even summit ridge halos using coarse organic grove clustering
+            const float ridgeBand = Smooth(31.0f, 43.0f, yc);
+            const float ridgeCluster = Smooth(0.24f, 0.80f, 0.5f + 0.5f * sinf(x * 0.072f + z * 0.048f + 0.8f * cosf(x * 0.037f)));
+            const float ridgeMod = Lerp(1.0f, 0.16f + 0.84f * ridgeCluster, ridgeBand);
+            const float acceptProb = Clamp(woodland * (0.42f + 0.96f * moisture) * (1.0f - 0.78f * steepRock) * ridgeMod, 0.0f, 0.96f);
+            if (UnitHash(seed + 347u) > acceptProb) continue;
             AddForestTree(trees, count, x, z, seed, false, woodland);
         }
     }
@@ -1300,9 +1323,9 @@ static void Box(float x, float y, float z, float w, float h, float d, Color colo
 {
     const int tex = TexForColor(color);
     if (tex >= 0 && VillageTexObj((VillageTex)tex).id != 0) {
-        const Color base = tex == TEX_WALL ? (Color){235, 226, 211, 255}
-                         : ColorIsEqual(color, kWoodCut) ? (Color){206, 181, 149, 255}
-                         : (Color){153, 124, 100, 255};
+        const Color base = tex == TEX_WALL ? (Color){186, 180, 172, 255}
+                         : ColorIsEqual(color, kWoodCut) ? (Color){184, 158, 128, 255}
+                         : (Color){142, 112, 88, 255};
         VillageKit_DrawTexBox((VillageTex)tex, x, y, z, w, h, d, PhaseColor(base));
         return;
     }
@@ -1682,8 +1705,8 @@ static void DrawTrainingYardProps(void)
 {
     const float x = 22.6f, y = YARD_Y, z = -8.0f;
     const int sides = 16;
-    const Color straw = PhaseColor(VillageTexObj(TEX_THATCH).id ? (Color){239, 225, 193, 255}
-                                                        : (Color){167, 133, 75, 255});
+    const Color straw = PhaseColor(VillageTexObj(TEX_THATCH).id ? (Color){196, 188, 172, 255}
+                                                        : (Color){167, 138, 88, 255});
     if (VillageBake_IsActive()) {
         const Texture2D texObj = s_villageCaster.id ? (Texture2D){0} : VillageTexObj(TEX_THATCH);
         for (int i = 0; i < sides; ++i) {
@@ -2746,7 +2769,7 @@ void LamKinh_PrepareFrame(Camera3D camera)
     MapWorldStream_PrepareFrame(&s_worldStream, camera, &s_lighting);
     if (s_ready) {
         MapWorldStream_UpdateStaticShadow(&s_worldStream, camera.target,
-                                          (Vector3){5.0f, 0.0f, -15.0f}, 105.0f, 60.0f,
+                                          (Vector3){5.0f, 0.0f, -15.0f}, 88.0f, 50.0f,
                                           DrawVillageStaticCastersCb, NULL);
     }
     if (s_roadShrubs.ready) MapProp_PrepareShrubSystem(&s_roadShrubs, (Vector3){0});

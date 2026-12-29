@@ -1,6 +1,7 @@
 #include "core/surface_material.h"
 #include "core/resource_manager.h"
 #include "core/gfx_quality.h"
+#include "core/gfx_debug.h"
 #include "core/vfx_light.h"
 #include "core/ibl_system.h"
 #include "core/clustered_lights.h"
@@ -42,6 +43,7 @@ typedef struct {
     int gtaoTex, gtaoAmbientOnly, gtaoScreenInv;
     int contactShadowTex, contactShadowEnabled, contactShadowScreenInv;
     int ssrTex, ssrEnabled, ssgiTex, ssgiEnabled;
+    int gfxDebugView;
 } SurfaceShaderLocs;
 
 static SurfaceShaderLocs s_skinnedLocs;
@@ -75,6 +77,7 @@ static int s_locMrTex = -1, s_locHasMrTex = -1;
 static int s_locGtaoTex = -1, s_locGtaoAmbientOnly = -1, s_locGtaoScreenInv = -1;
 static int s_locCsTex = -1, s_locCsEnabled = -1, s_locCsScreenInv = -1;
 static int s_locSsrTex = -1, s_locSsrEnabled = -1, s_locSsgiTex = -1, s_locSsgiEnabled = -1;
+static int s_locGfxDebugView = -1;
 
 static inline Vector3 ColorToVec3(Color c) {
     return (Vector3){ c.r / 255.0f, c.g / 255.0f, c.b / 255.0f };
@@ -153,6 +156,7 @@ void SurfaceMaterial_Init(void) {
     s_locSsrEnabled      = GetShaderLocation(s_shader, "u_ssrEnabled");
     s_locSsgiTex         = GetShaderLocation(s_shader, "u_ssgiTex");
     s_locSsgiEnabled     = GetShaderLocation(s_shader, "u_ssgiEnabled");
+    s_locGfxDebugView    = GetShaderLocation(s_shader, "u_gfxDebugView");
 
     // Material constants — the stylized "moonlight" identity. Cool blue-white
     // rim traces the silhouette; a tight Blinn sheen adds a wet/silk highlight.
@@ -281,6 +285,7 @@ void SurfaceMaterial_Init(void) {
         s_skinnedLocs.ssrEnabled             = GetShaderLocation(s_skinnedShader, "u_ssrEnabled");
         s_skinnedLocs.ssgiTex                = GetShaderLocation(s_skinnedShader, "u_ssgiTex");
         s_skinnedLocs.ssgiEnabled            = GetShaderLocation(s_skinnedShader, "u_ssgiEnabled");
+        s_skinnedLocs.gfxDebugView           = GetShaderLocation(s_skinnedShader, "u_gfxDebugView");
 
         SetShaderValue(s_skinnedShader, GetShaderLocation(s_skinnedShader, "u_rimColor"),    &rimColor,      SHADER_UNIFORM_VEC3);
         SetShaderValue(s_skinnedShader, GetShaderLocation(s_skinnedShader, "u_rimPower"),    &rimPower,      SHADER_UNIFORM_FLOAT);
@@ -447,6 +452,10 @@ void SurfaceMaterial_UpdateFrame(Camera3D camera) {
         float ssgiOn = (SSGI_IsActive() && ssgiTex.id != 0) ? 1.0f : 0.0f;
         if (s_locSsgiEnabled >= 0) SetShaderValue(s_shader, s_locSsgiEnabled, &ssgiOn, SHADER_UNIFORM_FLOAT);
         if (ssgiOn > 0.5f && s_locSsgiTex >= 0) SetShaderValueTexture(s_shader, s_locSsgiTex, ssgiTex);
+        if (s_locGfxDebugView >= 0) {
+            int dbgView = (int)GfxDebug_GetView();
+            SetShaderValue(s_shader, s_locGfxDebugView, &dbgView, SHADER_UNIFORM_INT);
+        }
     }
 
     if (s_skinnedReady) {
@@ -474,6 +483,10 @@ void SurfaceMaterial_UpdateFrame(Camera3D camera) {
             float ssgiOn = (SSGI_IsActive() && ssgiTex.id != 0) ? 1.0f : 0.0f;
             if (s_skinnedLocs.ssgiEnabled >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.ssgiEnabled, &ssgiOn, SHADER_UNIFORM_FLOAT);
             if (ssgiOn > 0.5f && s_skinnedLocs.ssgiTex >= 0) SetShaderValueTexture(s_skinnedShader, s_skinnedLocs.ssgiTex, ssgiTex);
+            if (s_skinnedLocs.gfxDebugView >= 0) {
+                int dbgView = (int)GfxDebug_GetView();
+                SetShaderValue(s_skinnedShader, s_skinnedLocs.gfxDebugView, &dbgView, SHADER_UNIFORM_INT);
+            }
         }
         if (s_skinnedLocs.worldFromShaderSpace >= 0)
             SetShaderValueMatrix(s_skinnedShader, s_skinnedLocs.worldFromShaderSpace, worldFromShaderSpace);
@@ -725,6 +738,10 @@ void SurfaceMaterial_SetStudioLightRig(Camera3D camera, Vector3 keyToLight,
         float ssgiOn = (SSGI_IsActive() && ssgiTex.id != 0) ? 1.0f : 0.0f;
         if (s_locSsgiEnabled >= 0) SetShaderValue(s_shader, s_locSsgiEnabled, &ssgiOn, SHADER_UNIFORM_FLOAT);
         if (ssgiOn > 0.5f && s_locSsgiTex >= 0) SetShaderValueTexture(s_shader, s_locSsgiTex, ssgiTex);
+        if (s_locGfxDebugView >= 0) {
+            int dbgView = (int)GfxDebug_GetView();
+            SetShaderValue(s_shader, s_locGfxDebugView, &dbgView, SHADER_UNIFORM_INT);
+        }
     }
 
     if (s_skinnedReady) {
@@ -752,6 +769,10 @@ void SurfaceMaterial_SetStudioLightRig(Camera3D camera, Vector3 keyToLight,
             float ssgiOn = (SSGI_IsActive() && ssgiTex.id != 0) ? 1.0f : 0.0f;
             if (s_skinnedLocs.ssgiEnabled >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.ssgiEnabled, &ssgiOn, SHADER_UNIFORM_FLOAT);
             if (ssgiOn > 0.5f && s_skinnedLocs.ssgiTex >= 0) SetShaderValueTexture(s_skinnedShader, s_skinnedLocs.ssgiTex, ssgiTex);
+            if (s_skinnedLocs.gfxDebugView >= 0) {
+                int dbgView = (int)GfxDebug_GetView();
+                SetShaderValue(s_skinnedShader, s_skinnedLocs.gfxDebugView, &dbgView, SHADER_UNIFORM_INT);
+            }
         }
         if (s_skinnedLocs.worldFromShaderSpace >= 0)
             SetShaderValueMatrix(s_skinnedShader, s_skinnedLocs.worldFromShaderSpace, worldFromShaderSpace);

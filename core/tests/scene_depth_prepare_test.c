@@ -7,7 +7,7 @@
    snapshot content and copy counts belong to depth_twin_demand, not this test. */
 int main(void)
 {
-    FILE *source = fopen("core/scene_targets.c", "rb");
+    FILE *source = fopen("post_process/scene_targets.c", "rb");
     if (!source) return 1;
     char text[64000];
     size_t n = fread(text, 1, sizeof(text)-1, source);
@@ -27,12 +27,16 @@ int main(void)
     if (!probe) return 1;
     fputs("#include <stdbool.h>\n#include <assert.h>\n"
           "static bool s_depthTextureActive = true;\n"
+          "static bool s_sceneFinished = false, s_inScenePass = false, s_worldRefraction = false;\n"
           "static bool s_depthSampleOnDemand = true;\n"
           "static struct { unsigned int id; } renderTex = {17};\n"
           "static int calls; static bool refreshResult = true;\n"
           "bool rlvkRefreshFramebufferDepthTexture(unsigned int id) { assert(id==17); calls++; return refreshResult; }\n", probe);
     fwrite(function, 1, (size_t)(end-function), probe);
     fputs("\nint main(void) {\n"
+          "assert(!SceneTargets_PrepareRawDepth()); s_sceneFinished=true;\n"
+          "s_inScenePass=true; assert(!SceneTargets_PrepareRawDepth()); s_inScenePass=false;\n"
+          "s_worldRefraction=true; assert(!SceneTargets_PrepareRawDepth()); s_worldRefraction=false;\n"
           "s_depthTextureActive=false; assert(!SceneTargets_PrepareRawDepth()); assert(calls==0);\n"
           "s_depthTextureActive=true; assert(SceneTargets_PrepareRawDepth());\n"
           "#if defined(GRAPHICS_API_VULKAN)\n"

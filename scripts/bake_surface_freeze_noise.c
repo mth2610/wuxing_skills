@@ -95,11 +95,43 @@ static void SurfaceFreeze_TileVoronoi(float u, float v, int cells, int salt,
     if (outCellId) *outCellId = Clamp(bestId, 0.0f, 1.0f);
 }
 
+enum { res = 512 };
+static float rime[res][res];
+
+// Grow tapered stems with alternating crystal branches. Wrap every brush
+// footprint so even long fronds can cross the edge of the repeating tile.
+static void GrowRime(float x, float y, float angle, float length, float radius, int depth)
+{
+    float vx = cosf(angle), vy = sinf(angle);
+    int steps = (int)ceilf(length * 1.5f);
+    for (int i = 0; i < steps; ++i) {
+        float t = (float)i / steps;
+        float u = x + vx * length * t, v = y + vy * length * t;
+        float width = 0.64f + radius * (1.0f - t * t);
+        for (int j = (int)floorf(v - width); j <= (int)ceilf(v + width); ++j) {
+            for (int k = (int)floorf(u - width); k <= (int)ceilf(u + width); ++k) {
+                float dx = k - u, dy = j - v;
+                float value = (1.0f - (dx * dx + dy * dy) / (width * width)) * (1.0f - 0.36f * t);
+                float *pixel = &rime[(j + res) % res][(k + res) % res];
+                *pixel = fmaxf(*pixel, value);
+            }
+        }
+        int spacing = depth == 2 ? 8 : 5;
+        if (depth && i > 0 && i % spacing == 0 && t < 0.91f) {
+            float turn = ((i / spacing) & 1) ? 0.98f : -0.98f;
+            GrowRime(u, v, angle + turn, length * (0.38f - 0.29f * t), radius * 0.57f, depth - 1);
+        }
+    }
+}
+
 // RGBA stores edge distance, facet height, rime and trapped air.
 int main(void)
 {
-    enum { res = 512 };
     static unsigned char pixels[res * res * 4];
+    for (unsigned int i = 1; i <= 36; ++i) {
+        unsigned int h = SurfaceFreeze_Hash(i);
+        GrowRime(h % res, (h >> 9) % res, (h >> 18) * 0.0003835f, 42 + (h % 45), 1.85f, 2);
+    }
     for (int y = 0; y < res; y++) {
         float v = (float)y / (float)res;
         for (int x = 0; x < res; x++) {
@@ -121,7 +153,7 @@ int main(void)
             float fbmA  = SurfaceFreeze_TileFbm(u + wx * 1.4f, v + wy * 1.4f, 109, 6);
             float fbmB  = SurfaceFreeze_TileFbm(u + 0.37f - wy, v + 0.71f + wx, 151, 5);
             float ridge = 1.0f - fabsf(fbmB - 0.5f) * 2.0f;
-            float frostLace = Clamp(fbmA * 0.58f + ridge * ridge * 0.42f, 0.0f, 1.0f);
+            float frostLace = Clamp(fbmA * 0.55f + ridge * ridge * 0.37f + rime[y][x] * 0.64f, 0.0f, 1.0f);
 
             // Trapped cellular air-bubble clusters + fine frost sparkle grain
             float pocket   = SurfaceFreeze_TileFbm(u + 0.27f, v + 0.83f, 199, 4);

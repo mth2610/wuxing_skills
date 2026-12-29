@@ -44,7 +44,7 @@ void MapLighting_Init(MapLightingController *ctrl, const MapLightingPhase *phase
     ctrl->phases = phases;
     ctrl->phaseCount = phaseCount;
     ctrl->transitionSeconds = 2.5f;
-    ctrl->groundBounceTint = (Vector3){0.93f, 0.88f, 0.79f};
+    ctrl->groundBounceTint = (Vector3){0.62f, 0.58f, 0.50f};
     ctrl->shadowColor = (Color){21, 27, 33, 122};
     ctrl->cloudWorldSize = 150.0f;
     ctrl->cloudPlaneHeight = 90.0f;

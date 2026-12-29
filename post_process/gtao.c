@@ -261,9 +261,9 @@ Texture2D GTAO_RenderEx(Texture2D linearDepth, Texture2D gbufferNormalRM, Camera
     if (!EnsureTargets()) return (Texture2D){0};
     float texelSize[2] = {1.0f/(float)s_aoWidth,1.0f/(float)s_aoHeight};
     bool detailed = radiusMeters > 0.0f && isfinite(radiusMeters);
-    float radius = detailed ? fminf(5.0f, fmaxf(0.5f, radiusMeters)) : 1.35f;
-    float contactRadius = detailed ? fminf(0.48f, 0.32f * radius) : 0.0f;
-    float bias = detailed ? 0.028f : 0.035f;
+    float radius = detailed ? fminf(5.0f, fmaxf(0.5f, radiusMeters)) : 2.05f;
+    float contactRadius = detailed ? fminf(0.60f, 0.34f * radius) : 0.50f;
+    float bias = detailed ? 0.022f : 0.024f;
 
     Matrix viewMat = MatrixLookAt(camera.position, camera.target, camera.up);
     Matrix invViewMat = MatrixInvert(viewMat);
@@ -278,7 +278,7 @@ Texture2D GTAO_RenderEx(Texture2D linearDepth, Texture2D gbufferNormalRM, Camera
         SetShaderValue(s_gtaoShader,s_locContactRadius,&contactRadius,SHADER_UNIFORM_FLOAT);
     SetShaderValue(s_gtaoShader,s_locBias,&bias,SHADER_UNIFORM_FLOAT);
     if (s_locMaxSteps >= 0) {
-        float maxSteps = 2.0f;
+        float maxSteps = (GfxQuality_Get() >= GFX_ULTRA) ? 4.0f : 3.0f;
         SetShaderValue(s_gtaoShader,s_locMaxSteps,&maxSteps,SHADER_UNIFORM_FLOAT);
     }
     if (s_locHasGBufferNormals >= 0)

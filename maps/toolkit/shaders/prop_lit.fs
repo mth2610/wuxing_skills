@@ -42,6 +42,7 @@ uniform sampler2D u_cloudNoise;
 uniform mat4 u_cloudWorldFromShader;
 uniform float u_iblEnabled;
 uniform vec4  u_iblSH[9];
+uniform int   u_gfxDebugView;
 
 out vec4 finalColor;
 
@@ -223,11 +224,15 @@ void main() {
     // Ground & sand contact darkening at the base of every rock (lifted in arid/alpine modes for sand/snow bounce)
     float highBounceMode = max(u_rockAridMode, u_rockAlpineMode);
     // Grounded shells sit partly below grade. Feather the visible lower
-    // flank and break up the transition with the existing weather sample.
-    float contactHeight = fragLocalY + (stone.wear - 0.5) * 0.12;
-    float skirtContact = 1.0 - smoothstep(0.02, 0.43, contactHeight);
-    rockAlbedo *= mix(1.0, mix(0.52, 0.86, highBounceMode), skirtContact * (isRiverStone > 0.5 ? 0.45 : 0.65));
-    float contactAO = mix(mix(0.57, 0.80, highBounceMode), 1.0, smoothstep(-0.08, 0.38, contactHeight));
+    // flank into hillside moss/soil so boulders weld into slopes instead of reading pasted on.
+    float contactHeight = fragLocalY + (stone.wear - 0.5) * 0.16;
+    float skirtContact = 1.0 - smoothstep(-0.04, 0.58, contactHeight);
+    vec3 hillsideBlendCol = mix(vec3(0.20, 0.25, 0.16), vec3(0.46, 0.37, 0.26), u_rockAridMode);
+    if (isRiverStone <= 0.5 && u_rockAlpineMode < 0.5 && u_rockVolcanicMode < 0.5) {
+        rockAlbedo = mix(rockAlbedo, hillsideBlendCol, skirtContact * 0.44);
+    }
+    rockAlbedo *= mix(1.0, mix(0.56, 0.86, highBounceMode), skirtContact * (isRiverStone > 0.5 ? 0.45 : 0.62));
+    float contactAO = mix(mix(0.54, 0.80, highBounceMode), 1.0, smoothstep(-0.10, 0.44, contactHeight));
 
     roughness = mix(roughness, 0.88, max(topMossMask, skirtMask) * 0.82);
     if (isRiverStone <= 0.5) {
@@ -278,6 +283,7 @@ void main() {
     float skirtAO = clamp(mix(0.54, 0.82, highBounceMode) + mix(0.46, 0.18, highBounceMode) * smoothstep(-0.50, 0.12, fragLocalY), 0.54, 1.0);
     float creviceAO = clamp(reliefFacing * 1.30 - 0.22, mix(0.42, 0.74, highBounceMode), 1.0);
     float mossSSS = pow(max(dot(viewDir, -modelLightDir), 0.0), 3.0) * topMossMask * shadow * 0.22 * (1.0 - max(u_rockAridMode, u_rockVolcanicMode));
+    if (u_gfxDebugView == 17) rockAlbedo = vec3(0.5);
     vec3 lit = rockAlbedo * (ambient * groundAO * skirtAO * creviceAO + diff * actualLight * shadow)
              + crownMossAlbedo * actualLight * mossSSS
              + spec * actualLight * shadow;
@@ -317,7 +323,20 @@ void main() {
     float haze = smoothstep(hazeStart, hazeEnd, camDist) * mix(0.30, 0.36, max(u_rockAridMode, u_rockAlpineMode));
     vec3 hazeColor = mix(actualAmbient * 1.35, actualAmbient * vec3(0.88, 0.84, 0.78) + actualLight * vec3(0.28, 0.22, 0.16), u_rockAridMode);
     hazeColor = mix(hazeColor, actualAmbient * vec3(0.94, 1.02, 1.18) + actualLight * vec3(0.24, 0.25, 0.27), u_rockAlpineMode);
-    lit = mix(lit, hazeColor, haze);
+    if (u_gfxDebugView != 17) {
+        lit = mix(lit, hazeColor, haze);
+    }
+
+    if (u_gfxDebugView != 0 && u_gfxDebugView != 17 && u_gfxDebugView != 16) {
+        if (u_gfxDebugView == 1) lit = vec3(1.0);
+        else if (u_gfxDebugView == 2) lit = rockAlbedo;
+        else if (u_gfxDebugView == 3) lit = worldNormal * 0.5 + 0.5;
+        else if (u_gfxDebugView == 4) lit = rockAlbedo * (diff * actualLight * shadow);
+        else if (u_gfxDebugView == 5) lit = rockAlbedo * (ambient * groundAO * skirtAO * creviceAO);
+        else if (u_gfxDebugView == 6) lit = spec * actualLight * shadow;
+        else if (u_gfxDebugView == 7) lit = vec3(shadow);
+        else if (u_gfxDebugView == 9) lit = vec3(contactAO * skirtAO * creviceAO);
+    }
 
     // Tint alpha identifies wet cobbles. The rock pass is opaque.
     finalColor = vec4(lit, 1.0);

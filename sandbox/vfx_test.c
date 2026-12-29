@@ -113,6 +113,8 @@ static int s_testIndex = 0;
 static bool s_isPlayingMesh = false;
 static float s_meshTime = 0.0f;
 static Vector3 s_prefabStartPos = {0};
+static bool s_surfaceBurnHasAim = false;
+static Vector3 s_surfaceBurnAim = {0};
 /* Camera của khung hình, và cờ yêu cầu chụp. Việc chụp phải xảy ra SAU khi pass
  * 3D vẽ xong — LoadImageFromScreen giữa pass 3D bắt được một khung dở dang —
  * nên phím chỉ đặt cờ, còn ảnh do VFXTest_DrawHUD chụp. */
@@ -1106,6 +1108,10 @@ static void VFXTest_RefreshInspectorParams(bool force)
     {
         s_inspectorParamCount = VFX_SurfaceFreeze_GetParams(VFX_SurfaceFreeze_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
+    else if (VFXTest_IsNewFxNamed("SURFACE BURN"))
+    {
+        s_inspectorParamCount = VFX_SurfaceBurn_GetParams(VFX_SurfaceBurn_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
     else if (VFXTest_IsNewFxNamed("VOLUMETRIC QI CHARGE"))
     {
         s_inspectorParamCount = VFX_VolumetricQiCharge_GetParams(VFX_VolumetricQiCharge_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
@@ -1646,6 +1652,8 @@ static void VFXTest_StopFixtures(void)
     s_volumeTrailPreviewReleased = false;
     s_volumeTrailPreviewTime = 0.0;
     VFXTest_ClearGuidedFrames();
+    VFX_SurfaceBurn_KillAll();
+    s_surfaceBurnHasAim = false;
     VFX_KillFire(0);
     if (s_vfxFixtureHandle[26] > 0) VFX_Slash_Kill(s_vfxFixtureHandle[26]);
     s_vfxFixtureHandle[26] = -1;
@@ -1776,6 +1784,26 @@ static int VFXTest_FireSandFunnel(Vector3 pos)
     return VFX_ComposeSandFunnel(pos, VC_MAT_EARTH, &config);
 }
 
+static void VFXTest_ReplaySurfaceBurn(void)
+{
+    VFX_SurfaceBurnConfig burn = *VFX_SurfaceBurn_GetLiveConfig();
+    if (burn.mode == VFX_SURFACE_BURN_MODE_RADIAL) {
+        burn.source = burn.target = s_surfaceBurnHasAim ? s_surfaceBurnAim : s_prefabStartPos;
+    } else if (s_surfaceBurnHasAim) {
+        burn.source = s_prefabStartPos;
+        burn.target = s_surfaceBurnAim;
+    } else {
+        // The reference character stands midway along the default burn path.
+        Vector3 halfPath = {2.65f, 0.0f, 1.05f};
+        burn.source = Vector3Subtract(s_prefabStartPos, halfPath);
+        burn.target = Vector3Add(s_prefabStartPos, halfPath);
+    }
+    burn.source.y = MapManager_GetGroundHeightAt(burn.source.x, burn.source.z);
+    burn.target.y = MapManager_GetGroundHeightAt(burn.target.x, burn.target.z);
+    VFX_SurfaceBurn_KillAll();
+    s_vfxFixtureHandle[s_testIndex] = VFX_ComposeSurfaceBurn(&burn);
+}
+
 static int VFXTest_FireSurfaceFreeze(Vector3 originPos, Vector3 targetPos, bool explicitEndpoints)
 {
     VFX_SurfaceFreezeConfig *sf = VFX_SurfaceFreeze_GetLiveConfig();
@@ -1834,6 +1862,10 @@ static int VFXTest_FireRaymarchShockwave(Vector3 pos)
 static bool VFXTest_FireNewFx(int newfxIndex, Vector3 pos)
 {
     VFXTest_InitFixtures();
+    if (VFXTest_IsNewFxNamed("SURFACE BURN")) {
+        VFXTest_ReplaySurfaceBurn();
+        return true;
+    }
     // @gen:newfx_fire begin
     int posSeed = (int)(pos.x * 17.0f + pos.z * 31.0f) & 0xFFFF;
     switch (newfxIndex) {
@@ -1993,7 +2025,7 @@ static const char *s_meshNames[] = {
     "VFX OUTPUT"};
 
 // @gen:newfx_names begin
-// 74 entries — auto-managed by sync_vfx_test.py
+// 80 entries
 static const char* s_newFxNames[] = {
     "RIBBON BURST", "DEBRIS SHARDS", "DISSOLVE EXIT", "[PARTICLE] EMBER BURST", "FLAME JET",
     "GAS MATERIAL LAB", "[GAS] GAS PLUME", "GAS SHOCKWAVE", "GAS VORTEX", "GUIDED MOTION", "GUIDING WIND",
@@ -2008,6 +2040,7 @@ static const char* s_newFxNames[] = {
     "TAIJI MOTES", "PALM SEAL", "VENOM MIASMA", "VENOM SPORE CLOUD", "VENOM SKULL", "VENOM BUBBLES", "POLLEN BURST",
     "METEOR DIVE CONE", "FIRE RING BLADE", "SOLAR ORBIT FLARES", "FROST ECHO", "ICE SWORD ARRAY",
     "STONE ARMOR", "STONE FORMATION ZONE", "SAND FUNNEL", "PIERCING THRUST", "GROUND PULSE", "SWORD FAN ARC", "QI SWORD ORBIT", "TEN RINGS", "SURFACE FREEZE", "VOLUMETRIC QI CHARGE", "VOLUMETRIC ENERGY BURST", "RAYMARCH SHOCKWAVE",
+    "SURFACE BURN",
 };
 // @gen:newfx_names end
 
@@ -2070,7 +2103,7 @@ static const int s_newFxCategories[] = {
     4, 4, 1, 1, 1, 3, 4, 5, 6, 6,
     6, 6, 6, 6, 6, 6, 6, 2, 2, 2,
     2, 2, 0, 0, 0, 1, 1, 4, 4, 4,
-    6, 6, 6, 6, 3, 1, 6, 6, 6,
+    6, 6, 6, 6, 3, 1, 6, 6, 6, 0,
 };
 // @gen:newfx_categories end
 
@@ -2564,6 +2597,8 @@ static void VFXTest_UIEditParameter(int index, int direction)
         ccfg->target = target;
         ccfg->seed = 0; // Trigger automatic unique seed diversification
         VFX_ComposeEarthCrack(ccfg);
+    } else if (VFXTest_IsNewFxNamed("SURFACE BURN")) {
+        VFXTest_ReplaySurfaceBurn();
     } else if (VFXTest_IsNewFxNamed("SURFACE FREEZE")) {
         VFX_SurfaceFreeze_KillAll();
         s_vfxFixtureHandle[75] = VFXTest_FireSurfaceFreeze(s_prefabStartPos, s_prefabStartPos, false);
@@ -2720,6 +2755,8 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
                 ccfg->target = target;
                 ccfg->seed = 0; // Trigger automatic unique seed diversification
                 VFX_ComposeEarthCrack(ccfg);
+            } else if (VFXTest_IsNewFxNamed("SURFACE BURN")) {
+                VFXTest_ReplaySurfaceBurn();
             } else if (VFXTest_IsNewFxNamed("SURFACE FREEZE")) {
                 VFX_SurfaceFreezeConfig *sf = VFX_SurfaceFreeze_GetLiveConfig();
                 if (strcmp(param->name, "Preset") == 0) {
@@ -2798,6 +2835,8 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
                         ccfg->target = target;
                         ccfg->seed = 0; // Trigger automatic unique seed diversification
                         VFX_ComposeEarthCrack(ccfg);
+                    } else if (VFXTest_IsNewFxNamed("SURFACE BURN")) {
+                        VFXTest_ReplaySurfaceBurn();
                     } else if (VFXTest_IsNewFxNamed("SURFACE FREEZE")) {
                         VFX_SurfaceFreezeConfig *sf = VFX_SurfaceFreeze_GetLiveConfig();
                         if (strcmp(param->name, "Preset") == 0) {
@@ -2986,6 +3025,7 @@ static const char *VFXTest_UIActiveVariant(void)
     if (VFXTest_IsNewFxNamed("SWORD FAN ARC")) return VFX_SwordFanPreset_Name(VFX_SwordFan_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("QI SWORD ORBIT")) return VFX_QiSwordOrbitPreset_Name(VFX_QiSwordOrbit_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("TEN RINGS")) return TextFormat("%s | %s", VFX_TenRingsMode_Name(VFX_TenRings_GetLiveConfig()->mode), VFX_TenRingsPreset_Name(VFX_TenRings_GetLiveConfig()->preset));
+    if (VFXTest_IsNewFxNamed("SURFACE BURN")) return VFX_SurfaceBurnMode_Name(VFX_SurfaceBurn_GetLiveConfig()->mode);
     if (VFXTest_IsNewFxNamed("SURFACE FREEZE")) {
         const VFX_SurfaceFreezeConfig *sf = VFX_SurfaceFreeze_GetLiveConfig();
         return TextFormat("%s | %s", VFX_SurfaceFreezeMode_Name(sf->mode), VFX_SurfaceFreezeStyle_Name(sf->style));
@@ -3106,6 +3146,7 @@ static void VFXTest_UIDraw(void)
 
     const char *variant = VFXTest_UIActiveVariant();
     if (variant) VFXTest_UIText(TextFormat("%s   |   %s", variant,
+                             VFXTest_IsNewFxNamed("SURFACE BURN") ? "< / > mode" :
                              VFXTest_UIVariantUsesShift() ? "Shift+, / Shift+. preset" : "< / > preset"),
                              (Rectangle){12.0f, ui.header.y + ui.header.height + 6.0f, fmaxf(180.0f, GetScreenWidth() - 340.0f), 24.0f}, 12, SKYBLUE);
     VFXTest_UIText(TextFormat("%.0f FPS", s_vfxTelemetryFps), ui.metrics[0], 12, RAYWHITE);
@@ -3505,6 +3546,13 @@ bool VFXTest_UpdateAndHandleInput(Vector3 playerPos, Vector3 mouseTarget3D, Text
     // Click outside UI → spawn
     if (clicked && !s_clickedOnUI)
     {
+        if (VFXTest_IsNewFxNamed("SURFACE BURN")) {
+            s_prefabStartPos = playerPos;
+            s_surfaceBurnAim = mouseTarget3D;
+            s_surfaceBurnHasAim = true;
+            VFXTest_ReplaySurfaceBurn();
+            return false;
+        }
         // LIGHTNING ARC is the interaction fixture for source -> click, not a
         // static display line. Its fixed generated preview remains available
         // from the panel button, but clicking the world must originate at the
@@ -3876,7 +3924,8 @@ void VFXTest_Draw3D(void)
         if (s_inspectorParamCount > 0)
         {
             bool shiftHeld = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
-            bool presetKey = (shiftHeld && VFXTest_UIVariantUsesShift()) ||
+            bool presetKey = VFXTest_IsNewFxNamed("SURFACE BURN") ||
+                             (shiftHeld && VFXTest_UIVariantUsesShift()) ||
                              VFXTest_IsNewFxNamed("MARTIAL ENV BURST") ||
                              VFXTest_IsNewFxNamed("MARTIAL SHOCK CONE");
             // CapsLock (or Tab) cycles through variables [c1 -> c2 -> ... -> a1 -> ... -> b1 ...]
@@ -4375,6 +4424,16 @@ void VFXTest_Draw3D(void)
                 TraceLog(LOG_INFO, "TEN RINGS mode: %s (> next; < previous)", VFX_TenRingsMode_Name(tcfg->mode));
             }
         }
+        else if (VFXTest_IsNewFxNamed("SURFACE BURN"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0) {
+                VFX_SurfaceBurnConfig *burn = VFX_SurfaceBurn_GetLiveConfig();
+                burn->mode = (VFX_SurfaceBurnMode)(((int)burn->mode + direction + VFX_SURFACE_BURN_MODE_COUNT) % VFX_SURFACE_BURN_MODE_COUNT);
+                VFXTest_RefreshInspectorParams(true);
+                VFXTest_ReplaySurfaceBurn();
+            }
+        }
         else if (VFXTest_IsNewFxNamed("SURFACE FREEZE"))
         {
             int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
@@ -4644,6 +4703,10 @@ void VFXTest_Draw3D(void)
                 DrawEffectMesh((MeshPresetType)s_testIndex, s_prefabStartPos,
                                (Vector3){2.0f, 2.0f, 2.0f}, color);
             }
+        }
+        else if (VFXTest_IsNewFxNamed("SURFACE BURN"))
+        {
+            if (VC_SurfaceBurn_GetActiveCount() <= 0) VFXTest_ReplaySurfaceBurn();
         }
         else if (s_testCategory == TEST_CAT_NEWFX)
         {
@@ -5453,6 +5516,14 @@ void VFXTest_SetRenderTarget(int newfxIndex, Vector3 spawnPos)
     if (envCrackP && *envCrackP) {
         int cp = (atoi(envCrackP) % VFX_EARTH_CRACK_PRESET_COUNT + VFX_EARTH_CRACK_PRESET_COUNT) % VFX_EARTH_CRACK_PRESET_COUNT;
         VFX_EarthCrack_ApplyPreset(VFX_EarthCrack_GetLiveConfig(), (VFX_EarthCrackPreset)cp);
+    }
+    if (VFXTest_IsNewFxNamed("SURFACE BURN")) {
+        VFX_SurfaceBurnConfig *burn = VFX_SurfaceBurn_GetLiveConfig();
+        burn->mode = (VFX_SurfaceBurnMode)VFXTest_GuidedCaptureInt(
+            "WUXING_SURFACE_BURN_MODE", burn->mode, 0, VFX_SURFACE_BURN_MODE_COUNT - 1);
+        burn->climbHeight = VFXTest_GuidedCaptureFloat(
+            "WUXING_SURFACE_BURN_CLIMB", burn->climbHeight, 0.0f, 12.0f);
+        TraceLog(LOG_INFO, "SURFACE BURN capture: %s, climb %.2f m", VFX_SurfaceBurnMode_Name(burn->mode), burn->climbHeight);
     }
     const char *envSfPreset = getenv("WUXING_SURFACE_FREEZE_PRESET");
     if (envSfPreset && *envSfPreset) {

@@ -175,9 +175,9 @@ vec3 toneMapScene(vec3 x) {
         float excess = max(p - 1.0, 0.0);
         float rolled = 1.0 + excess / (1.0 + 0.45 * u_highlightProtection * neutral * excess);
         x *= rolled / max(p, 1.0);
-        // Open the filmic toe for deep shaded cavities while preserving crisp midtone contrast.
+        // Subtle shadow-toe recovery without washing out shaded cavities and architectural darks.
         float toeInput = p / 0.10;
-        float toe = 0.28 * u_highlightProtection * (1.0 - smoothstep(0.10, 0.32, p))
+        float toe = 0.12 * u_highlightProtection * (1.0 - smoothstep(0.10, 0.30, p))
                   / (1.0 + toeInput * toeInput);
         x *= 1.0 + toe;
     }
@@ -318,14 +318,14 @@ void main() {
         return;
     }
 
-    // 1c. GTAO: ambient-biased multi-bounce occlusion. Attenuate on strongly sunlit
-    // surfaces so GTAO does not darken direct sunlight or crush fine foliage tufts.
+    // 1c. GTAO: ambient-biased multi-bounce occlusion. Keep grounded contact seams on walls,
+    // fences, bamboo bases, and feet while moderating attenuation on peak sunlit surfaces.
     if (u_gtaoEnabled > 0.5 && u_gtaoStrength > 0.0001) {
         float ao = clamp(SafeFloat(textureLod(u_gtaoTex, uv, 0.0).r, 1.0), 0.0, 1.0);
         float sceneLuma = dot(sceneCol, LUMA_COEFF);
-        float ambientBias = 1.0 - 0.58 * smoothstep(0.16, 0.68, sceneLuma);
+        float ambientBias = 1.0 - 0.44 * smoothstep(0.26, 0.86, sceneLuma);
         float occ = (1.0 - ao) * clamp(u_gtaoStrength, 0.0, 1.0) * ambientBias;
-        vec3 bounceTint = mix(vec3(0.28, 0.30, 0.28), clamp(u_gtaoTint, 0.0, 1.0), 0.85);
+        vec3 bounceTint = mix(vec3(0.22, 0.24, 0.22), clamp(u_gtaoTint, 0.0, 1.0), 0.72);
         sceneCol *= mix(vec3(1.0), bounceTint, occ);
     }
 

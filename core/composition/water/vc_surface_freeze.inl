@@ -919,7 +919,8 @@ static const char *k_sfrzStyleNames[VFX_SURFACE_FREEZE_STYLE_COUNT] = {
     "NATURAL GLAZE",
     "BLACK ICE",
     "HOARFROST RIME",
-    "PERMAFROST CRUST"
+    "PERMAFROST CRUST",
+    "SNOW ICE"
 };
 
 static const char *k_sfrzPresetNames[VFX_SURFACE_FREEZE_PRESET_COUNT] = {
@@ -927,7 +928,8 @@ static const char *k_sfrzPresetNames[VFX_SURFACE_FREEZE_PRESET_COUNT] = {
     "PATH FROST TRAIL",
     "RADIAL BLACK ICE",
     "PATH HOARFROST",
-    "PERMAFROST FIELD"
+    "PERMAFROST FIELD",
+    "SNOW ICE"
 };
 
 const char *VFX_SurfaceFreezeMode_Name(VFX_SurfaceFreezeMode mode)
@@ -1009,6 +1011,18 @@ void VFX_SurfaceFreeze_ApplyStyle(VFX_SurfaceFreezeConfig *cfg, VFX_SurfaceFreez
             cfg->specularGain       = 1.00f;
             break;
 
+        case VFX_SURFACE_FREEZE_STYLE_SNOW_ICE:
+            cfg->deepIceColor       = (Color){ 150, 185, 206, 255 };
+            cfg->glazeTintColor     = (Color){ 211, 237, 248, 255 };
+            cfg->rimeFrostColor     = (Color){ 250, 253, 255, 255 };
+            cfg->iceThickness       = 0.065f;
+            cfg->frostDensity       = 0.96f;
+            cfg->crackDensity       = 0.85f;
+            cfg->refractionStrength = 0.22f;
+            cfg->roughness          = 0.32f;
+            cfg->specularGain       = 0.90f;
+            break;
+
         default:
             break;
     }
@@ -1078,6 +1092,17 @@ void VFX_SurfaceFreeze_ApplyPreset(VFX_SurfaceFreezeConfig *cfg, VFX_SurfaceFree
             cfg->holdDuration       = 4.00f;
             cfg->thawDuration       = 1.35f;
             VFX_SurfaceFreeze_ApplyStyle(cfg, VFX_SURFACE_FREEZE_STYLE_PERMAFROST_CRUST);
+            break;
+
+        case VFX_SURFACE_FREEZE_PRESET_SNOW_ICE:
+            cfg->mode               = VFX_SURFACE_FREEZE_MODE_RADIAL;
+            cfg->radius             = 3.1f;
+            cfg->pathWidth          = 1.05f;
+            cfg->dendriteJaggedness = 0.94f;
+            cfg->spreadDuration     = 0.85f;
+            cfg->holdDuration       = 3.40f;
+            cfg->thawDuration       = 1.10f;
+            VFX_SurfaceFreeze_ApplyStyle(cfg, VFX_SURFACE_FREEZE_STYLE_SNOW_ICE);
             break;
 
         default:
@@ -1441,68 +1466,7 @@ void VC_SurfaceFreeze_Update(float dt)
     }
 }
 
-// Emit 6 outward-CCW quads of the oriented 3D deferred projection volume box.
-// Rendered with RL_CULL_FACE_FRONT (back faces) + depth test disabled so the
-// fragment shader projects directly onto every real 3D surface inside the box
-// (terrain, raised stone paving, stairs, curbs, rocks, water).
-static void SurfaceFreeze_EmitVolumeBox(const VC_SurfaceFreezeInstance *inst, float y0, float y1)
-{
-    float cx = inst->centerX, cz = inst->centerZ;
-    float ux = inst->axisU.x * inst->halfU, uz = inst->axisU.z * inst->halfU;
-    float vx = inst->axisV.x * inst->halfV, vz = inst->axisV.z * inst->halfV;
-
-    Vector3 p000 = { cx - ux - vx, y0, cz - uz - vz };
-    Vector3 p100 = { cx + ux - vx, y0, cz + uz - vz };
-    Vector3 p101 = { cx + ux + vx, y0, cz + uz + vz };
-    Vector3 p001 = { cx - ux + vx, y0, cz - uz + vz };
-
-    Vector3 p010 = { cx - ux - vx, y1, cz - uz - vz };
-    Vector3 p110 = { cx + ux - vx, y1, cz + uz - vz };
-    Vector3 p111 = { cx + ux + vx, y1, cz + uz + vz };
-    Vector3 p011 = { cx - ux + vx, y1, cz - uz + vz };
-
-    rlCheckRenderBatchLimit(24);
-    rlBegin(RL_QUADS);
-    rlColor4ub(255, 255, 255, 255);
-
-    // +Y top (k x i = +j)
-    rlVertex3f(p010.x, p010.y, p010.z);
-    rlVertex3f(p011.x, p011.y, p011.z);
-    rlVertex3f(p111.x, p111.y, p111.z);
-    rlVertex3f(p110.x, p110.y, p110.z);
-
-    // -Y bottom (i x k = -j)
-    rlVertex3f(p000.x, p000.y, p000.z);
-    rlVertex3f(p100.x, p100.y, p100.z);
-    rlVertex3f(p101.x, p101.y, p101.z);
-    rlVertex3f(p001.x, p001.y, p001.z);
-
-    // +U face (j x k = +i)
-    rlVertex3f(p100.x, p100.y, p100.z);
-    rlVertex3f(p110.x, p110.y, p110.z);
-    rlVertex3f(p111.x, p111.y, p111.z);
-    rlVertex3f(p101.x, p101.y, p101.z);
-
-    // -U face (k x j = -i)
-    rlVertex3f(p000.x, p000.y, p000.z);
-    rlVertex3f(p001.x, p001.y, p001.z);
-    rlVertex3f(p011.x, p011.y, p011.z);
-    rlVertex3f(p010.x, p010.y, p010.z);
-
-    // +V face (i x j = +k)
-    rlVertex3f(p001.x, p001.y, p001.z);
-    rlVertex3f(p101.x, p101.y, p101.z);
-    rlVertex3f(p111.x, p111.y, p111.z);
-    rlVertex3f(p011.x, p011.y, p011.z);
-
-    // -V face (j x i = -k)
-    rlVertex3f(p000.x, p000.y, p000.z);
-    rlVertex3f(p010.x, p010.y, p010.z);
-    rlVertex3f(p110.x, p110.y, p110.z);
-    rlVertex3f(p100.x, p100.y, p100.z);
-
-    rlEnd();
-}
+#include "core/composition/common/vc_surface_projection.inl"
 
 void VC_SurfaceFreeze_Draw3D(Camera3D cam)
 {
@@ -1643,7 +1607,8 @@ void VC_SurfaceFreeze_DrawRefraction(Camera3D cam)
         if (s_sfrzSh.locRimeFrostColor >= 0) SetShaderValue(s_sfrzSh.shader, s_sfrzSh.locRimeFrostColor, &rimeLin,     SHADER_UNIFORM_VEC3);
 
         rlSetTexture(fs->tex.id);
-        SurfaceFreeze_EmitVolumeBox(inst, volY0, volY1);
+        VC_EmitSurfaceBox(inst->centerX, inst->centerZ, inst->axisU, inst->axisV,
+                          inst->halfU, inst->halfV, volY0, volY1);
         rlDrawRenderBatchActive();
     }
 

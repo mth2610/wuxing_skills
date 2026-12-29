@@ -42,8 +42,8 @@ void main()
         float archMask = smoothstep(0.16, 0.52, fragHeight) * (1.0 - smoothstep(0.78, 0.98, fragHeight));
         float sunGate = smoothstep(0.05, 0.24, dot(lit, vec3(0.25, 0.60, 0.15)));
         float waveRipple = windSheen * (0.45 + 0.55 * windSheen) * archMask * sunGate;
-        lit = lit * (1.0 + waveRipple * 0.26)
-            + u_lightColor * (vec3(0.28, 0.30, 0.10) * (waveRipple * 0.58));
+        lit = lit * (1.0 + waveRipple * 0.10)
+            + u_lightColor * (vec3(0.16, 0.20, 0.08) * (waveRipple * 0.22));
     }
 
     if (u_gfxDebugView == 8) {

@@ -171,9 +171,7 @@ void IBL_Update(void)
     float sunI = Environment_GetSunIntensity();
     Vector3 sunCol = Vector3Scale(IBL_ColorToVec3(Environment_GetSunColor()), sunI);
     Vector3 skyAmb = IBL_ColorToVec3(Environment_GetSkyAmbient());
-    Vector3 gndAmb = IBL_ColorToVec3(Environment_GetGroundAmbient());
-    Vector3 bounce = Environment_GetGroundBounceTint();
-    gndAmb = (Vector3){ gndAmb.x * bounce.x * 1.4f, gndAmb.y * bounce.y * 1.4f, gndAmb.z * bounce.z * 1.4f };
+    Vector3 gndAmb = Vector3Scale(IBL_ColorToVec3(Environment_GetGroundAmbient()), 0.90f);
 
     bool envChanged = s_dirty ||
                       Vec3Changed(sunToLight, s_lastSunDir, 1e-4f) ||

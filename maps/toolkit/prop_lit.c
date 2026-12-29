@@ -5,6 +5,7 @@
 #include "core/vfx_light.h"
 #include "core/ibl_system.h"
 #include "core/clustered_lights.h"
+#include "core/gfx_debug.h"
 #include "environment/environment_system.h"
 #include "raymath.h"
 #include "rlgl.h"
@@ -20,6 +21,7 @@ static int s_locRockAridMode = -1;
 static int s_locRockVolcanicMode = -1;
 static int s_locRockAlpineMode = -1;
 static int s_locRockMetallicMode = -1;
+static int s_locGfxDebugView = -1;
 static float s_rockAridMode = 0.0f;
 static float s_rockVolcanicMode = 0.0f;
 static float s_rockAlpineMode = 0.0f;
@@ -66,6 +68,7 @@ Shader PropLit_GetShader(void)
     s_locRockVolcanicMode = GetShaderLocation(shader, "u_rockVolcanicMode");
     s_locRockAlpineMode = GetShaderLocation(shader, "u_rockAlpineMode");
     s_locRockMetallicMode = GetShaderLocation(shader, "u_rockMetallicMode");
+    s_locGfxDebugView = GetShaderLocation(shader, "u_gfxDebugView");
 
     MapShadow_ConfigureShader(shader);
 
@@ -167,6 +170,11 @@ void PropLit_UpdateLighting(void)
   if (s_locRockMetallicMode >= 0)
   {
     SetShaderValue(shader, s_locRockMetallicMode, &s_rockMetallicMode, SHADER_UNIFORM_FLOAT);
+  }
+  if (s_locGfxDebugView >= 0)
+  {
+    int dbgView = (int)GfxDebug_GetView();
+    SetShaderValue(shader, s_locGfxDebugView, &dbgView, SHADER_UNIFORM_INT);
   }
 
   MapShadow_UpdateShader(shader);

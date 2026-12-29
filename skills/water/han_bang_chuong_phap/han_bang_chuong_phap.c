@@ -245,6 +245,8 @@ static VFX_SurfaceFreezeConfig Ice(VFX_SurfaceFreezePreset preset, Vector3 sourc
 {
     VFX_SurfaceFreezeConfig ice = VFX_SurfaceFreeze_DefaultConfig();
     VFX_SurfaceFreeze_ApplyPreset(&ice, preset);
+    // Keep each move's footprint and use the same snow cover on paths and fields.
+    VFX_SurfaceFreeze_ApplyStyle(&ice, VFX_SURFACE_FREEZE_STYLE_SNOW_ICE);
     ice.source = source;
     ice.spreadDuration = spread;
     ice.holdDuration = hold;
@@ -390,7 +392,6 @@ static void Release(Cast *c, HBCPMove move)
         VFX_SurfaceFreezeConfig field = Ice(VFX_SURFACE_FREEZE_PRESET_PERMAFROST_FIELD,
                                            c->aim, .15f, .71f, .52f);
         field.radius = SEAL_RADIUS;
-        field.frostDensity = .54f;
         field.crackDensity = 1.28f;
         VFX_ComposeSurfaceFreeze(&field);
         Vector3 ground = Ground(c->aim, .14f);

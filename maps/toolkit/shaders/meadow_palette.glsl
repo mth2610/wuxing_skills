@@ -13,10 +13,10 @@
 //
 // Colour-space note: values are returned unchanged. Whether the caller treats them as linear
 // or display-referred is decided by the consuming shader, not here.
-const vec3  MEADOW_PALETTE_DEEP_MOSS    = vec3(0.118, 0.205, 0.068);
-const vec3  MEADOW_PALETTE_LUSH_CLOVER  = vec3(0.188, 0.268, 0.088);
-const vec3  MEADOW_PALETTE_SUNLIT_GOLD  = vec3(0.280, 0.318, 0.106);
-const vec3  MEADOW_PALETTE_DRY_CREST    = vec3(0.365, 0.338, 0.128);
+const vec3  MEADOW_PALETTE_DEEP_MOSS    = vec3(0.132, 0.205, 0.088);
+const vec3  MEADOW_PALETTE_LUSH_CLOVER  = vec3(0.195, 0.264, 0.104);
+const vec3  MEADOW_PALETTE_SUNLIT_GOLD  = vec3(0.272, 0.312, 0.118);
+const vec3  MEADOW_PALETTE_DRY_CREST    = vec3(0.340, 0.318, 0.136);
 
 const float MEADOW_PALETTE_CLOVER_EDGE0 = 0.14;
 const float MEADOW_PALETTE_CLOVER_EDGE1 = 0.42;
@@ -53,13 +53,19 @@ float MeadowHabitat(vec2 p)
 vec3 MeadowGround(vec3 soil, vec3 canopy, float roots, float colony,
                   float liveTurf, float distanceToEye)
 {
-    float farMix = smoothstep(12.0, 46.0, distanceToEye);
-    float cover = mix(roots, colony, farMix);
-    float weight = clamp(cover * liveTurf, 0.0, 1.0) * mix(0.48, 0.64, farMix);
+    float farMix = smoothstep(14.0, 52.0, distanceToEye);
+    float cover = mix(colony * 0.85 + roots * 0.15, colony, farMix);
+    float weight = clamp(cover * liveTurf, 0.0, 1.0) * mix(0.56, 0.78, farMix);
     const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
-    vec3 matched = canopy * (dot(soil, luma) / max(dot(canopy, luma), 0.001));
-    // Subtle mossy under-turf bed AO directly beneath dense foreground tufts
-    // so gaps between blades read as shaded meadow thatch instead of bright bare clay.
-    float turfBedAO = mix(1.0, 0.76, clamp(roots * liveTurf, 0.0, 1.0) * (1.0 - farMix * 0.85));
+    float soilLuma = dot(soil, luma);
+    float canopyLuma = max(dot(canopy, luma), 0.001);
+    // Keep bare dirt bright, but pull rooted meadow understory softly toward shaded mossy turf
+    // so sunlit grass blades read brighter than the root bed (never dark spikes on pale ground),
+    // and smoothly match the lit grass canopy value where distant blades fade out.
+    float targetLuma = mix(mix(soilLuma, canopyLuma * 1.18, 0.42), canopyLuma * 1.24, farMix);
+    vec3 matched = canopy * (targetLuma / canopyLuma);
+    // Colony-mip-driven bed shade stays smooth with zero per-tuft horizontal pancake striping.
+    float bedMask = clamp(colony * liveTurf, 0.0, 1.0);
+    float turfBedAO = mix(1.0, 0.80, bedMask * (1.0 - farMix * 0.48));
     return mix(soil, matched, weight) * turfBedAO;
 }
