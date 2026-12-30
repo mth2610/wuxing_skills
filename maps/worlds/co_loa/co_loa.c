@@ -519,15 +519,18 @@ bool GetWaterInfoCoLoaMap(float x, float z, float *outSurfaceY, float *outWaterD
 
 void SetWaterInteractorCoLoaMap(Vector3 position, Vector3 velocity, float radius)
 {
-    if (!s_paddyWater.ready) return;
-    const float depth = CL_WATER_Y - ClTerrainBedY(position.x, position.z);
-    if (depth <= 0.01f) return;
-    MapProp_SetWaterInteractor(&s_paddyWater, position, velocity, radius, Clamp(depth, 0.0f, 1.0f));
+    float surfY = 0.0f, depth = 0.0f;
+    const float sub = (GetWaterInfoCoLoaMap(position.x, position.z, &surfY, &depth) && depth > 0.01f)
+                          ? Clamp((surfY + 0.25f - position.y) / 0.60f, 0.0f, 1.0f)
+                          : 0.0f;
+    if (s_paddyWater.ready) MapProp_SetWaterInteractor(&s_paddyWater, position, velocity, radius, sub);
+    if (s_waterSurf.ready)  MapProp_SetWaterInteractor(&s_waterSurf, position, velocity, radius, sub);
 }
 
 void AddWaterRippleCoLoaMap(Vector3 position, float radius, float intensity)
 {
     if (s_paddyWater.ready) MapProp_AddWaterRipple(&s_paddyWater, position, radius, intensity);
+    if (s_waterSurf.ready)  MapProp_AddWaterRipple(&s_waterSurf, position, radius, intensity);
 }
 
 bool CoLoa_FindAnchorById(const char *anchorId, Vector3 *outPos)

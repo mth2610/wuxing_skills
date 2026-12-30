@@ -18,6 +18,7 @@ uniform sampler2D u_ssrTex;         // AAA Phase 5 — Hi-Z SSR reflection radia
 uniform float     u_ssrEnabled;
 uniform sampler2D u_waveFieldTex;
 uniform int u_waveFieldEnabled;
+uniform vec4 u_sweBounds;           // xy = global SWE centerXZ, zw = invHalfSizeXZ (0 = legacy local coord)
 uniform sampler2D u_flowFieldTex;   // SWE velocity field: RG = 0.5 + v * 0.25, A = wet
 uniform int u_flowFieldEnabled;
 uniform sampler2D u_waveNormalTex;  // Procedural 6-octave tileable wave normal/height/hash map
@@ -440,8 +441,9 @@ void main()
         waveFacet = clamp(waveFacet + silkWaveH * (0.22 * silkWaveFalloff * shoreFade), -1.0, 1.0);
     }
 
-    // Conditional wave-field sampling (2D Shallow-Water PDE wave grid)
+    // Real 2D Shallow-Water Equation (SWE) wave heightfield sampling (slopes, height, advected foam)
     vec2 interactSlope = vec2(0.0);
+    float sweHeight = 0.0;
     float waveCurvature = 0.0;
     float wakeCrestHighlight = 0.0;
     float dynamicWakeFoam = 0.0;
@@ -449,25 +451,37 @@ void main()
     float rippleBoilFoam = 0.0;
 
     if (u_waveFieldEnabled > 0) {
-        vec2 waveUv = fragLakeCoord * 0.5 + 0.5;
+        bool isGlobalSwe = (u_sweBounds.z > 0.0001);
+        vec2 sweRel = isGlobalSwe ? ((fragWorldXZ - u_sweBounds.xy) * u_sweBounds.zw) : fragLakeCoord;
+        vec2 waveUv = sweRel * 0.5 + 0.5;
+        vec2 wUvDx = isGlobalSwe ? (xzDx * (u_sweBounds.zw * 0.5)) : lakeDx;
+        vec2 wUvDy = isGlobalSwe ? (xzDy * (u_sweBounds.zw * 0.5)) : lakeDy;
         float gridFade = 1.0;
-        if (u_waterShape == 3) {
+        if (isGlobalSwe) {
+            float mRel = max(abs(sweRel.x), abs(sweRel.y));
+            gridFade = 1.0 - smoothstep(0.76, 0.98, mRel);
+        } else if (u_waterShape == 3) {
             vec2 edge = smoothstep(vec2(0.68), vec2(0.92), abs(fragLakeCoord));
             gridFade = (1.0 - edge.x) * (1.0 - edge.y);
         }
         if (gridFade > 0.001) {
-            vec4 waveField = textureGrad(u_waveFieldTex, waveUv, lakeDx, lakeDy);
+            vec4 waveField = textureGrad(u_waveFieldTex, waveUv, wUvDx, wUvDy);
             vec2 waveDev = waveField.rg - vec2(128.0 / 255.0);
-            float waveGate = smoothstep(0.016, 0.048, length(waveDev));
-            interactSlope += waveDev * (1.65 * gridFade * waveGate);
-            float waveCrest = max(0.0, waveField.b - (128.0 / 255.0) - ((u_flowFieldEnabled > 0) ? 0.02 : 0.0));
-            if (waveCrest > 0.015) {
-                wakeCrestHighlight = max(wakeCrestHighlight, waveCrest * (0.85 * gridFade));
-                waveCurvature = wakeCrestHighlight * 2.5;
+            float devLen = length(waveDev);
+            float waveGate = smoothstep(0.006, 0.022, devLen);
+            // Physical dh/dx, dh/dz slopes decoded directly from the 2D SWE heightfield
+            float slopeScale = isGlobalSwe ? 2.38 : 1.65;
+            interactSlope += waveDev * (slopeScale * gridFade * waveGate);
+            float hVal = (waveField.b - (128.0 / 255.0)) * (isGlobalSwe ? 0.645 : 0.25);
+            sweHeight = hVal * gridFade;
+            float waveCrest = max(0.0, sweHeight);
+            if (waveCrest > 0.006) {
+                wakeCrestHighlight = max(wakeCrestHighlight, min(1.0, waveCrest * 5.2));
+                waveCurvature = clamp(sweHeight * 3.8, -0.20, 0.25);
             }
-            float simFoam = smoothstep(0.12, 0.60, waveField.a) * gridFade;
-            if (simFoam > 0.01) {
-                dynamicWakeFoam = max(dynamicWakeFoam, simFoam * 0.75);
+            float simFoam = smoothstep(0.10, 0.85, waveField.a) * 0.62 * gridFade;
+            if (simFoam > 0.005) {
+                dynamicWakeFoam = max(dynamicWakeFoam, simFoam);
             }
         }
     }
@@ -538,71 +552,15 @@ void main()
         }
     }
 
-    // Direct player/entity water interactor wake
+    // Player/entity water wakes now come 100% from the physical 2D SWE heightfield above
+    // (zero fake analytical V-wake cones or geometric contact donuts). Retain submerged for contact shadow only.
     float submerged = (u_waterSubmerged > 0.0) ? u_waterSubmerged : u_waterInteractor.y;
-    if (u_waterRadius > 0.01 && submerged > 0.01) {
-        vec2 toInteractor = fragWorldXZ - u_waterInteractor.xz;
-        float iDistSq = dot(toInteractor, toInteractor);
-        float playerRad = max(u_waterRadius, 0.35);
-        float maxRange = playerRad * 7.0;
-        if (iDistSq < maxRange * maxRange) {
-            float invIDist = (iDistSq > 1e-8) ? inversesqrt(iDistSq) : 0.0;
-            float iDist = iDistSq * invIDist;
-            float normDist = iDist / playerRad;
-            float speedSq = dot(u_waterVelocity.xz, u_waterVelocity.xz);
-            float speed = (speedSq > 1e-8) ? sqrt(speedSq) : 0.0;
-            vec2 moveDir = (speed > 0.05) ? (u_waterVelocity.xz / speed) : vec2(0.0);
-
-            if (normDist < 2.6) {
-                float subClamped = clamp(submerged, 0.0, 1.0);
-                float contactRing = smoothstep(0.60, 0.95, normDist) * (1.0 - smoothstep(0.95, 1.55, normDist));
-                float moveSlopeGate = smoothstep(0.20, 1.20, speed);
-                // Continuous gentle standing capillary rings around wading feet (WebGL2 f0)
-                float microRing = sin(22.0 * iDist - 5.8 * u_time) * exp(-abs(iDist - playerRad * 1.05) * 2.5);
-                interactSlope += (toInteractor * invIDist) * ((contactRing * mix(0.10, 0.24, moveSlopeGate) + microRing * 0.075) * subClamped);
-                dynamicWakeFoam = max(dynamicWakeFoam, (contactRing * (0.24 + 0.36 * moveSlopeGate) + max(microRing, 0.0) * 0.14) * subClamped);
-                rippleCrestGlow += max(microRing, 0.0) * 0.09 * subClamped;
-            }
-
-            if (speed > 0.08) {
-                float alongMove = dot(toInteractor, moveDir);
-                vec2 perpDir = vec2(-moveDir.y, moveDir.x);
-                float signedAcross = dot(toInteractor, perpDir);
-                float acrossMove = abs(signedAcross);
-                float sideSign = (signedAcross >= 0.0) ? 1.0 : -1.0;
-                float speedFactor = clamp(speed * 0.40 + 0.20, 0.0, 1.1);
-                float invPlayerRad = 1.0 / playerRad;
-
-                if (alongMove > -0.15 && alongMove < playerRad * 1.6) {
-                    float bowDist = length(vec2(max(alongMove, 0.0) * 1.4, acrossMove));
-                    float bowEnvelope = exp(-bowDist * 2.8 * invPlayerRad) * speedFactor * clamp(submerged, 0.0, 1.0);
-                    interactSlope += moveDir * (bowEnvelope * 0.22);
-                    dynamicWakeFoam = max(dynamicWakeFoam, bowEnvelope * 0.48);
-                }
-
-                float trailDist = -alongMove;
-                if (trailDist > 0.08 && trailDist < 3.8) {
-                    float vWidth = trailDist * 0.36 + playerRad * 0.45;
-                    float vDist = abs(acrossMove - vWidth);
-                    float trailFade = 1.0 - smoothstep(playerRad * 0.8, 3.6, trailDist);
-                    float vOsc = cos(trailDist * 8.5 - t * 4.5) * 0.5 + 0.5;
-                    float vWave = exp(-vDist * 3.6 * invPlayerRad) * vOsc * trailFade * speedFactor;
-
-                    // Pre-normalized combination of orthonormal (perpDir, moveDir): 1/sqrt(1 + 0.35^2) = 0.9438584
-                    vec2 wakeOutward = (perpDir * sideSign - moveDir * 0.35) * 0.9438584;
-                    interactSlope += wakeOutward * (vWave * 0.19);
-                    dynamicWakeFoam = max(dynamicWakeFoam, vWave * 0.42);
-                    wakeCrestHighlight = max(wakeCrestHighlight, vWave * 0.45);
-                }
-            }
-        }
-    }
 
     // Soft-clamp accumulated interaction slope to prevent normal inversion
     float iSlopeLenSq = dot(interactSlope, interactSlope);
-    if (iSlopeLenSq > 0.1764) {
-        interactSlope *= 0.42 * inversesqrt(iSlopeLenSq);
-        iSlopeLenSq = 0.1764;
+    if (iSlopeLenSq > 0.36) {
+        interactSlope *= 0.60 * inversesqrt(iSlopeLenSq);
+        iSlopeLenSq = 0.36;
     }
 
     slope += interactSlope * shoreFade;
@@ -913,14 +871,15 @@ void main()
                 float flowAeration = clamp(flowSpeed * 1.5, 0.0, 0.75);
                 float riffleStress = flowAeration * smoothstep(0.02, 0.10, waterDepth) * (1.0 - smoothstep(0.08, 0.35, waterDepth));
                 float riffleLacing = riffleStress * smoothstep(0.42, 0.72, foamWeb) * 0.22;
-                float wakeLacing   = max(wakeFoamTex * 0.90, dynamicWakeFoam * 0.55);
+                // Strictly cellular clumped wake foam (zero flat solid white rings on rivers/moats)
+                float wakeLacing   = max(wakeFoamTex * 0.92, dynamicWakeFoam * smoothstep(0.24, 0.74, foamWeb) * 0.42);
                 brokenFoam = clamp(max(riffleLacing, wakeLacing), 0.0, 0.85);
             } else {
                 float contactRipple = sin(waterDepth * 36.0 - t * 4.2) * exp(-waterDepth * 7.5);
                 brokenFoam = smoothstep(0.46, 0.78, contactMask * 0.60 + (foamWeb - 0.5) * 0.72);
                 brokenFoam = max(brokenFoam, meniscusLip * 0.38 * smoothstep(0.36, 0.68, foamWeb));
                 brokenFoam += max(contactRipple, 0.0) * 0.14 * contactMask;
-                brokenFoam = clamp(max(brokenFoam, max(wakeFoamTex, dynamicWakeFoam * 0.60)), 0.0, 0.95);
+                brokenFoam = clamp(max(brokenFoam, max(wakeFoamTex, dynamicWakeFoam * smoothstep(0.22, 0.70, foamWeb) * 0.46)), 0.0, 0.95);
             }
         }
     }
@@ -981,8 +940,9 @@ void main()
     float scatterDensity = 0.42 + 0.58 * volumeInScatter;
     waterVolumeColor *= (1.0 - 0.45 * bankShadow) * waterSurfaceShade;
     waterVolumeColor *= (0.28 + u_ambientColor * 0.74 + effectiveLight * 0.42) * scatterDensity;
-    // Disturbed wave-crest backlit translucency lift (Thuy-Anh lakeFS L302-304)
-    waterVolumeColor += vec3(0.08, 0.12, 0.11) * (waveLip * 0.45 + wakeCrestHighlight * 0.35) * (0.35 + 0.65 * daySkyScale);
+    // Physical SWE wave trough darkening & crest backlit translucency (Thuy-Anh lakeFS L300-305)
+    waterVolumeColor *= clamp(1.0 + sweHeight * 2.8, 0.70, 1.20);
+    waterVolumeColor += vec3(0.09, 0.13, 0.12) * (waveLip * 0.48 + wakeCrestHighlight * 0.40) * (0.35 + 0.65 * daySkyScale);
 
     float shoreFadeOptical = (u_waterShape == 3) ? smoothstep(0.005, 0.18, fragWaterDepth) : 1.0;
     float reflectWeight = clamp((fresnel * 0.80 + 0.16) * reflectScale * shoreFadeOptical,

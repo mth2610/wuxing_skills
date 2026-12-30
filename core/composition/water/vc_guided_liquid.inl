@@ -12,10 +12,11 @@
 //      VC_GuidedLiquid_DrawShadowPass() and smart ground shadows in Draw3D
 //      when shadow mapping is disabled.
 
-#define GUIDED_LIQUID_MAX_INSTANCES 16
-#define GUIDED_LIQUID_MAX_SAMPLES   2800
-#define GUIDED_LIQUID_MAX_SPLASH    400
-#define GUIDED_LIQUID_TOTAL_CAP     (GUIDED_LIQUID_MAX_SAMPLES + GUIDED_LIQUID_MAX_SPLASH)
+#define GUIDED_LIQUID_MAX_INSTANCES     16
+#define GUIDED_LIQUID_MAX_SAMPLES       2800
+#define GUIDED_LIQUID_MAX_SPLASH        400
+#define GUIDED_LIQUID_TOTAL_CAP         (GUIDED_LIQUID_MAX_SAMPLES + GUIDED_LIQUID_MAX_SPLASH)
+#define GUIDED_LIQUID_MAX_IMPACT_SHEETS 4
 
 typedef struct {
     bool active;
@@ -29,6 +30,8 @@ typedef struct {
     float lastRippleAge;
     float shedAccum;
     LiquidDesc material;
+    LiquidMeshSheetDesc impactSheets[GUIDED_LIQUID_MAX_IMPACT_SHEETS];
+    int impactSheetCount;
 } GuidedLiquidInstance;
 
 static GuidedLiquidInstance s_glInstances[GUIDED_LIQUID_MAX_INSTANCES];
@@ -910,6 +913,127 @@ bool VFX_GuidedLiquid_IsAnyActive(void)
 
 // ── Lifecycle Hooks (Update / Draw3D / SubmitSurface / ShadowPass) ───────────
 
+static void GL_PushImpactSheet(GuidedLiquidInstance *inst, LiquidMeshSheetMode mode,
+                               Vector3 origin, Vector3 fwd, float rotRad,
+                               float radiusOrLen, float spreadSpeed, float upSpeed,
+                               float arcSpanRad, float drift, float gravity,
+                               float bornTime, int seedOffset)
+{
+    if (!inst || inst->impactSheetCount >= GUIDED_LIQUID_MAX_IMPACT_SHEETS) return;
+    float fl = hypotf(fwd.x, fwd.z);
+    Vector3 hFwd = (fl > 1e-4f) ? (Vector3){fwd.x / fl, 0.0f, fwd.z / fl} : (Vector3){1.0f, 0.0f, 0.0f};
+    Vector3 hRight = {-hFwd.z, 0.0f, hFwd.x};
+    Vector3 sheetFwd = Vector3Add(Vector3Scale(hFwd, cosf(rotRad)), Vector3Scale(hRight, sinf(rotRad)));
+    int idx = inst->impactSheetCount++;
+    inst->impactSheets[idx] = (LiquidMeshSheetDesc){
+        .mode = mode,
+        .origin = origin,
+        .forward = sheetFwd,
+        .surfaceNormal = (Vector3){0.0f, 1.0f, 0.0f},
+        .rollRad = 0.0f,
+        .radiusOrLen = radiusOrLen,
+        .spreadSpeed = spreadSpeed,
+        .upSpeed = upSpeed,
+        .arcSpanRad = arcSpanRad,
+        .driftOrDur = drift,
+        .gravity = gravity,
+        .bornTime = bornTime,
+        .profileRow = (int)((unsigned int)(inst->handle * 19 + seedOffset * 11) & 63u)
+    };
+}
+
+static void GL_BuildImpactSheetsAndDroplets(GuidedLiquidInstance *inst, Vector3 impPt,
+                                            Vector3 fwd, bool hitWater)
+{
+    const VFX_GuidedLiquidConfig *cfg = &inst->cfg;
+    float emitR = (cfg->emissionRadius > 0.02f) ? cfg->emissionRadius : 0.42f;
+    float wetR = fmaxf(cfg->wetRadius, fmaxf(emitR * 2.2f, 1.15f));
+    float radGain = Clamp(wetR / 1.80f, 0.48f, 2.25f);
+    float spdScale = Clamp(cfg->splashVelocity / 4.2f, 0.65f, 2.0f);
+    float k = sqrtf(spdScale);
+    float grav = 9.81f * fmaxf(cfg->gravityScale, 0.45f);
+    float drift = Clamp(cfg->travelSpeed * 0.06f, 0.0f, 1.15f);
+    float amountScale = Clamp((cfg->splashDropletCount > 0 ? (float)cfg->splashDropletCount : 72.0f) / 72.0f,
+                              0.45f, 1.65f);
+
+    inst->impactSheetCount = 0;
+    int densities[GUIDED_LIQUID_MAX_IMPACT_SHEETS] = {0};
+
+    if (cfg->impactMode == VFX_LIQUID_IMPACT_VORTEX_MAELSTROM ||
+        cfg->impactMode == VFX_LIQUID_IMPACT_PIERCING_DRILL) {
+        bool isDrill = (cfg->impactMode == VFX_LIQUID_IMPACT_PIERCING_DRILL);
+        GL_PushImpactSheet(inst, LIQUID_SHEET_RADIAL_CROWN, impPt, fwd, 0.0f,
+                           (isDrill ? 0.24f : 0.34f) * radGain,
+                           (isDrill ? 1.55f : 2.25f) * radGain * k,
+                           (isDrill ? 4.95f : 4.35f) * k,
+                           2.0f * PI, drift * 0.25f, grav, 0.0f, 1);
+        densities[0] = 44;
+        GL_PushImpactSheet(inst, LIQUID_SHEET_REBOUND_JET, impPt, fwd, 0.42f,
+                           (isDrill ? 0.12f : 0.16f) * radGain,
+                           (isDrill ? 0.48f : 0.72f) * radGain * k,
+                           (isDrill ? 5.60f : 4.85f) * k,
+                           2.0f * PI, drift * 0.15f, grav, 0.115f * k, 2);
+        densities[1] = 24;
+    } else if (cfg->impactMode == VFX_LIQUID_IMPACT_EXPANDING_PUDDLE) {
+        GL_PushImpactSheet(inst, LIQUID_SHEET_OUTER_SPLASH, impPt, fwd, 0.0f,
+                           0.42f * radGain, 3.65f * radGain * k, 2.35f * k,
+                           2.0f * PI, drift * 0.65f, grav, 0.0f, 1);
+        densities[0] = 42;
+        GL_PushImpactSheet(inst, LIQUID_SHEET_RADIAL_CROWN, impPt, fwd, 0.55f,
+                           0.28f * radGain, 2.45f * radGain * k, 2.95f * k,
+                           2.0f * PI, drift * 0.45f, grav, 0.028f, 2);
+        densities[1] = 26;
+    } else {
+        /* Splash Crown / Explosive Burst / Deluge Cascade — Thuy-Anh 4-layer Worthington sequence */
+        bool isBurst = (cfg->impactMode == VFX_LIQUID_IMPACT_EXPLOSIVE_BURST);
+        bool isWhip  = (cfg->preset == VFX_LIQUID_PRESET_WHIP_LASH);
+        float burstUp = isBurst ? 1.18f : 1.0f;
+        float burstSpd = isBurst ? 1.24f : 1.0f;
+        if (isWhip) {
+            /* Forward sweeping twin lash curtains on whip impact */
+            float cutLen = Clamp(wetR * 1.45f, 1.4f, 4.2f);
+            float sweepDur = 0.22f;
+            Vector3 hFwd = (hypotf(fwd.x, fwd.z) > 1e-4f)
+                ? Vector3Normalize((Vector3){fwd.x, 0.0f, fwd.z})
+                : (Vector3){1.0f, 0.0f, 0.0f};
+            Vector3 startP = Vector3Subtract(impPt, Vector3Scale(hFwd, cutLen * 0.35f));
+            GL_PushImpactSheet(inst, LIQUID_SHEET_SLASH_LEFT, startP, hFwd, 0.0f,
+                               cutLen, 2.05f * k, 4.45f * k, 0.48f, sweepDur, grav, 0.0f, 1);
+            densities[0] = 52;
+            GL_PushImpactSheet(inst, LIQUID_SHEET_SLASH_RIGHT, startP, hFwd, 0.0f,
+                               cutLen, 2.30f * k, 3.05f * k, 0.48f, sweepDur, grav, 0.0f, 2);
+            densities[1] = 52;
+            if (hitWater) {
+                MapManager_AddWaterSlashWake(startP, hFwd, cutLen, 0.48f, sweepDur, spdScale);
+            }
+        } else {
+            GL_PushImpactSheet(inst, LIQUID_SHEET_RADIAL_CROWN, impPt, fwd, 0.0f,
+                               0.34f * radGain, 2.08f * radGain * k * burstSpd, 4.68f * k * burstUp,
+                               2.0f * PI, drift * 0.55f, grav, 0.000f, 1);
+            densities[0] = 54;
+            GL_PushImpactSheet(inst, LIQUID_SHEET_OUTER_SPLASH, impPt, fwd, 0.61f,
+                               0.40f * radGain, 3.35f * radGain * k * burstSpd, 2.95f * k * burstUp,
+                               2.0f * PI, drift * 0.78f, grav, 0.021f, 2);
+            densities[1] = 42;
+            GL_PushImpactSheet(inst, LIQUID_SHEET_RADIAL_CROWN, impPt, fwd, 0.44f,
+                               0.25f * radGain, 1.45f * radGain * k * burstSpd, 4.22f * k * burstUp,
+                               2.0f * PI, drift * 0.45f, grav, 0.041f, 3);
+            densities[2] = 28;
+            GL_PushImpactSheet(inst, LIQUID_SHEET_REBOUND_JET, impPt, fwd, 0.33f,
+                               0.14f * radGain, 0.58f * radGain * k, 5.10f * k * burstUp,
+                               2.0f * PI, drift * 0.30f, grav, 0.145f * k, 4);
+            densities[3] = 22;
+        }
+    }
+
+    for (int s = 0; s < inst->impactSheetCount; ++s) {
+        if (densities[s] > 0) {
+            LiquidDroplets_SpawnFromSheet(&inst->impactSheets[s], 0.0f,
+                                          densities[s], amountScale, true, hitWater);
+        }
+    }
+}
+
 void VC_GuidedLiquid_Update(float dt)
 {
     if (s_glLiveInit && s_glLiveConfig.preset != s_glLastLivePreset) {
@@ -950,9 +1074,9 @@ void VC_GuidedLiquid_Update(float dt)
                     Vector3 vel = Vector3Scale(fwd, fmaxf(cfg->travelSpeed, 4.0f));
                     MapManager_SetWaterInteractor((Vector3){spine.x, waterY, spine.z},
                                                   vel, fmaxf(emitR * 1.6f, 0.55f));
-                    if (inst->age - inst->lastRippleAge >= 0.14f) {
+                    if (inst->age - inst->lastRippleAge >= 0.09f) {
                         inst->lastRippleAge = inst->age;
-                        MapManager_AddWaterRipple((Vector3){spine.x, waterY, spine.z}, 2.4f, 0.55f);
+                        MapManager_AddWaterWake((Vector3){spine.x, waterY, spine.z}, vel, 1.05f);
                     }
                 }
             }
@@ -986,28 +1110,16 @@ void VC_GuidedLiquid_Update(float dt)
 
             if (cfg->renderBackend == VFX_LIQUID_BACKEND_MESH) {
                 float surfY = hitWater ? waterY : GL_GroundY(cfg->target.x, cfg->target.z, cfg->target.y);
-                Vector3 impPt = {cfg->target.x, surfY + 0.04f, cfg->target.z};
-                int dropCount = (cfg->splashDropletCount > 0)
-                    ? (int)Clamp((float)cfg->splashDropletCount * 1.6f, 36.0f, 220.0f)
-                    : 88;
-                float crownR = fmaxf(cfg->wetRadius * 0.65f, fmaxf(emitR * 1.8f, 0.75f));
-                float intensity = Clamp(cfg->splashVelocity / 4.2f, 0.65f, 2.2f);
-                if (cfg->impactMode == VFX_LIQUID_IMPACT_PIERCING_DRILL) {
-                    LiquidDroplets_SpawnBurst(impPt, (Vector3){-fwd.x * 0.25f, 1.0f, -fwd.z * 0.25f},
-                                              dropCount, 2.2f * intensity, 6.2f * intensity, 0.58f,
-                                              Clamp(emitR * 2.1f, 0.75f, 1.45f), true);
-                } else if (cfg->impactMode == VFX_LIQUID_IMPACT_EXPANDING_PUDDLE) {
-                    LiquidDroplets_SpawnBurst(impPt, (Vector3){fwd.x * 0.45f, 0.85f, fwd.z * 0.45f},
-                                              (dropCount * 2) / 3, 1.6f * intensity, 4.4f * intensity, 1.15f,
-                                              Clamp(emitR * 1.9f, 0.70f, 1.35f), true);
-                } else {
-                    LiquidDroplets_SpawnCrownSplash(impPt, crownR, dropCount, intensity);
-                }
+                Vector3 impPt = {cfg->target.x, surfY, cfg->target.z};
+                GL_BuildImpactSheetsAndDroplets(inst, impPt, fwd, hitWater);
             }
 
             if (hitWater) {
-                MapManager_AddWaterRipple((Vector3){cfg->target.x, waterY, cfg->target.z},
-                                          fmaxf(cfg->wetRadius * 2.4f, 4.5f), 1.45f);
+                float spdScale = Clamp(cfg->splashVelocity / 4.2f, 0.65f, 2.0f);
+                if (cfg->preset != VFX_LIQUID_PRESET_WHIP_LASH || cfg->renderBackend != VFX_LIQUID_BACKEND_MESH) {
+                    MapManager_AddWaterImpact((Vector3){cfg->target.x, waterY, cfg->target.z},
+                                              fmaxf(emitR * 0.90f, 0.36f), spdScale);
+                }
                 Vector3 plungeVel = {fwd.x * 2.5f, -fmaxf(cfg->travelSpeed, 6.0f) * 0.65f, fwd.z * 2.5f};
                 MapManager_SetWaterInteractor((Vector3){cfg->target.x, waterY, cfg->target.z},
                                               plungeVel, fmaxf(emitR * 2.2f, 0.95f));
@@ -1620,11 +1732,11 @@ void VC_GuidedLiquid_DrawRefraction(Camera3D cam)
             }
         }
 
-        // ── Phase 3: Impact torn crowns, ballistic jets, vortex/drill ribbons ─
+        // ── Phase 3: Thuy-Anh Lagrangian ballistic impact sheets + vortex/drill ribbons ─
         if (inst->age >= inst->impactTime) {
             float impAge = inst->age - inst->impactTime;
             float impDur = fmaxf(inst->totalDuration - inst->impactTime, 0.95f);
-            float impFade = 1.0f - GL_SmoothStep(impDur * 0.58f, impDur, impAge);
+            float impFade = 1.0f - GL_SmoothStep(impDur * 0.64f, impDur, impAge);
             if (impFade > 0.01f) {
                 float gy = GL_GroundY(cfg->target.x, cfg->target.z, cfg->target.y);
                 Vector3 impCenter = {cfg->target.x, gy + 0.02f, cfg->target.z};
@@ -1653,54 +1765,47 @@ void VC_GuidedLiquid_DrawRefraction(Camera3D cam)
                                             (v % 2 == 0) ? LIQUID_MESH_KIND_WATER_BODY : LIQUID_MESH_KIND_FOAMY_CREST,
                                             0.46f, (Vector3){0.0f, 1.0f, 0.0f}, inst->age, impFade);
                     }
-                    if (cfg->impactCrown) {
-                        LiquidMesh_DrawTornCrown(impCenter, impAge, impDur * 0.82f,
-                                                 emitR * 0.65f, wetR * (isDrill ? 0.75f : 1.35f),
-                                                 (isDrill ? 1.15f : 0.95f) * spdScale,
-                                                 48, 10, 0.4f, inst->age, impFade);
+                }
+
+                /* Render Thuy-Anh Lagrangian ballistic sheets (Jacobian thickness + material rupture holes) */
+                if (cfg->impactCrown || cfg->preset == VFX_LIQUID_PRESET_WHIP_LASH) {
+                    for (int s = 0; s < inst->impactSheetCount; ++s) {
+                        const LiquidMeshSheetDesc *sd = &inst->impactSheets[s];
+                        if (impAge < sd->bornTime) continue;
+                        int cols = (sd->mode == LIQUID_SHEET_REBOUND_JET) ? 48 : 84;
+                        int rows = 11;
+                        LiquidMesh_DrawLagrangianSheet(sd, impAge, cols, rows, impFade);
                     }
-                } else {
-                    // Splash Crown / Explosive Burst / Expanding Puddle / Deluge Cascade
-                    bool isPuddle = (cfg->impactMode == VFX_LIQUID_IMPACT_EXPANDING_PUDDLE);
-                    bool isBurst  = (cfg->impactMode == VFX_LIQUID_IMPACT_EXPLOSIVE_BURST);
+                }
+
+                /* Keep subtle secondary accent ballistic tendrils only for explosive/deluge modes */
+                if (cfg->impactMode == VFX_LIQUID_IMPACT_EXPLOSIVE_BURST ||
+                    cfg->impactMode == VFX_LIQUID_IMPACT_DELUGE_CASCADE) {
                     bool isDeluge = (cfg->impactMode == VFX_LIQUID_IMPACT_DELUGE_CASCADE);
-
-                    if (cfg->impactCrown) {
-                        float outerPeak = (isPuddle ? 0.48f : (isBurst ? 1.55f : 1.18f)) * spdScale;
-                        LiquidMesh_DrawTornCrown(impCenter, impAge, impDur * 0.85f,
-                                                 emitR * 0.62f, wetR * (isPuddle ? 1.85f : 1.45f),
-                                                 outerPeak, 52, 10, 0.2f, inst->age, impFade);
-                        if (!isPuddle) {
-                            LiquidMesh_DrawTornCrown(impCenter, impAge * 0.90f, impDur * 0.72f,
-                                                     emitR * 0.36f, wetR * 0.85f,
-                                                     outerPeak * 1.30f, 44, 9, 1.65f, inst->age, impFade * 0.92f);
-                        }
-                    }
-
-                    int jetN = isPuddle ? 8 : (isBurst ? 16 : 12);
-                    float jetLife = impDur * 0.82f;
+                    int jetN = 5;
+                    float jetLife = impDur * 0.72f;
                     for (int j = 0; j < jetN; ++j) {
                         float h0 = AnalyticFlow_HaltonSeed(j + 17, 0);
                         float h1 = AnalyticFlow_HaltonSeed(j + 17, 1);
-                        float ang = ((float)j / (float)jetN) * 2.0f * PI + (h0 - 0.5f) * 0.38f;
-                        float vOut = (isPuddle ? 2.4f : (isBurst ? 4.4f : 3.2f)) * (0.72f + 0.55f * h1) * spdScale;
-                        float vUp  = (isPuddle ? 1.8f : (isDeluge ? 5.2f : (isBurst ? 5.6f : 4.6f))) * (0.78f + 0.45f * h0) * spdScale;
+                        float ang = ((float)j / (float)jetN) * 2.0f * PI + (h0 - 0.5f) * 0.45f;
+                        float vOut = (isDeluge ? 2.6f : 3.8f) * (0.75f + 0.45f * h1) * spdScale;
+                        float vUp  = (isDeluge ? 4.4f : 5.1f) * (0.78f + 0.40f * h0) * spdScale;
                         Vector3 jOrig = {
-                            impCenter.x + cosf(ang) * emitR * 0.35f,
-                            impCenter.y + (isDeluge ? 1.4f * (1.0f - GL_SmoothStep(0.0f, 0.55f, impAge)) : 0.05f),
-                            impCenter.z + sinf(ang) * emitR * 0.35f
+                            impCenter.x + cosf(ang) * emitR * 0.30f,
+                            impCenter.y + (isDeluge ? 1.2f * (1.0f - GL_SmoothStep(0.0f, 0.55f, impAge)) : 0.05f),
+                            impCenter.z + sinf(ang) * emitR * 0.30f
                         };
                         Vector3 jVel = {
-                            cosf(ang) * vOut + fwd.x * (isPuddle ? 1.1f : 0.65f),
-                            isDeluge ? (-2.2f + vUp * 0.45f) : vUp,
-                            sinf(ang) * vOut + fwd.z * (isPuddle ? 1.1f : 0.65f)
+                            cosf(ang) * vOut + fwd.x * 0.55f,
+                            isDeluge ? (-1.8f + vUp * 0.45f) : vUp,
+                            sinf(ang) * vOut + fwd.z * 0.55f
                         };
-                        float w0 = fmaxf(emitR * (0.28f + 0.14f * h1), 0.055f);
+                        float w0 = fmaxf(emitR * (0.16f + 0.08f * h1), 0.032f);
                         LiquidMesh_DrawBallisticJet(jOrig, jVel, 9.81f * fmaxf(cfg->gravityScale, 0.45f),
-                                                    impAge, jetLife, w0, 0.78f,
-                                                    18, 7,
-                                                    (j % 3 == 0) ? LIQUID_MESH_KIND_FOAMY_CREST : LIQUID_MESH_KIND_WATER_BODY,
-                                                    (float)j * 0.93f, inst->age, impFade);
+                                                    impAge, jetLife, w0, 0.85f,
+                                                    14, 7,
+                                                    (j % 2 == 0) ? LIQUID_MESH_KIND_WATER_BODY : LIQUID_MESH_KIND_FOAMY_CREST,
+                                                    (float)j * 0.93f, inst->age, impFade * 0.85f);
                     }
                 }
             }

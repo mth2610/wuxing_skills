@@ -175,12 +175,19 @@ bool MapManager_GetWaterInfoAt(float x, float z, float *outSurfaceY, float *outW
 
 void MapManager_SetWaterInteractor(Vector3 position, Vector3 velocity, float radius) {
     if (s_mapCount == 0 || !MapManager_Finite3(position) || !MapManager_Finite3(velocity) || !isfinite(radius) || radius<0) return;
+    float surfY = 0.0f, depth = 0.0f;
+    float sub = 0.0f;
+    if (MapManager_GetWaterInfoAt(position.x, position.z, &surfY, &depth) && depth > 0.01f) {
+        sub = fmaxf(0.0f, fminf(1.0f, (surfY + 0.30f - position.y) / 0.65f));
+    }
+    MapProp_SetGlobalWaterInteractor(position, velocity, radius, sub);
     void (*fn)(Vector3, Vector3, float) = s_maps[s_activeMapIndex].SetWaterInteractor;
     if (fn) fn(position, velocity, radius);
 }
 
 void MapManager_AddWaterRipple(Vector3 position, float radius, float intensity) {
     if (s_mapCount == 0 || !MapManager_Finite3(position) || !isfinite(radius) || radius<0 || !isfinite(intensity)) return;
+    MapProp_PushGlobalWaterRipple(position, radius, intensity);
     void (*fn)(Vector3, float, float) = s_maps[s_activeMapIndex].AddWaterRipple;
     if (fn) fn(position, radius, intensity);
 }
@@ -242,12 +249,13 @@ void MapManager_AddWaterWake(Vector3 position, Vector3 velocity, float power) {
     float spd = hypotf(velocity.x, velocity.z);
     if (spd < 0.04f) return;
     float ang = atan2f(velocity.z, velocity.x);
-    float k = fmaxf(0.14f, fminf(1.6f, power * spd * 0.22f));
-    MapProp_ScheduleWaterImpulse(position, 0.21f, 0.0f, -1.06f * k, -0.051f * k, 0.47f, 0.0f);
+    float k = fmaxf(0.18f, fminf(1.65f, power * spd * 0.24f));
+    /* Real physical 3-point Mexican-hat wake injected into the 128x128 SWE heightfield */
+    MapProp_ScheduleWaterImpulse(position, 0.28f, 0.0f, -1.55f * k, -0.090f * k, 0.10f, 0.0f);
     for (int s = -1; s <= 1; s += 2) {
         float dir = ang + (float)s * 1.85f;
-        Vector3 sideP = {position.x + cosf(dir) * 0.20f, position.y, position.z + sinf(dir) * 0.20f};
-        MapProp_ScheduleWaterImpulse(sideP, 0.14f, 0.0f, 0.68f * k, 0.022f * k, 0.42f, 0.0f);
+        Vector3 sideP = {position.x + cosf(dir) * 0.24f, position.y, position.z + sinf(dir) * 0.24f};
+        MapProp_ScheduleWaterImpulse(sideP, 0.20f, 0.0f, 1.00f * k, 0.045f * k, 0.07f, 0.0f);
     }
 }
 
@@ -456,6 +464,7 @@ float MapManager_GetGroundHeightAt(float x,float z) {
 
 void MapManager_Update(float dt) {
     if (s_mapCount == 0 || !isfinite(dt) || dt<0) return;
+    MapProp_UpdateGlobalWaterSWE(dt);
     if (s_maps[s_activeMapIndex].Update) {
         s_maps[s_activeMapIndex].Update(dt);
     }

@@ -1468,6 +1468,9 @@ void MapProp_AddWaterRipple(MapWaterSurface *water, Vector3 position, float radi
 // bounds contain position once TimeFX_Elapsed() reaches now + delaySec.
 void MapProp_ScheduleWaterImpulse(Vector3 position, float radius, float ringRadius,
                                   float velocity, float height, float foam, float delaySec);
+void MapProp_SetGlobalWaterInteractor(Vector3 position, Vector3 velocity, float radius, float submerged);
+void MapProp_PushGlobalWaterRipple(Vector3 position, float radius, float intensity);
+void MapProp_UpdateGlobalWaterSWE(float dt);
 void MapProp_ClearWaterImpulses(void);
 // Registers a transient soft contact shadow spot on water surfaces (e.g. hovering dragon/actor).
 // Automatically expires after 0.15s if not refreshed so killed VFX never leave stuck shadows.

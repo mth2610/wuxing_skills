@@ -492,15 +492,26 @@ bool GetWaterInfoDoBanMap(float x, float z, float *outSurfaceY, float *outDepth)
 
 void SetWaterInteractorDoBanMap(Vector3 pos, Vector3 vel, float radius)
 {
-    float depth = DB_BATH_WATER_Y-DbBathFloor(pos.x,pos.z,NULL);
-    if (s_bathWater.ready && depth > 0)
-        MapProp_SetWaterInteractor(&s_bathWater,pos,vel,radius,Clamp(depth,0,1));
+    float bathDepth = DB_BATH_WATER_Y - DbBathFloor(pos.x, pos.z, NULL);
+    if (s_bathWater.ready) {
+        float bathSub = (bathDepth > 0.01f) ? Clamp((DB_BATH_WATER_Y + 0.22f - pos.y) / 0.55f, 0.0f, 1.0f) : 0.0f;
+        MapProp_SetWaterInteractor(&s_bathWater, pos, vel, radius, bathSub);
+    }
+    if (s_waterSurf.ready) {
+        float surfY = 0.0f, depth = 0.0f;
+        float sub = (GetWaterInfoDoBanMap(pos.x, pos.z, &surfY, &depth) && depth > 0.01f && bathDepth <= 0.0f)
+                        ? Clamp((surfY + 0.25f - pos.y) / 0.60f, 0.0f, 1.0f)
+                        : 0.0f;
+        MapProp_SetWaterInteractor(&s_waterSurf, pos, vel, radius, sub);
+    }
 }
 
 void AddWaterRippleDoBanMap(Vector3 pos, float radius, float strength)
 {
-    if (s_bathWater.ready && DbBathFloor(pos.x,pos.z,NULL) < DB_BATH_WATER_Y)
-        MapProp_AddWaterRipple(&s_bathWater,pos,radius,strength);
+    if (s_bathWater.ready && DbBathFloor(pos.x, pos.z, NULL) < DB_BATH_WATER_Y)
+        MapProp_AddWaterRipple(&s_bathWater, pos, radius, strength);
+    if (s_waterSurf.ready)
+        MapProp_AddWaterRipple(&s_waterSurf, pos, radius, strength);
 }
 
 bool DoBan_FindAnchorById(const char *anchorId, Vector3 *outPos)

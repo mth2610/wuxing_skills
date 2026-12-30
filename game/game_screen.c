@@ -2581,6 +2581,30 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
             locoSlot = CHAR_ANIM_WALK;
     }
     CharacterModel_UpdateLocomotion(&player->anim, dt, locoSlot);
+
+    // Universal character-to-water interaction across Open World (all maps) & Arena modes:
+    // Kelvin V-wake, Mexican-hat ripples, cellular breaking foam, wading/swimming/dash spray & plunge crowns.
+    {
+        Vector3 pVel = selfAgent ? selfAgent->velocity : (Vector3){0};
+        if (netAirborne) pVel.y = predVelY;
+        bool isDashing = (selfAgent && selfAgent->dashTimer > 0.02f);
+        VFX_WaterContact_Update(0, player->position, pVel, 0.46f, (jumpFired >= 1), isDashing, dt);
+
+        int npcSlot = 1;
+        for (int i = 0; i < MAX_AGENTS && npcSlot < 8; i++)
+        {
+            if (i == player->agentId) continue;
+            const Agent *a = Entity_GetAgent(i);
+            if (!a || (a->archetype != ARCH_HERO && a->archetype != ARCH_BOSS)) continue;
+            float dx = a->position.x - player->position.x;
+            float dz = a->position.z - player->position.z;
+            if (dx * dx + dz * dz > 26.0f * 26.0f) continue;
+            float rad = (a->archetype == ARCH_BOSS) ? 0.85f : 0.45f;
+            VFX_WaterContact_Update(npcSlot++, a->position, a->velocity, rad,
+                                    false, (a->dashTimer > 0.02f), dt);
+        }
+    }
+
     if (GameBareHandCast(player->agentId) || Thvd_IsActive(player->agentId))
         Entity_SetFacingYaw(player->agentId, Control_GetYaw());
     Thvd_SyncWornRings(player->agentId);

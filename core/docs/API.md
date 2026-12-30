@@ -1265,6 +1265,8 @@ _Inline helpers / macros only — see header._
   void VC_WaterSplash_Draw3D(Camera3D cam);
   void VC_WaterSplash_DrawRefraction(Camera3D cam);
   void VC_WaterSplash_DrawShadowPass(void);
+  void VFX_WaterContact_Reset(void);
+  void VFX_WaterContact_Update(int slot, Vector3 pos, Vector3 vel, float radius, bool jumpedFromWater, bool dashing, float dt);
   const char *VFX_WaterDropletsPreset_Name(VFX_WaterDropletsPreset preset);
   VFX_WaterDropletsConfig VFX_WaterDroplets_DefaultConfig(void);
   void VFX_WaterDroplets_ApplyPreset(VFX_WaterDropletsConfig *cfg, VFX_WaterDropletsPreset preset);

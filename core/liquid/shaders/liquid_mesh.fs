@@ -128,8 +128,11 @@ void main()
         float ndl = max(dot(n, sunDir), 0.0);
         float nightBlend = clamp(u_nightFactor, 0.0, 1.0);
         float dayFactor = 1.0 - nightBlend;
+        float transmission = clamp(u_matParams.x, 0.0, 1.0);
         float ior = max(u_matParams.z, 1.333);
-        float F = LmFresnelSchlick(ndv, 0.0204);
+        float emission = max(u_matParams.w, 0.0);
+        float f0 = clamp(((ior - 1.0) / (ior + 1.0)) * ((ior - 1.0) / (ior + 1.0)), 0.0204, 0.72);
+        float F = LmFresnelSchlick(ndv, f0);
 
         vec3 R = reflect(-V, n);
         vec3 skyBase = max(u_skyAmbient, vec3(0.08, 0.11, 0.15));
@@ -149,8 +152,10 @@ void main()
         vec3 sigma = -log(bodyTint) * 0.72 + vec3(0.16);
         vec3 beerThrough = exp(-sigma * optPath);
 
+        vec3 opaqueBody = mix(u_deepColor, u_shallowColor, 0.30 + 0.50 * ndl)
+                        * (skyBase * 0.90 + sunBase * (0.35 + 0.70 * ndl) + vec3(0.12) * dayFactor);
         vec3 refractedBg = mix(groundRefl, skyHorizon, 0.40 + 0.35 * R.y) * beerThrough;
-        if (u_hasSceneSnap > 0) {
+        if (u_hasSceneSnap > 0 && transmission > 0.05) {
             vec3 deflect = refract(-V, n, 1.0 / ior) - (-V);
             vec2 camDeflect = vec2(dot(deflect, u_camRight), dot(deflect, u_camUp));
             float refractAmt = (0.016 + 0.026 * mass) * (0.70 + 0.30 * (1.0 - baseNdv));
@@ -162,27 +167,31 @@ void main()
             vec3 meniscusAtten = mix(vec3(1.0), mix(vec3(0.52, 0.66, 0.74), bodyTint * 1.35, 0.40), tirBand * 0.68);
             refractedBg = min(vec3(sR, sG, sB), vec3(1.65)) * beerThrough * meniscusAtten;
         }
+        vec3 baseBody = mix(opaqueBody, refractedBg, transmission);
 
         // Rupture-hole beaded rim & aerated whitewater web (Thuy-Anh sheetFS)
         float holeEdge = max(rim, 1.0 - smoothstep(0.385, 0.535, holes));
         float lumaFoam = smoothstep(0.56, 0.87, noise + 0.17 * veins.a + 0.14 * holeEdge + 0.03 * (1.0 - ndv));
         float backlight = pow(max(dot(V, -sunDir + n * 0.35), 0.0), 3.5);
-        vec3 sss = mix(u_shallowColor, vec3(0.76, 0.90, 0.94), 0.48)
+        vec3 sss = mix(u_shallowColor, vec3(0.76, 0.90, 0.94), 0.48 * transmission)
                  * (skyBase * 0.38 + sunBase * (0.16 + 0.32 * ndl + 0.36 * backlight))
                  * (0.18 + 0.38 * mass + 0.24 * holeEdge);
 
-        float filtRough = LmFilteredRoughness(n, clamp(u_matParams.y, 0.045, 0.25));
-        float specSun = LmGGXSpecular(n, V, sunDir, filtRough, 0.025);
+        float filtRough = LmFilteredRoughness(n, clamp(u_matParams.y, 0.045, 0.45));
+        float specSun = LmGGXSpecular(n, V, sunDir, filtRough, f0);
         float specSheen = LmGGXSpecular(n, V, sunDir, LmFilteredRoughness(n, 0.16), 0.04);
 
         float reflMix = clamp(0.08 + F * 0.86, 0.0, 0.94);
-        vec3 c = mix(refractedBg + sss, envRefl, reflMix);
+        vec3 c = mix(baseBody + sss, envRefl, reflMix);
         vec3 foamLit = u_foamColor * (skyBase * 0.94 + sunBase * (0.44 + 0.62 * ndl) + vec3(0.15) * dayFactor);
-        c = mix(c, foamLit, clamp(lumaFoam * 0.78 + holeEdge * 0.24, 0.0, 0.84));
-        c += sunBase * (specSun * 1.18 + specSheen * 0.42 + holeEdge * 0.18);
+        c = mix(c, foamLit, clamp(lumaFoam * 0.78 + holeEdge * 0.24, 0.0, 0.84) * (0.28 + 0.72 * transmission));
+        c += sunBase * (specSun * 1.18 + specSheen * 0.42 + holeEdge * 0.18 * transmission);
+        if (emission > 0.001) {
+            c += mix(u_shallowColor, u_foamColor, lumaFoam) * (emission * (0.45 + 0.55 * mass));
+        }
 
-        float outAlpha = clamp(sheetMask * min(0.96, 0.26 + 0.34 * mass + 0.28 * F + 0.28 * lumaFoam + 0.18 * holeEdge), 0.0, 1.0);
-        finalColor = VFX_ResolveBody(min(c, vec3(1.60)), 1.0, outAlpha);
+        float outAlpha = clamp(sheetMask * min(0.98, mix(0.68, 0.26, transmission) + 0.34 * mass + 0.28 * F + 0.28 * lumaFoam + 0.18 * holeEdge), 0.0, 1.0);
+        finalColor = VFX_ResolveBody(min(c, vec3(1.85)), 1.0, outAlpha);
         return;
     }
 

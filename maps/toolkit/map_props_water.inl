@@ -30,6 +30,506 @@ typedef struct WaterPendingImpulse
 static WaterPendingImpulse s_waterPendingImpulses[WATER_MAX_PENDING_IMPULSES];
 static int s_waterPendingWriteCursor = 0;
 
+typedef struct GlobalWaterInteractorState
+{
+    Vector3 pos;
+    Vector3 vel;
+    float radius;
+    float submerged;
+    double stampSec;
+} GlobalWaterInteractorState;
+#define WATER_GLOBAL_SWE_N     128
+#define WATER_GLOBAL_SWE_CELLS (WATER_GLOBAL_SWE_N * WATER_GLOBAL_SWE_N)
+#define WATER_GLOBAL_SWE_HALF  12.0f
+#define WATER_GLOBAL_SWE_DX    ((2.0f * WATER_GLOBAL_SWE_HALF) / (float)WATER_GLOBAL_SWE_N)
+
+static GlobalWaterInteractorState s_globalWaterInteractor = {0};
+
+/* Global sliding player-centered 128x128 2D Shallow-Water Equation (SWE) wave heightfield
+ * (ported from Thuy-Anh.html solve()). Drives real physical height displacement, wave slope
+ * normals, shoreline wave reflections, and advected breaking foam on EVERY water surface in
+ * every map (ponds, rivers, moats, paddies, baths, coastal seas) with zero fake streaks. */
+static float s_sweH[WATER_GLOBAL_SWE_CELLS];
+static float s_sweV[WATER_GLOBAL_SWE_CELLS];
+static float s_sweFoam[WATER_GLOBAL_SWE_CELLS];
+static float s_sweFoamTmp[WATER_GLOBAL_SWE_CELLS];
+static float s_sweChop[WATER_GLOBAL_SWE_CELLS];
+static unsigned char s_sweSolid[WATER_GLOBAL_SWE_CELLS];
+static unsigned char s_swePixels[WATER_GLOBAL_SWE_CELLS * 4];
+static Texture2D s_globalSweTex = {0};
+static float s_sweCenterX = 0.0f;
+static float s_sweCenterZ = 0.0f;
+static float s_sweAccum = 0.0f;
+static bool s_sweInit = false;
+static bool s_sweActive = false;
+static bool s_sweDirtyUpload = false;
+
+static inline unsigned char Water_EncodeUnorm8(float v)
+{
+    v = (v > 0.0f) ? ((v < 1.0f) ? v : 1.0f) : 0.0f;
+    return (unsigned char)(v * 255.0f + 0.5f);
+}
+
+static inline float Water_Hash01(uint32_t i)
+{
+    uint32_t h = (i + 657u) * 0x2a7f149bu;
+    h = (h ^ (h >> 13)) * 0x45d9f3bu;
+    h = (h ^ (h >> 15)) * 0x7feb352du;
+    return (float)(h ^ (h >> 16)) * (1.0f / 4294967296.0f);
+}
+
+static void Water_SweFillNeutral(void)
+{
+    for (int i = 0; i < WATER_GLOBAL_SWE_CELLS; i++)
+    {
+        s_swePixels[i * 4 + 0] = 128;
+        s_swePixels[i * 4 + 1] = 128;
+        s_swePixels[i * 4 + 2] = 128;
+        s_swePixels[i * 4 + 3] = 0;
+    }
+    s_sweDirtyUpload = true;
+}
+
+static void Water_SweEnsureTexture(void)
+{
+    if (s_globalSweTex.id != 0)
+        return;
+    Water_SweFillNeutral();
+    Image img = {
+        .data = s_swePixels,
+        .width = WATER_GLOBAL_SWE_N,
+        .height = WATER_GLOBAL_SWE_N,
+        .mipmaps = 1,
+        .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+    s_globalSweTex = LoadTextureFromImage(img);
+    if (s_globalSweTex.id > 0)
+    {
+        SetTextureFilter(s_globalSweTex, TEXTURE_FILTER_BILINEAR);
+        SetTextureWrap(s_globalSweTex, TEXTURE_WRAP_CLAMP);
+    }
+    s_sweDirtyUpload = false;
+}
+
+static void Water_SweShiftFloat(float *field, int shiftX, int shiftZ)
+{
+    const int n = WATER_GLOBAL_SWE_N;
+    if ((shiftX == 0 && shiftZ == 0) || abs(shiftX) >= n || abs(shiftZ) >= n)
+        return;
+    const int offset = shiftZ * n + shiftX;
+    const int src = offset > 0 ? offset : 0;
+    const int dst = offset < 0 ? -offset : 0;
+    memmove(field + dst, field + src, (size_t)(n * n - abs(offset)) * sizeof(float));
+    const int firstRow = shiftZ < 0 ? -shiftZ : 0;
+    const int endRow = shiftZ > 0 ? n - shiftZ : n;
+    const int exposedRow = shiftZ > 0 ? endRow : 0;
+    const int exposedEnd = (exposedRow + abs(shiftZ)) * n;
+    for (int i = exposedRow * n; i < exposedEnd; i++)
+        field[i] = 0.0f;
+    if (shiftX != 0)
+    {
+        const int edge = shiftX > 0 ? n - shiftX : 0;
+        const int width = abs(shiftX);
+        for (int z = firstRow; z < endRow; z++)
+            memset(field + z * n + edge, 0, (size_t)width * sizeof(float));
+    }
+}
+
+static void Water_SweShiftU8(unsigned char *field, int shiftX, int shiftZ)
+{
+    const int n = WATER_GLOBAL_SWE_N;
+    if ((shiftX == 0 && shiftZ == 0) || abs(shiftX) >= n || abs(shiftZ) >= n)
+        return;
+    const int offset = shiftZ * n + shiftX;
+    const int src = offset > 0 ? offset : 0;
+    const int dst = offset < 0 ? -offset : 0;
+    memmove(field + dst, field + src, (size_t)(n * n - abs(offset)));
+}
+
+static void Water_SweRefreshSolidRect(int x0, int x1, int z0, int z1)
+{
+    const int n = WATER_GLOBAL_SWE_N;
+    if (x0 < 0) x0 = 0;
+    if (z0 < 0) z0 = 0;
+    if (x1 > n) x1 = n;
+    if (z1 > n) z1 = n;
+    const float originX = s_sweCenterX - WATER_GLOBAL_SWE_HALF;
+    const float originZ = s_sweCenterZ - WATER_GLOBAL_SWE_HALF;
+    for (int z = z0; z < z1; z++)
+    {
+        const float wz = originZ + ((float)z + 0.5f) * WATER_GLOBAL_SWE_DX;
+        const int row = z * n;
+        for (int x = x0; x < x1; x++)
+        {
+            const float wx = originX + ((float)x + 0.5f) * WATER_GLOBAL_SWE_DX;
+            float sy = 0.0f, depth = 0.0f;
+            bool wet = MapManager_GetWaterInfoAt(wx, wz, &sy, &depth) && (depth > 0.01f);
+            s_sweSolid[row + x] = wet ? 0u : 1u;
+        }
+    }
+}
+
+static void Water_SweRecenter(float fx, float fz, bool forceReset)
+{
+    const int n = WATER_GLOBAL_SWE_N;
+    const float dx = WATER_GLOBAL_SWE_DX;
+    if (!s_sweInit || forceReset)
+    {
+        s_sweCenterX = floorf(fx / dx + 0.5f) * dx;
+        s_sweCenterZ = floorf(fz / dx + 0.5f) * dx;
+        memset(s_sweH, 0, sizeof(s_sweH));
+        memset(s_sweV, 0, sizeof(s_sweV));
+        memset(s_sweFoam, 0, sizeof(s_sweFoam));
+        memset(s_sweChop, 0, sizeof(s_sweChop));
+        Water_SweRefreshSolidRect(0, n, 0, n);
+        Water_SweFillNeutral();
+        s_sweInit = true;
+        return;
+    }
+
+    const int shiftX = (int)roundf((fx - s_sweCenterX) / dx);
+    const int shiftZ = (int)roundf((fz - s_sweCenterZ) / dx);
+    if (shiftX == 0 && shiftZ == 0)
+        return;
+
+    if (abs(shiftX) >= n / 2 || abs(shiftZ) >= n / 2)
+    {
+        Water_SweRecenter(fx, fz, true);
+        return;
+    }
+
+    Water_SweShiftFloat(s_sweH, shiftX, shiftZ);
+    Water_SweShiftFloat(s_sweV, shiftX, shiftZ);
+    Water_SweShiftFloat(s_sweFoam, shiftX, shiftZ);
+    Water_SweShiftFloat(s_sweChop, shiftX, shiftZ);
+    Water_SweShiftU8(s_sweSolid, shiftX, shiftZ);
+    s_sweCenterX += (float)shiftX * dx;
+    s_sweCenterZ += (float)shiftZ * dx;
+
+    if (shiftX > 0)      Water_SweRefreshSolidRect(n - shiftX, n, 0, n);
+    else if (shiftX < 0) Water_SweRefreshSolidRect(0, -shiftX, 0, n);
+    if (shiftZ > 0)      Water_SweRefreshSolidRect(0, n, n - shiftZ, n);
+    else if (shiftZ < 0) Water_SweRefreshSolidRect(0, n, 0, -shiftZ);
+}
+
+static bool Water_SweInjectImpulse(const WaterPendingImpulse *imp)
+{
+    const int n = WATER_GLOBAL_SWE_N;
+    const float dx = WATER_GLOBAL_SWE_DX;
+    const float sigma = fmaxf(dx * 0.92f, imp->radius);
+    const float rMax = imp->ringRadius + 3.0f * sigma;
+    if (fabsf(imp->position.x - s_sweCenterX) > WATER_GLOBAL_SWE_HALF + rMax ||
+        fabsf(imp->position.z - s_sweCenterZ) > WATER_GLOBAL_SWE_HALF + rMax)
+        return false;
+
+    const float originX = s_sweCenterX - WATER_GLOBAL_SWE_HALF;
+    const float originZ = s_sweCenterZ - WATER_GLOBAL_SWE_HALF;
+    const int cx = (int)floorf((imp->position.x - originX) / dx);
+    const int cz = (int)floorf((imp->position.z - originZ) / dx);
+    const int reach = (int)ceilf(rMax / dx) + 1;
+    const int minX = (cx - reach > 1) ? (cx - reach) : 1;
+    const int maxX = (cx + reach < n - 2) ? (cx + reach) : (n - 2);
+    const int minZ = (cz - reach > 1) ? (cz - reach) : 1;
+    const int maxZ = (cz + reach < n - 2) ? (cz + reach) : (n - 2);
+    const float rMaxSq = rMax * rMax;
+    const float mexicanK = (imp->ringRadius > 0.001f) ? 1.93f : 1.0f;
+    const float chopAmt = fminf(1.0f, fabsf(imp->velocity) * 0.55f);
+
+    bool hitAny = false;
+    for (int z = minZ; z <= maxZ; z++)
+    {
+        const float wz = originZ + ((float)z + 0.5f) * dx;
+        const float dz = wz - imp->position.z;
+        const float dzSq = dz * dz;
+        const int row = z * n;
+        for (int x = minX; x <= maxX; x++)
+        {
+            const int idx = row + x;
+            if (s_sweSolid[idx])
+                continue;
+            const float wx = originX + ((float)x + 0.5f) * dx;
+            const float dxp = wx - imp->position.x;
+            const float distSq = dxp * dxp + dzSq;
+            if (distSq > rMaxSq)
+                continue;
+
+            const float dist = sqrtf(distSq);
+            const float j = Water_Hash01((uint32_t)(z * 73856093u ^ x * 19349663u)) - 0.5f;
+            const float m = (dist - imp->ringRadius) / sigma + j * 0.44f;
+            const float m2 = m * m;
+            if (m2 > 7.5f)
+                continue;
+
+            /* Exact Thuy-Anh volume-conserving Mexican-hat wavelet impulse */
+            const float shape = expf(-m2);
+            const float wavelet = shape * (1.0f - mexicanK * m2);
+            s_sweV[idx] = fmaxf(-4.7f, fminf(4.7f, s_sweV[idx] + imp->velocity * wavelet));
+            s_sweH[idx] = fmaxf(-0.32f, fminf(0.32f, s_sweH[idx] + imp->height * wavelet));
+            if (imp->foam > 0.001f)
+            {
+                float f = s_sweFoam[idx] + shape * imp->foam * fmaxf(0.0f, 0.62f + j * 1.22f);
+                s_sweFoam[idx] = (f > 1.0f) ? 1.0f : f;
+            }
+            float ch = s_sweChop[idx] + shape * chopAmt;
+            s_sweChop[idx] = (ch > 1.0f) ? 1.0f : ch;
+            hitAny = true;
+        }
+    }
+    return hitAny;
+}
+
+void MapProp_UpdateGlobalWaterSWE(float dt)
+{
+    if (!(dt > 0.0f) || !isfinite(dt))
+        return;
+    if (dt > 0.05f)
+        dt = 0.05f;
+
+    const double now = TimeFX_Elapsed();
+    bool hasPending = false;
+    bool hasFocus = false;
+    float focusX = s_sweCenterX;
+    float focusZ = s_sweCenterZ;
+
+    if (now - s_globalWaterInteractor.stampSec <= 0.6)
+    {
+        focusX = s_globalWaterInteractor.pos.x;
+        focusZ = s_globalWaterInteractor.pos.z;
+        hasFocus = true;
+    }
+
+    for (int i = 0; i < WATER_MAX_PENDING_IMPULSES; i++)
+    {
+        if (!s_waterPendingImpulses[i].active)
+            continue;
+        hasPending = true;
+        if (!hasFocus && now >= s_waterPendingImpulses[i].triggerSec)
+        {
+            focusX = s_waterPendingImpulses[i].position.x;
+            focusZ = s_waterPendingImpulses[i].position.z;
+            hasFocus = true;
+        }
+    }
+
+    if (!s_sweActive && !hasPending)
+    {
+        if (hasFocus && s_sweInit)
+        {
+            /* Keep center gently synced so the first splash hits inside the grid */
+            const float dx = WATER_GLOBAL_SWE_DX;
+            if (fabsf(focusX - s_sweCenterX) > 4.0f || fabsf(focusZ - s_sweCenterZ) > 4.0f)
+                Water_SweRecenter(focusX, focusZ, true);
+        }
+        return;
+    }
+
+    if (hasFocus)
+        Water_SweRecenter(focusX, focusZ, false);
+
+    /* Drain due Mexican-hat impulses into the 128x128 heightfield */
+    bool anyInjected = false;
+    for (int i = 0; i < WATER_MAX_PENDING_IMPULSES; i++)
+    {
+        WaterPendingImpulse *imp = &s_waterPendingImpulses[i];
+        if (!imp->active || now < imp->triggerSec)
+            continue;
+        if (!s_sweInit)
+            Water_SweRecenter(imp->position.x, imp->position.z, true);
+        if (Water_SweInjectImpulse(imp))
+            anyInjected = true;
+        imp->active = false;
+    }
+
+    if (anyInjected)
+        s_sweActive = true;
+    if (!s_sweActive)
+        return;
+
+    const int n = WATER_GLOBAL_SWE_N;
+    const float dx = WATER_GLOBAL_SWE_DX;
+    const float step = 1.0f / 60.0f;
+    const float waveSpeed = 2.65f; /* Realistic shallow-water gravity wave speed (c*dt/dx = 0.235 <= 0.707) */
+    const float stiffness = (waveSpeed * waveSpeed / (dx * dx)) * step;
+    const float velDamp = 1.0f - step * 1.29f;
+    const float foamDecay = 1.0f - step * 0.78f;
+    const float foamSub = 0.067f * step;
+    const float chopDecay = 1.0f - step * 3.65f;
+    const float chopSub = 0.08f * step;
+    const float invN = 1.0f / (float)n;
+
+    s_sweAccum = fminf(s_sweAccum + dt, 2.0f * step);
+    if (s_sweAccum < step)
+        return;
+
+    float maxEnergy = 0.0f;
+    while (s_sweAccum >= step)
+    {
+        s_sweAccum -= step;
+        maxEnergy = 0.0f;
+
+        /* Pass 1: 2D Wave Equation velocity update with Neumann shore reflection */
+        for (int z = 1; z < n - 1; z++)
+        {
+            const int row = z * n;
+            const int rowT = row - n;
+            const int rowB = row + n;
+            const float vz = fabsf(((float)z + 0.5f) * invN - 0.5f);
+            for (int x = 1; x < n - 1; x++)
+            {
+                const int idx = row + x;
+                if (s_sweSolid[idx])
+                {
+                    s_sweV[idx] = 0.0f;
+                    s_sweH[idx] = 0.0f;
+                    s_sweFoamTmp[idx] = 0.0f;
+                    s_sweChop[idx] = 0.0f;
+                    continue;
+                }
+
+                const float hc = s_sweH[idx];
+                const float hL = s_sweSolid[idx - 1] ? hc : s_sweH[idx - 1];
+                const float hR = s_sweSolid[idx + 1] ? hc : s_sweH[idx + 1];
+                const float hT = s_sweSolid[rowT + x] ? hc : s_sweH[rowT + x];
+                const float hB = s_sweSolid[rowB + x] ? hc : s_sweH[rowB + x];
+                const float lap = hL + hR + hT + hB - 4.0f * hc;
+
+                float v = (s_sweV[idx] + lap * stiffness) * velDamp;
+                v = fmaxf(-4.7f, fminf(4.7f, v));
+
+                /* Absorbing sponge border near outer edge of 24m x 24m window */
+                const float vx = fabsf(((float)x + 0.5f) * invN - 0.5f);
+                const float edge = (vx > vz) ? vx : vz;
+                float fade = 1.0f;
+                if (edge > 0.418f)
+                {
+                    float eT = fminf(1.0f, (edge - 0.418f) * (1.0f / 0.082f));
+                    fade = 1.0f - eT * eT * (3.0f - 2.0f * eT);
+                }
+                s_sweV[idx] = v * fade;
+
+                /* Semi-Lagrangian foam advection along height slope (Thuy-Anh solve() L229-233) */
+                float dX = fmaxf(-0.22f, fminf(0.22f, (hL - hR) * 1.8f));
+                float dZ = fmaxf(-0.22f, fminf(0.22f, (hT - hB) * 1.8f));
+                float sx = fmaxf(0.0f, fminf((float)(n - 1), (float)x + dX));
+                float sz = fmaxf(0.0f, fminf((float)(n - 1), (float)z + dZ));
+                int ix0 = (int)sx, iz0 = (int)sz;
+                int ix1 = (ix0 + 1 < n) ? (ix0 + 1) : (n - 1);
+                int iz1 = (iz0 + 1 < n) ? (iz0 + 1) : (n - 1);
+                float fx = sx - (float)ix0, fz = sz - (float)iz0;
+                float f00 = s_sweFoam[iz0 * n + ix0], f10 = s_sweFoam[iz0 * n + ix1];
+                float f01 = s_sweFoam[iz1 * n + ix0], f11 = s_sweFoam[iz1 * n + ix1];
+                float fAdv = (f00 + (f10 - f00) * fx) * (1.0f - fz) + (f01 + (f11 - f01) * fx) * fz;
+                float foam = fmaxf(0.0f, fAdv * foamDecay - foamSub);
+                const float av = fabsf(v);
+                if (av > 0.30f)
+                {
+                    float tV = fminf(1.0f, (av - 0.30f) * (1.0f / 1.30f));
+                    foam += tV * tV * (3.0f - 2.0f * tV) * step * 0.39f;
+                }
+                foam *= fade;
+                s_sweFoamTmp[idx] = (foam > 1.0f) ? 1.0f : foam;
+
+                float ch = fmaxf(0.0f, s_sweChop[idx] * chopDecay - chopSub) * fade;
+                s_sweChop[idx] = ch;
+            }
+        }
+
+        /* Pass 2: Height integration & foam swap */
+        for (int z = 1; z < n - 1; z++)
+        {
+            const int row = z * n;
+            const float vz = fabsf(((float)z + 0.5f) * invN - 0.5f);
+            for (int x = 1; x < n - 1; x++)
+            {
+                const int idx = row + x;
+                if (s_sweSolid[idx])
+                    continue;
+                const float vx = fabsf(((float)x + 0.5f) * invN - 0.5f);
+                const float edge = (vx > vz) ? vx : vz;
+                float fade = 1.0f;
+                if (edge > 0.418f)
+                {
+                    float eT = fminf(1.0f, (edge - 0.418f) * (1.0f / 0.082f));
+                    fade = 1.0f - eT * eT * (3.0f - 2.0f * eT);
+                }
+                float h = (s_sweH[idx] + step * s_sweV[idx]) * fade;
+                h = fmaxf(-0.32f, fminf(0.32f, h));
+                if (fabsf(h) < 0.00025f && fabsf(s_sweV[idx]) < 0.004f)
+                {
+                    h = 0.0f;
+                    s_sweV[idx] = 0.0f;
+                }
+                s_sweH[idx] = h;
+                s_sweFoam[idx] = s_sweFoamTmp[idx];
+
+                const float e = fabsf(h) * 4.0f + fabsf(s_sweV[idx]) * 0.25f + s_sweFoam[idx] * 0.15f;
+                if (e > maxEnergy)
+                    maxEnergy = e;
+            }
+        }
+    }
+
+    if (maxEnergy < 0.0012f && !hasPending)
+    {
+        Water_SweFillNeutral();
+        s_sweActive = false;
+        return;
+    }
+
+    /* Pack heightfield slope (dh/dx, dh/dz), elevation (h), and advected foam into RGBA8 */
+    const float inv2Dx = 1.0f / (2.0f * dx);
+    for (int z = 0; z < n; z++)
+    {
+        const int row = z * n;
+        const int rowT = (z > 0 ? z - 1 : 0) * n;
+        const int rowB = (z < n - 1 ? z + 1 : n - 1) * n;
+        for (int x = 0; x < n; x++)
+        {
+            const int idx = row + x;
+            const int p4 = idx * 4;
+            if (s_sweSolid[idx] || x == 0 || x == n - 1 || z == 0 || z == n - 1)
+            {
+                s_swePixels[p4 + 0] = 128;
+                s_swePixels[p4 + 1] = 128;
+                s_swePixels[p4 + 2] = 128;
+                s_swePixels[p4 + 3] = 0;
+                continue;
+            }
+            const float hc = s_sweH[idx];
+            const float hL = s_sweSolid[idx - 1] ? hc : s_sweH[idx - 1];
+            const float hR = s_sweSolid[idx + 1] ? hc : s_sweH[idx + 1];
+            const float hT = s_sweSolid[rowT + x] ? hc : s_sweH[rowT + x];
+            const float hB = s_sweSolid[rowB + x] ? hc : s_sweH[rowB + x];
+            const float dhx = (hR - hL) * inv2Dx;
+            const float dhz = (hB - hT) * inv2Dx;
+            s_swePixels[p4 + 0] = Water_EncodeUnorm8(0.5f + dhx * 0.42f);
+            s_swePixels[p4 + 1] = Water_EncodeUnorm8(0.5f + dhz * 0.42f);
+            s_swePixels[p4 + 2] = Water_EncodeUnorm8(0.5f + hc * 1.55f);
+            s_swePixels[p4 + 3] = Water_EncodeUnorm8(s_sweFoam[idx]);
+        }
+    }
+    s_sweDirtyUpload = true;
+}
+
+void MapProp_SetGlobalWaterInteractor(Vector3 position, Vector3 velocity, float radius, float submerged)
+{
+    if (!isfinite(position.x) || !isfinite(position.z) || !isfinite(radius) || !isfinite(submerged))
+        return;
+    s_globalWaterInteractor.pos = position;
+    s_globalWaterInteractor.vel = velocity;
+    s_globalWaterInteractor.radius = fmaxf(0.0f, radius);
+    s_globalWaterInteractor.submerged = fmaxf(0.0f, fminf(1.0f, submerged));
+    s_globalWaterInteractor.stampSec = TimeFX_Elapsed();
+}
+
+void MapProp_PushGlobalWaterRipple(Vector3 position, float radius, float intensity)
+{
+    if (!isfinite(position.x) || !isfinite(position.z) || !isfinite(radius) || !isfinite(intensity))
+        return;
+    const float amp = fmaxf(0.18f, fminf(1.8f, intensity));
+    const float r = fmaxf(0.16f, fminf(0.75f, radius * 0.14f));
+    MapProp_ScheduleWaterImpulse(position, r, 0.0f, -1.45f * amp, -0.052f * amp, 0.45f * amp, 0.0f);
+}
+
 void MapProp_ScheduleWaterImpulse(Vector3 position, float radius, float ringRadius,
                                   float velocity, float height, float foam, float delaySec)
 {
@@ -52,6 +552,7 @@ void MapProp_ScheduleWaterImpulse(Vector3 position, float radius, float ringRadi
         s_waterPendingWriteCursor = (s_waterPendingWriteCursor + 1) % WATER_MAX_PENDING_IMPULSES;
     }
 
+    const double triggerSec = TimeFX_Elapsed() + (double)fmaxf(0.0f, fminf(4.0f, delaySec));
     WaterPendingImpulse *imp = &s_waterPendingImpulses[slot];
     imp->active = true;
     imp->position = position;
@@ -60,13 +561,22 @@ void MapProp_ScheduleWaterImpulse(Vector3 position, float radius, float ringRadi
     imp->velocity = fmaxf(-5.0f, fminf(5.0f, velocity));
     imp->height = fmaxf(-0.22f, fminf(0.22f, height));
     imp->foam = fmaxf(0.0f, fminf(1.25f, foam));
-    imp->triggerSec = TimeFX_Elapsed() + (double)fmaxf(0.0f, fminf(4.0f, delaySec));
+    imp->triggerSec = triggerSec;
 }
 
 void MapProp_ClearWaterImpulses(void)
 {
     memset(s_waterPendingImpulses, 0, sizeof(s_waterPendingImpulses));
     s_waterPendingWriteCursor = 0;
+    memset(&s_globalWaterInteractor, 0, sizeof(s_globalWaterInteractor));
+    memset(s_sweH, 0, sizeof(s_sweH));
+    memset(s_sweV, 0, sizeof(s_sweV));
+    memset(s_sweFoam, 0, sizeof(s_sweFoam));
+    memset(s_sweChop, 0, sizeof(s_sweChop));
+    s_sweInit = false;
+    s_sweActive = false;
+    s_sweAccum = 0.0f;
+    Water_SweFillNeutral();
 }
 
 void MapProp_SetWaterShadowSpot(int slot, Vector3 worldPos, float radius, float opacity)
@@ -82,20 +592,6 @@ void MapProp_SetWaterShadowSpot(int slot, Vector3 worldPos, float radius, float 
 void MapProp_ClearWaterShadowSpots(void)
 {
     memset(s_waterShadowSpots, 0, sizeof(s_waterShadowSpots));
-}
-
-static inline unsigned char Water_EncodeUnorm8(float v)
-{
-    v = (v > 0.0f) ? ((v < 1.0f) ? v : 1.0f) : 0.0f;
-    return (unsigned char)(v * 255.0f + 0.5f);
-}
-
-static inline float Water_Hash01(uint32_t i)
-{
-    uint32_t h = (i + 657u) * 0x2a7f149bu;
-    h = (h ^ (h >> 13)) * 0x45d9f3bu;
-    h = (h ^ (h >> 15)) * 0x7feb352du;
-    return (float)(h ^ (h >> 16)) * (1.0f / 4294967296.0f);
 }
 
 // Tileable 256x256 6-octave wave normal/height/hash texture (Thuy-Long-Tram WebGL2 waves()):
@@ -2028,24 +2524,56 @@ void MapProp_DrawWaterOverlay(const MapWaterSurface *water, float time)
     if (s_waterLocFoamThreshold >= 0)
         SetShaderValue(shader, s_waterLocFoamThreshold, &water->config.foamThreshold, SHADER_UNIFORM_FLOAT);
 
-    int waveFieldEnabled = (water->waveFieldTex.id > 0) ? 1 : 0;
+    Water_SweEnsureTexture();
+    if (s_sweDirtyUpload && s_globalSweTex.id > 0)
+    {
+        UpdateTexture(s_globalSweTex, s_swePixels);
+        s_sweDirtyUpload = false;
+    }
+    const bool useGlobalSwe = (s_globalSweTex.id > 0 && s_sweActive);
+    int waveFieldEnabled = useGlobalSwe ? 1 : ((water->waveFieldTex.id > 0) ? 1 : 0);
     if (s_waterLocWaveFieldEnabled >= 0)
         SetShaderValue(shader, s_waterLocWaveFieldEnabled, &waveFieldEnabled, SHADER_UNIFORM_INT);
+    const Vector4 sweBounds = useGlobalSwe
+                                  ? (Vector4){s_sweCenterX, s_sweCenterZ, 1.0f / WATER_GLOBAL_SWE_HALF, 1.0f / WATER_GLOBAL_SWE_HALF}
+                                  : (Vector4){0.0f, 0.0f, 0.0f, 0.0f};
+    if (s_waterLocSweBounds >= 0)
+        SetShaderValue(shader, s_waterLocSweBounds, &sweBounds, SHADER_UNIFORM_VEC4);
 
     ((MapWaterSurface *)water)->lastTime = time;
-    const Vector3 interaction = {water->interactorPos.x, water->interactorSubmerged, water->interactorPos.z};
+    const double nowSec = TimeFX_Elapsed();
+
+    Vector3 effInterPos = water->interactorPos;
+    Vector3 effInterVel = water->interactorVel;
+    float effInterRad = water->interactorRadius;
+    float effInterSub = water->interactorSubmerged;
+    if (effInterSub <= 0.001f && s_globalWaterInteractor.submerged > 0.001f &&
+        (nowSec - s_globalWaterInteractor.stampSec) <= 0.18 &&
+        (water->config.shape == WATER_SHAPE_TERRAIN ||
+         fabsf(s_globalWaterInteractor.pos.y - water->config.center.y) < 5.0f))
+    {
+        effInterPos = s_globalWaterInteractor.pos;
+        effInterVel = s_globalWaterInteractor.vel;
+        effInterRad = s_globalWaterInteractor.radius;
+        effInterSub = s_globalWaterInteractor.submerged;
+    }
+
+    const Vector3 interaction = {effInterPos.x, effInterSub, effInterPos.z};
     if (s_waterLocInteractor >= 0)
         SetShaderValue(shader, s_waterLocInteractor, &interaction, SHADER_UNIFORM_VEC3);
     if (s_waterLocVelocity >= 0)
-        SetShaderValue(shader, s_waterLocVelocity, &water->interactorVel, SHADER_UNIFORM_VEC3);
+        SetShaderValue(shader, s_waterLocVelocity, &effInterVel, SHADER_UNIFORM_VEC3);
     if (s_waterLocRadius >= 0)
-        SetShaderValue(shader, s_waterLocRadius, &water->interactorRadius, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(shader, s_waterLocRadius, &effInterRad, SHADER_UNIFORM_FLOAT);
 
     Vector4 rings[MAX_WATER_RIPPLES];
     Vector4 params[MAX_WATER_RIPPLES];
     for (int i = 0; i < MAX_WATER_RIPPLES; i++)
     {
-        if (water->ripples[i].active)
+        rings[i] = (Vector4){0};
+        params[i] = (Vector4){0};
+        /* When the global 2D SWE heightfield is active, skip fake analytical ripple circles. */
+        if (!useGlobalSwe && water->ripples[i].active)
         {
             float age = time - water->ripples[i].spawnTime;
             if (age < 0.0f)
@@ -2070,14 +2598,7 @@ void MapProp_DrawWaterOverlay(const MapWaterSurface *water, float time)
             else
             {
                 ((MapWaterSurface *)water)->ripples[i].active = false;
-                rings[i] = (Vector4){0};
-                params[i] = (Vector4){0};
             }
-        }
-        else
-        {
-            rings[i] = (Vector4){0};
-            params[i] = (Vector4){0};
         }
     }
     if (s_waterLocRippleRingsArray >= 0)
@@ -2111,7 +2632,9 @@ void MapProp_DrawWaterOverlay(const MapWaterSurface *water, float time)
     // Upload real directional shadow maps (world-space) and soft dynamic water shadow spots
     Water_UploadWorldShadowUniforms(shader, &s_waterShadowLocs, 6, 7, defaultTexId);
 
-    const double nowSec = TimeFX_Elapsed();
+    const float shadowRefY = (water->config.shape == WATER_SHAPE_TERRAIN && fabsf(water->config.center.y) < 1e-3f)
+                                 ? water->boundsCenter.y
+                                 : water->config.center.y;
     Vector4 shadowSpots[MAX_WATER_SHADOW_SPOTS];
     for (int i = 0; i < MAX_WATER_SHADOW_SPOTS; i++)
     {
@@ -2119,7 +2642,7 @@ void MapProp_DrawWaterOverlay(const MapWaterSurface *water, float time)
         const double spotAge = nowSec - sp->stampSec;
         if (sp->radius > 0.01f && sp->opacity > 0.001f && spotAge >= -0.05 && spotAge <= 0.18)
         {
-            const float hAbove = fmaxf(0.0f, sp->worldPos.y - water->config.center.y);
+            const float hAbove = fmaxf(0.0f, sp->worldPos.y - shadowRefY);
             const float heightFade = expf(-hAbove * 0.28f);
             shadowSpots[i] = (Vector4){
                 sp->worldPos.x,
@@ -2147,7 +2670,7 @@ void MapProp_DrawWaterOverlay(const MapWaterSurface *water, float time)
     rlActiveTextureSlot(1);
     rlEnableTexture(causticId);
     rlActiveTextureSlot(3);
-    rlEnableTexture(waveFieldEnabled ? water->waveFieldTex.id : defaultTexId);
+    rlEnableTexture(useGlobalSwe ? s_globalSweTex.id : (waveFieldEnabled ? water->waveFieldTex.id : defaultTexId));
     rlActiveTextureSlot(4);
     rlEnableTexture(flowEnabled ? water->flowFieldTex.id :
                     reflectScene ? water->reflectionField.id : defaultTexId);
@@ -2402,151 +2925,12 @@ static void Water_ShiftField(float *field, int n, int shiftX, int shiftZ, float 
     }
 }
 
-static bool Water_ApplyMexicanHatImpulse(MapWaterSurface *water, const WaterPendingImpulse *imp)
-{
-    if (!water || !water->ready || !imp)
-        return false;
-
-    const float radX = (water->config.shape == WATER_SHAPE_TERRAIN) ? water->waveGridRadius : water->config.radiusX;
-    const float radZ = (water->config.shape == WATER_SHAPE_TERRAIN) ? water->waveGridRadius : water->config.radiusZ;
-    if (!(radX > 1e-4f) || !(radZ > 1e-4f))
-        return false;
-
-    const Vector3 center = (water->config.shape == WATER_SHAPE_TERRAIN) ? water->waveGridCenter : water->config.center;
-    const float reach = imp->ringRadius + imp->radius * 3.0f;
-    if (fabsf(imp->position.x - center.x) > radX + reach ||
-        fabsf(imp->position.z - center.z) > radZ + reach)
-        return false;
-
-    /* Always emit a matching analytical ripple ring for strong core pulses or wave-field-disabled water */
-    if (water->config.disableWaveField ||
-        (imp->ringRadius < 0.01f && fabsf(imp->velocity) >= 0.85f))
-    {
-        const int rIdx = water->nextRipple;
-        water->ripples[rIdx].position = (Vector3){imp->position.x, center.y, imp->position.z};
-        water->ripples[rIdx].spawnTime = water->lastTime;
-        water->ripples[rIdx].maxRadius = fmaxf(1.8f, fminf(7.5f, imp->radius * 6.0f + imp->ringRadius * 2.2f));
-        water->ripples[rIdx].amplitude = fminf(1.25f, fmaxf(0.28f, fabsf(imp->velocity) * 0.45f));
-        water->ripples[rIdx].speed = 3.15f;
-        water->ripples[rIdx].wavelength = fmaxf(0.38f, fminf(0.75f, imp->radius * 1.45f));
-        water->ripples[rIdx].decay = 1.45f;
-        water->ripples[rIdx].active = true;
-        water->nextRipple = (water->nextRipple + 1) % MAX_WATER_RIPPLES;
-    }
-
-    if (water->config.disableWaveField || !water->waterDepth || !water->fluxL)
-        return true;
-
-    const int n = WATER_FIELD_SIZE;
-    const float dx = 2.0f * radX / (float)(n - 1);
-    const float dz = 2.0f * radZ / (float)(n - 1);
-    const float invRadX = 1.0f / radX;
-    const float invRadZ = 1.0f / radZ;
-    const float sigma = fmaxf(fmaxf(dx, dz) * 0.90f, imp->radius);
-    const float rMax = imp->ringRadius + 3.0f * sigma;
-    const int cx = (int)roundf((imp->position.x - center.x + radX) / dx);
-    const int cz = (int)roundf((imp->position.z - center.z + radZ) / dz);
-    const int reachX = (int)ceilf(rMax / dx);
-    const int reachZ = (int)ceilf(rMax / dz);
-    const int minZ = (cz - reachZ > 1) ? (cz - reachZ) : 1;
-    const int maxZ = (cz + reachZ < n - 2) ? (cz + reachZ) : (n - 2);
-    const int minX = (cx - reachX > 1) ? (cx - reachX) : 1;
-    const int maxX = (cx + reachX < n - 2) ? (cx + reachX) : (n - 2);
-    const bool radialShape = (water->config.shape == WATER_SHAPE_RADIAL);
-    const float mexicanK = (imp->ringRadius > 0.001f) ? 1.93f : 1.0f;
-
-    if (water->waveNextField && water->waveNextField[0] < 0.0f)
-        Water_RebuildBlockedMask(water);
-    const float *restrict blockedMask = water->waveNextField;
-
-    bool touched = false;
-    for (int z = minZ; z <= maxZ; z++)
-    {
-        const float wz = center.z - radZ + (float)z * dz;
-        const float nz = (wz - center.z) * invRadZ;
-        const float nz2 = nz * nz;
-        const float absNz = fabsf(nz);
-        const float dzPos = wz - imp->position.z;
-        const float dzPosSq = dzPos * dzPos;
-        const int row = z * n;
-        for (int x = minX; x <= maxX; x++)
-        {
-            const int cellIdx = row + x;
-            if (blockedMask && blockedMask[cellIdx] > 0.5f)
-                continue;
-            const float wx = center.x - radX + (float)x * dx;
-            const float nx = (wx - center.x) * invRadX;
-            const float distMetric = radialShape ? (nx * nx + nz2) : fmaxf(fabsf(nx), absNz);
-            if (distMetric >= 0.94f)
-                continue;
-
-            const float dxPos = wx - imp->position.x;
-            const float distSq = dxPos * dxPos + dzPosSq;
-            if (distSq > rMax * rMax)
-                continue;
-
-            const float dist = sqrtf(distSq);
-            const float j = Water_Hash01((uint32_t)(z * 73856093u ^ x * 19349663u)) - 0.5f;
-            const float m = (dist - imp->ringRadius) / sigma + j * 0.44f;
-            const float m2 = m * m;
-            if (m2 > 7.5f)
-                continue;
-
-            /* Volume-conserving Mexican-hat wavelet (Thuy-Anh solve() L239-243) */
-            const float shape = expf(-m2);
-            const float wavelet = shape * (1.0f - mexicanK * m2);
-            water->waterDepth[cellIdx] = fmaxf(0.01f, water->waterDepth[cellIdx] + imp->height * wavelet);
-
-            if (dist > 1e-4f)
-            {
-                const float invD = 1.0f / dist;
-                const float push = fabsf(imp->velocity) * shape * 0.16f;
-                const float rx = dxPos * invD;
-                const float rz = dzPos * invD;
-                if (rx < 0.0f) water->fluxL[cellIdx] += push * (-rx);
-                else           water->fluxR[cellIdx] += push * rx;
-                if (rz < 0.0f) water->fluxT[cellIdx] += push * (-rz);
-                else           water->fluxB[cellIdx] += push * rz;
-            }
-
-            if (water->waveVelocityField && imp->foam > 0.001f)
-            {
-                float addFoam = shape * imp->foam * fmaxf(0.0f, 0.62f + j * 1.22f);
-                float fVal = water->waveVelocityField[cellIdx] + addFoam;
-                water->waveVelocityField[cellIdx] = (fVal > 1.0f) ? 1.0f : fVal;
-            }
-            touched = true;
-        }
-    }
-
-    if (touched && water->waveStepRemainder < 0.0f)
-        water->waveStepRemainder = 0.0f;
-    return touched;
-}
-
 static bool Water_DrainPendingImpulses(MapWaterSurface *water)
 {
-    const double now = TimeFX_Elapsed();
-    bool anyApplied = false;
-    for (int i = 0; i < WATER_MAX_PENDING_IMPULSES; i++)
-    {
-        WaterPendingImpulse *imp = &s_waterPendingImpulses[i];
-        if (!imp->active)
-            continue;
-        if (now < imp->triggerSec)
-            continue;
-        if (Water_ApplyMexicanHatImpulse(water, imp))
-        {
-            imp->active = false;
-            anyApplied = true;
-        }
-        else if (now > imp->triggerSec + 0.25)
-        {
-            /* Expire impulses that missed all water surfaces (e.g. dry ground) */
-            imp->active = false;
-        }
-    }
-    return anyApplied;
+    /* Impulses are solved directly by the unified global 128x128 2D SWE heightfield
+     * (MapProp_UpdateGlobalWaterSWE). */
+    (void)water;
+    return false;
 }
 
 void MapProp_UpdateWaterSurface(MapWaterSurface *water, float dt)

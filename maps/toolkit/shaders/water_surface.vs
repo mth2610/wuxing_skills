@@ -18,6 +18,7 @@ uniform vec3 u_waterVelocity;
 uniform float u_waterRadius;
 uniform sampler2D u_waveFieldTex;
 uniform int u_waveFieldEnabled;
+uniform vec4 u_sweBounds;    // xy = global SWE centerXZ, zw = invHalfSizeXZ (0 = legacy local coord)
 uniform int u_flowFieldEnabled;
 uniform float u_rainRise;    // storm swell (m) applied to deep terrain-water vertices
 
@@ -122,6 +123,19 @@ void main()
         float lift = u_rainRise * smoothstep(0.08, 0.50, vertexTexCoord.x);
         local.y += lift;
         world.y += lift;
+    }
+
+    // Real 3D geometric surface wave displacement from the sliding 128x128 2D SWE heightfield
+    if (u_waveFieldEnabled > 0 && u_sweBounds.z > 0.0001 && shoreFade > 0.001) {
+        vec2 sweRel = (world.xz - u_sweBounds.xy) * u_sweBounds.zw;
+        float sweMax = max(abs(sweRel.x), abs(sweRel.y));
+        if (sweMax < 0.98) {
+            float sweEdge = 1.0 - smoothstep(0.76, 0.98, sweMax);
+            float sweH = (textureLod(u_waveFieldTex, sweRel * 0.5 + 0.5, 0.0).b - (128.0 / 255.0)) * 0.645;
+            float dispSwe = sweH * sweEdge * shoreFade;
+            local.y += dispSwe;
+            world.y += dispSwe;
+        }
     }
 
     fragPosition    = world;

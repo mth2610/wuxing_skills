@@ -268,6 +268,8 @@ static void Main_OnBeforeMapSwitch(void) {
     WindZone_Clear();
     GranularSim_ClearMapBed();
     GranularSim_Reset();
+    VFX_WaterContact_Reset();
+    LiquidDroplets_Clear();
     SceneTargets_InvalidateViewHistory();
     TAA_InvalidateHistory();
     HiZ_InvalidateHistory();
@@ -2406,13 +2408,12 @@ int main(int argc, char **argv) {
         bool inWater = MapManager_GetWaterInfoAt(player.position.x, player.position.z, &waterSurfaceY, &waterDepth);
 
         // Nút khoảng trắng (Spacebar) để nhảy trong màn hình VFX Tester
+        bool vfxJumpTriggered = false;
         if (!renderVFXMode && IsKeyPressed(KEY_SPACE) && !s_vfxPlayerJumping && player.position.y <= groundY + 0.05f) {
             s_vfxPlayerVelY = 5.8f;
             s_vfxPlayerJumping = true;
+            vfxJumpTriggered = true;
             CharacterModel_Trigger(&player.anim, CHAR_ANIM_JUMP);
-            if (inWater && player.position.y < waterSurfaceY + 0.15f) {
-                MapManager_AddWaterRipple(player.position, 3.2f, 0.85f);
-            }
         }
 
         static UITouchCombatInput s_vfxTouchInput = {0};
@@ -2429,13 +2430,11 @@ int main(int argc, char **argv) {
             if (s_vfxTouchInput.khinhCongPressed && !s_vfxPlayerJumping && player.position.y <= groundY + 0.05f) {
                 s_vfxPlayerVelY = 5.8f;
                 s_vfxPlayerJumping = true;
+                vfxJumpTriggered = true;
                 Vector3 fwd = { sinf(s_vfxPlayerYaw), 0.0f, cosf(s_vfxPlayerYaw) };
                 player.position.x += fwd.x * 0.85f;
                 player.position.z += fwd.z * 0.85f;
                 CharacterModel_Trigger(&player.anim, CHAR_ANIM_JUMP);
-                if (inWater && player.position.y < waterSurfaceY + 0.15f) {
-                    MapManager_AddWaterRipple(player.position, 3.2f, 0.85f);
-                }
             }
             if (s_vfxTouchInput.attackPressed) {
                 bool hasSword = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer()) == COMBAT_STANCE_SWORD;
@@ -2523,7 +2522,7 @@ int main(int argc, char **argv) {
                 if (s_simFrame == 10 && !s_vfxPlayerJumping) {
                     s_vfxPlayerVelY = 5.8f;
                     s_vfxPlayerJumping = true;
-                    if (inWater) MapManager_AddWaterImpact(player.position, 0.32f, 0.95f);
+                    vfxJumpTriggered = true;
                 }
             }
         }
@@ -2543,81 +2542,14 @@ int main(int argc, char **argv) {
         } else {
             player.position.y = groundY;
         }
-
-        // Thuy-Anh WaterContact swept-segment probe: exact surface crossing + spatially-spaced (0.24m) V-wake
-        {
-            static bool s_wcReady = false;
-            static bool s_wcArmed = false;
-            static float s_wcTravel = 0.0f;
-            static Vector3 s_wcPrev = {0};
-            if (!s_wcReady || dt <= 0.0f || dt > 0.18f) {
-                s_wcReady = true;
-                s_wcArmed = (!inWater || player.position.y > waterSurfaceY);
-                s_wcTravel = 0.0f;
-                s_wcPrev = player.position;
-            } else {
-                Vector3 a = s_wcPrev;
-                Vector3 b = player.position;
-                s_wcPrev = b;
-                if (inWater && waterDepth > 0.02f) {
-                    float ay = a.y - waterSurfaceY;
-                    float by = b.y - waterSurfaceY;
-                    float dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
-                    float vy = dy / dt;
-                    float hSpd = hypotf(dx, dz) / dt;
-                    if (s_wcArmed && ay > 0.0f && by <= 0.0f && vy < -0.35f) {
-                        s_wcArmed = false;
-                        float u = ay / fmaxf(ay - by, 1e-5f);
-                        Vector3 hit = {a.x + dx * u, waterSurfaceY, a.z + dz * u};
-                        float power = fmaxf(0.45f, fminf(1.25f, fabsf(vy) * 0.16f));
-                        MapManager_AddWaterImpact(hit, 0.34f, power);
-                        VFX_WaterSplashConfig pCfg = VFX_WaterSplash_DefaultConfig();
-                        VFX_WaterSplash_ApplyPreset(&pCfg, VFX_WATER_SPLASH_PLUNGE);
-                        pCfg.intensity = power;
-                        pCfg.rippleOnWater = false; /* Already fired 5-pulse MapManager_AddWaterImpact */
-                        VFX_ComposeWaterSplashOriented(hit, (Vector3){dx, 0.0f, dz}, (Vector3){0.0f, 1.0f, 0.0f}, &pCfg);
-                    }
-                    if (by > 0.024f) s_wcArmed = true;
-
-                    /* Spatially-spaced V-wake (0.24m interval, capped at 4 steps/frame) */
-                    const float bandLo = -0.95f, bandHi = 0.20f, spacing = 0.24f;
-                    if (hSpd > 0.28f && fmaxf(ay, by) >= bandLo && fminf(ay, by) <= bandHi) {
-                        float segLen = hypotf(dx, dz);
-                        int steps = (int)floorf((s_wcTravel + segLen) / spacing);
-                        if (steps > 4) steps = 4;
-                        Vector3 wakeVel = {dx / dt, 0.0f, dz / dt};
-                        for (int j = 0; j < steps; j++) {
-                            float tSeg = ((float)(j + 1) * spacing - s_wcTravel) / fmaxf(segLen, 1e-5f);
-                            tSeg = fmaxf(0.0f, fminf(1.0f, tSeg));
-                            Vector3 wp = {a.x + dx * tSeg, waterSurfaceY, a.z + dz * tSeg};
-                            MapManager_AddWaterWake(wp, wakeVel, 1.0f);
-                            if ((j & 1) == 0) {
-                                LiquidDroplets_SpawnBurst((Vector3){wp.x, waterSurfaceY + 0.04f, wp.z},
-                                                          (Vector3){-wakeVel.x * 0.25f, 1.0f, -wakeVel.z * 0.25f},
-                                                          10, 0.95f, 2.35f, 0.88f, 0.68f, false);
-                            }
-                        }
-                        s_wcTravel = fmodf(s_wcTravel + segLen, spacing);
-                    } else {
-                        s_wcTravel = 0.0f;
-                    }
-                } else {
-                    s_wcArmed = true;
-                    s_wcTravel = 0.0f;
-                }
-            }
-        }
         (void)s_wadingStepTimer;
         { static int dbg = 0; if (getenv("WUXING_DBG_Y") && (dbg++ % 20) == 0) TraceLog(LOG_INFO, "DBGY pos=%.2f,%.3f,%.2f ground=%.3f water=%d surf=%.3f", player.position.x, player.position.y, player.position.z, groundY, inWater, waterSurfaceY); }
 
-        // Truyền thông tin interactor liên tục tới mặt nước để tính vệt sóng chữ V (Kelvin wake)
-        Vector3 playerVel = {0};
-        if (moved) {
-            playerVel = (Vector3){ moveDir.x * moveSpeed, s_vfxPlayerVelY, moveDir.z * moveSpeed };
-        } else {
-            playerVel = (Vector3){ 0.0f, s_vfxPlayerVelY, 0.0f };
-        }
-        MapManager_SetWaterInteractor(player.position, playerVel, 0.45f);
+        // Universal character water contact (Kelvin wake, Mexican-hat impulses, splash crowns, spray droplets)
+        Vector3 playerVel = moved
+            ? (Vector3){ moveDir.x * moveSpeed, s_vfxPlayerVelY, moveDir.z * moveSpeed }
+            : (Vector3){ 0.0f, s_vfxPlayerVelY, 0.0f };
+        VFX_WaterContact_Update(0, player.position, playerVel, 0.45f, vfxJumpTriggered, false, dt);
 
         if (!renderVFXMode && IsKeyPressed(KEY_Z)) {
             bool hasSword = PlayerWardrobe_GetCombatStance(Wardrobe_GetGlobalPlayer()) == COMBAT_STANCE_SWORD;

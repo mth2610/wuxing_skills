@@ -202,12 +202,17 @@ bool GetWaterInfoNuiMatRongMap(float x, float z, float *outSurfaceY, float *outW
 
 void SetWaterInteractorNuiMatRongMap(Vector3 position, Vector3 velocity, float radius)
 {
-    (void)position; (void)velocity; (void)radius;
+    if (!s_songMa.ready) return;
+    float surfY = 0.0f, depth = 0.0f;
+    float sub = (GetWaterInfoNuiMatRongMap(position.x, position.z, &surfY, &depth) && depth > 0.01f)
+                    ? Clamp((surfY + 0.25f - position.y) / 0.60f, 0.0f, 1.0f)
+                    : 0.0f;
+    MapProp_SetWaterInteractor(&s_songMa, position, velocity, radius, sub);
 }
 
 void AddWaterRippleNuiMatRongMap(Vector3 position, float radius, float intensity)
 {
-    (void)position; (void)radius; (void)intensity;
+    if (s_songMa.ready) MapProp_AddWaterRipple(&s_songMa, position, radius, intensity);
 }
 
 void NuiMatRong_ResolveCollision(Vector3 *pos, float agentRadius, float stepHeight, float *inOutGroundY)

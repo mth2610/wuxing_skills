@@ -68,6 +68,7 @@ static int s_waterLocRippleParamsArray = -1;
 static int s_waterLocObstacles[MAX_WATER_OBSTACLES] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 static int s_waterLocWaveFieldTex = -1;
 static int s_waterLocWaveFieldEnabled = -1;
+static int s_waterLocSweBounds = -1;
 static int s_waterLocLakeRadii = -1;
 static int s_waterLocLakeSeed = -1;
 static int s_waterLocFlowFieldTex = -1;
@@ -2369,6 +2370,7 @@ static Shader Water_GetShader(void)
             s_waterLocObstacles[i] = GetShaderLocation(s_waterShader, obstacleNames[i]);
         s_waterLocWaveFieldTex = GetShaderLocation(s_waterShader, "u_waveFieldTex");
         s_waterLocWaveFieldEnabled = GetShaderLocation(s_waterShader, "u_waveFieldEnabled");
+        s_waterLocSweBounds = GetShaderLocation(s_waterShader, "u_sweBounds");
         s_waterLocLakeRadii = GetShaderLocation(s_waterShader, "u_lakeRadii");
         s_waterLocLakeSeed = GetShaderLocation(s_waterShader, "u_lakeSeed");
         s_waterLocFlowFieldTex = GetShaderLocation(s_waterShader, "u_flowFieldTex");

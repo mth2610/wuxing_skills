@@ -457,12 +457,17 @@ bool GetWaterInfoGiaDinhMap(float x, float z, float *outSurfaceY, float *outDept
 
 void SetWaterInteractorGiaDinhMap(Vector3 pos, Vector3 vel, float radius)
 {
-    (void)pos; (void)vel; (void)radius;
+    if (!s_waterSurf.ready) return;
+    float surfY = 0.0f, depth = 0.0f;
+    float sub = (GetWaterInfoGiaDinhMap(pos.x, pos.z, &surfY, &depth) && depth > 0.01f)
+                    ? Clamp((surfY + 0.25f - pos.y) / 0.60f, 0.0f, 1.0f)
+                    : 0.0f;
+    MapProp_SetWaterInteractor(&s_waterSurf, pos, vel, radius, sub);
 }
 
 void AddWaterRippleGiaDinhMap(Vector3 pos, float radius, float strength)
 {
-    (void)pos; (void)radius; (void)strength;
+    if (s_waterSurf.ready) MapProp_AddWaterRipple(&s_waterSurf, pos, radius, strength);
 }
 
 bool GiaDinh_FindAnchorById(const char *anchorId, Vector3 *outPos)

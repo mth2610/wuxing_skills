@@ -1089,6 +1089,14 @@ void                   VC_WaterSplash_Draw3D(Camera3D cam);
 void                   VC_WaterSplash_DrawRefraction(Camera3D cam);
 void                   VC_WaterSplash_DrawShadowPass(void);
 
+// Universal character-to-water interaction (Open World, Arena, Sandbox — all maps).
+// Drives swept-segment plunge splashes (Lagrangian crown + rebound jet + rim pinch-off),
+// takeoff water bursts, spatially-spaced wading/swimming/dashing V-wakes & spray droplets,
+// idle treading ripples, soft water contact shadow, and MapManager_SetWaterInteractor.
+void                   VFX_WaterContact_Reset(void);
+void                   VFX_WaterContact_Update(int slot, Vector3 pos, Vector3 vel, float radius,
+                                               bool jumpedFromWater, bool dashing, float dt);
+
 // ── Water Droplets (Thủy Châu Phi Tiễn / Hạt Nước Văng) ─────────────────────
 typedef enum {
     VFX_WATER_DROPLETS_RADIAL_BURST = 0,  // 360-deg spherical/hemispherical drop explosion

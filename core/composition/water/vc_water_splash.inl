@@ -790,4 +790,183 @@ void VC_WaterSplash_DrawShadowPass(void)
     }
 }
 
+// ── Universal Character Water Contact & Splash Interaction (All Maps / Modes) ─
+
+#define VC_WATER_CONTACT_SLOTS 8
+
+typedef struct {
+    bool ready;
+    bool armed;
+    float travel;
+    float idleTimer;
+    unsigned int stepParity;
+    Vector3 prevPos;
+} VC_WaterContactSlot;
+
+static VC_WaterContactSlot s_waterContacts[VC_WATER_CONTACT_SLOTS];
+
+void VFX_WaterContact_Reset(void)
+{
+    memset(s_waterContacts, 0, sizeof(s_waterContacts));
+}
+
+void VFX_WaterContact_Update(int slot, Vector3 pos, Vector3 vel, float radius,
+                             bool jumpedFromWater, bool dashing, float dt)
+{
+    if (slot < 0 || slot >= VC_WATER_CONTACT_SLOTS) return;
+    if (!isfinite(pos.x) || !isfinite(pos.y) || !isfinite(pos.z)) return;
+
+    float waterY = 0.0f;
+    float waterDepth = 0.0f;
+    bool inWater = MapManager_GetWaterInfoAt(pos.x, pos.z, &waterY, &waterDepth) && (waterDepth > 0.02f);
+    float rad = fmaxf(0.25f, radius);
+
+    VC_WaterContactSlot *st = &s_waterContacts[slot];
+    if (!st->ready || dt <= 0.0f || dt > 0.25f || Vector3DistanceSqr(st->prevPos, pos) > 25.0f) {
+        st->ready = true;
+        st->armed = (!inWater || pos.y > waterY + 0.02f);
+        st->travel = 0.0f;
+        st->idleTimer = 0.0f;
+        st->prevPos = pos;
+        if (slot == 0) {
+            MapManager_SetWaterInteractor(pos, vel, rad);
+        }
+        return;
+    }
+
+    Vector3 a = st->prevPos;
+    Vector3 b = pos;
+    st->prevPos = b;
+
+    float dx = b.x - a.x;
+    float dy = b.y - a.y;
+    float dz = b.z - a.z;
+    float measVx = dx / dt;
+    float measVy = dy / dt;
+    float measVz = dz / dt;
+    /* Blend actual position delta with reported velocity so both manual movement & auto-nav wake cleanly */
+    Vector3 effVel = {
+        (fabsf(measVx) > 0.05f) ? measVx : vel.x,
+        (fabsf(measVy) > 0.05f) ? measVy : vel.y,
+        (fabsf(measVz) > 0.05f) ? measVz : vel.z
+    };
+
+    if (slot == 0) {
+        MapManager_SetWaterInteractor(pos, effVel, rad);
+        if (inWater && pos.y <= waterY + 2.4f) {
+            MapManager_SetWaterShadowSpot(0, (Vector3){pos.x, fmaxf(pos.y, waterY), pos.z},
+                                          rad * 1.18f, 0.36f);
+        }
+    }
+
+    if (!inWater) {
+        st->armed = true;
+        st->travel = 0.0f;
+        st->idleTimer = 0.0f;
+        return;
+    }
+
+    const float ay = a.y - waterY;
+    const float by = b.y - waterY;
+    const float vy = effVel.y;
+    const float segLen = hypotf(dx, dz);
+    const float hSpd = segLen / dt;
+    const bool isPlayer = (slot == 0);
+    const float dropScaleMul = isPlayer ? 1.0f : 0.65f;
+
+    /* 1. Takeoff jump out of water: cavity impulse + upward trailing spray burst */
+    if (jumpedFromWater && by >= -1.65f && by <= 0.32f) {
+        Vector3 surfPt = {b.x, waterY, b.z};
+        MapManager_AddWaterImpact(surfPt, 0.30f, 0.88f);
+        LiquidDroplets_SpawnBurst((Vector3){b.x, waterY + 0.06f, b.z},
+                                  (Vector3){effVel.x * 0.22f, 1.0f, effVel.z * 0.22f},
+                                  isPlayer ? 36 : 18, 1.6f, 4.6f, 0.72f, 0.86f * dropScaleMul, true);
+    }
+
+    /* 2. Swept-segment plunge / landing crossing (exact Thuy-Anh WaterContact) */
+    if (st->armed && ay > 0.0f && by <= 0.0f && vy < -0.35f) {
+        st->armed = false;
+        float u = ay / fmaxf(ay - by, 1e-5f);
+        Vector3 hit = {a.x + dx * u, waterY, a.z + dz * u};
+        float power = Clamp(fabsf(vy) * 0.16f, 0.50f, 1.35f);
+        MapManager_AddWaterImpact(hit, 0.36f, power);
+
+        VFX_WaterSplashConfig pCfg = VFX_WaterSplash_DefaultConfig();
+        VFX_WaterSplash_ApplyPreset(&pCfg, VFX_WATER_SPLASH_PLUNGE);
+        pCfg.intensity = power;
+        pCfg.rippleOnWater = false; /* Already triggered exact 5-pulse MapManager_AddWaterImpact */
+        pCfg.dropletCount = isPlayer ? 72 : 36;
+        VFX_ComposeWaterSplashOriented(hit, (Vector3){dx, 0.0f, dz}, (Vector3){0.0f, 1.0f, 0.0f}, &pCfg);
+    }
+    if (by > 0.024f) {
+        st->armed = true;
+    }
+
+    /* 3. Spatially-spaced wading / running / swimming / dashing V-wake + footstep/stroke spray */
+    const float bandLo = -fmaxf(1.85f, waterDepth + 0.35f); /* Covers shallow wading, deep swimming & riverbed */
+    const float bandHi = dashing ? 0.48f : 0.24f;
+    const float spacing = dashing ? 0.22f : 0.26f;
+    if (hSpd > 0.28f && fmaxf(ay, by) >= bandLo && fminf(ay, by) <= bandHi) {
+        st->idleTimer = 0.0f;
+        int steps = (int)floorf((st->travel + segLen) / spacing);
+        if (steps > 4) steps = 4;
+
+        Vector3 wakeVel = {effVel.x, 0.0f, effVel.z};
+        float invHSpd = (hSpd > 1e-4f) ? (1.0f / hSpd) : 0.0f;
+        float fwdX = (dx / dt) * invHSpd;
+        float fwdZ = (dz / dt) * invHSpd;
+        float rightX = -fwdZ;
+        float rightZ =  fwdX;
+
+        bool fastSkim = dashing || (hSpd > 5.2f);
+        bool swimming = (waterDepth >= 1.05f && by < -0.55f);
+        float wakePower = Clamp(hSpd * 0.22f, 0.48f, 1.25f) * (fastSkim ? 1.35f : 1.0f);
+
+        for (int j = 0; j < steps; j++) {
+            float tSeg = ((float)(j + 1) * spacing - st->travel) / fmaxf(segLen, 1e-5f);
+            tSeg = Clamp(tSeg, 0.0f, 1.0f);
+            Vector3 wp = {a.x + dx * tSeg, waterY, a.z + dz * tSeg};
+            MapManager_AddWaterWake(wp, wakeVel, wakePower);
+
+            /* Kick realistic sparkling water droplets off alternating boots / swimming arms */
+            if (fastSkim || swimming || ((st->stepParity & 1u) == 0u)) {
+                float side = (st->stepParity & 2u) ? 1.0f : -1.0f;
+                float latOff = rad * (swimming ? 0.62f : 0.38f) * side;
+                Vector3 footPos = {
+                    wp.x + rightX * latOff,
+                    waterY + 0.06f,
+                    wp.z + rightZ * latOff
+                };
+                Vector3 sprayDir = {
+                    -fwdX * (fastSkim ? 0.55f : 0.32f) + rightX * ((swimming ? 0.65f : 0.48f) * side),
+                    fastSkim ? 0.85f : (swimming ? 0.92f : 1.10f),
+                    -fwdZ * (fastSkim ? 0.55f : 0.32f) + rightZ * ((swimming ? 0.65f : 0.48f) * side)
+                };
+                int dropCnt = fastSkim ? (isPlayer ? 24 : 12)
+                                       : ((hSpd > 2.6f) ? (isPlayer ? 16 : 8) : (isPlayer ? 10 : 5));
+                float spdMin = fastSkim ? 1.6f : (0.95f + hSpd * 0.16f);
+                float spdMax = fastSkim ? 4.5f : (2.15f + hSpd * 0.36f);
+                LiquidDroplets_SpawnBurst(footPos, sprayDir, dropCnt, spdMin, spdMax,
+                                          fastSkim ? 0.68f : 0.85f,
+                                          (fastSkim ? 0.88f : 0.78f) * dropScaleMul,
+                                          fastSkim || swimming);
+            }
+            st->stepParity++;
+        }
+        st->travel = fmodf(st->travel + segLen, spacing);
+    } else {
+        st->travel = 0.0f;
+        /* 4. Gentle idle treading-water ripples when standing/floating in water */
+        if (waterDepth >= 0.25f && by >= bandLo && by <= 0.10f) {
+            st->idleTimer += dt;
+            if (st->idleTimer >= 0.68f) {
+                st->idleTimer = 0.0f;
+                MapManager_AddWaterRipple((Vector3){b.x, waterY, b.z}, 1.65f, 0.36f);
+            }
+        } else {
+            st->idleTimer = 0.0f;
+        }
+    }
+}
+
 #endif // VC_WATER_SPLASH_INL

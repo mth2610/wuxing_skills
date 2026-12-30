@@ -1281,7 +1281,18 @@ bool MapWorld_GetWaterInfo(const MapWorldRuntime *w, float x, float z,
                            float *outSurfaceY, float *outWaterDepth)
 {
     if (!w || !w->ready) return false;
-    return MapDem_GetWaterInfo(&w->dem, &w->ground, x, z, outSurfaceY, outWaterDepth);
+    if (MapDem_GetWaterInfo(&w->dem, &w->ground, x, z, outSurfaceY, outWaterDepth))
+        return true;
+    if (w->coastalSea.ready && w->config && w->config->hasCoastalSea) {
+        const float seaY = w->config->seaY * w->scaleY;
+        const float gy = MapProp_SampleGroundHeight(&w->ground, w->mapCenter, x, z);
+        if (isfinite(gy) && seaY > gy + 0.02f) {
+            if (outSurfaceY) *outSurfaceY = seaY;
+            if (outWaterDepth) *outWaterDepth = seaY - gy;
+            return true;
+        }
+    }
+    return false;
 }
 
 void MapWorld_SetWaterInteractor(MapWorldRuntime *w, Vector3 position, Vector3 velocity, float radius)
