@@ -373,10 +373,18 @@ Shader locations use a fixed 16-entry cache, cleared by `Environment_Init`.
 `environment/tools/bake_cloud_noise.py` reproduces the fixed 64² RGBA8 periodic
 field using the Python standard library. It performs no runtime generation.
 
+### Unified Sky-Matched Aerial Perspective (`environment/atmosphere_lut.h`)
+
+- `AtmosphereLUT_SetActiveSkyDome(bakedSkyTex, hasBakedSky, nightFloor, moonVisibility)`: called by `MapProp_DrawSkyDome` so the full-screen aerial pass matches `sky_dome.fs` bit-for-bit at the horizon.
+- `AtmosphereLUT_PreFrame()`: arms full-resolution depth (`SceneTargets_RequestFullResolutionDepth`) so mountain/sky silhouettes stay 1-to-1 aligned with `sceneColor`.
+- `AtmosphereLUT_RenderAerialPerspective(camera)`: full-resolution premultiplied-alpha pass (`environment/shaders/aerial_perspective_pass.fs`) integrating stratified valley mist, Rayleigh mountain plane layering, Mie solar forward scatter, and 100% sky convergence before `farPlane`.
+- `AtmosphereLUT_IsAerialPassActive()`: queried by map surface/nature receivers during `MapManager_Draw()` to skip legacy mismatched per-shader haze when the unified pass is active.
+
 ## Patch Log
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-30 | Antigravity | Unified Sky-Matched Aerial Perspective pass & dynamic far-plane sync | `environment/atmosphere_lut.h`, `environment/atmosphere_lut.c`, `environment/shaders/aerial_perspective_pass.fs` | Ground-truth |
 | 2026-12-24 | Codex | §4 river atmosphere and shared cloud detail | `environment_system.c`, `volumetric/shaders/fog_media_common.glsl`, `shaders/cloud_shadow.glsl` | Ground-truth |
 | 2026-12-12 | Codex | §2 High and Ultra directional shadow sizes | `environment/env_shadow.c` | Ground-truth |
 | 2026-12-12 | Codex | §2 dynamic target sizes | `environment/env_shadow.c` | Ground-truth |

@@ -2028,6 +2028,8 @@ void rlGenTextureMipmaps(unsigned int id, int w, int h, int format, int *mipmaps
                                  },
                                  RLVK_ALLOC, &t->view));
 
+    f32 mipBias = rlvkEffectiveMipBias(t);
+    t->mipLodBias = mipBias;
     rlvkDeferDestroy(VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, t->sampler, VK_NULL_HANDLE, VK_NULL_HANDLE);
     RLVK_CHECK(vkCreateSampler(RLVK.device,
                                &(VkSamplerCreateInfo){
@@ -2038,6 +2040,7 @@ void rlGenTextureMipmaps(unsigned int id, int w, int h, int format, int *mipmaps
                                    .addressModeU = t->wrapS,
                                    .addressModeV = t->wrapT,
                                    .addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+                                   .mipLodBias = mipBias,
                                    .anisotropyEnable = (RLVK.Caps.samplerAnisotropy && t->maxAniso > 1.0f) ? VK_TRUE : VK_FALSE,
                                    .maxAnisotropy = (RLVK.Caps.samplerAnisotropy && t->maxAniso > 1.0f) ? t->maxAniso : 1.0f,
                                    .maxLod = t->mipEnabled ? (f32)(mipCount - 1) : 0.0f,

@@ -1147,7 +1147,8 @@ static void CreateForest(void)
         const int before = count;
         PlantRoadWoods(trees, &count);
         TraceLog(LOG_INFO, "LAM_KINH_WOODLAND: roadside=%d", count-before);
-        // Wider spacing beyond the glades and the village-facing slopes.
+        // Organic clustered woodland groves beyond the glades and on surrounding foothills
+        // (avoids evenly-spaced isolated lollipop trees across bare open floodplains).
         for (int row = 0; row <= 74; ++row) {
             for (int col = 0; col <= 173; ++col) {
                 const uint32_t seed = (uint32_t)(row * 191 + col + 3401);
@@ -1155,19 +1156,34 @@ static void CreateForest(void)
                 const float x = -675.0f + 24.0f * col + 22.0f * (UnitHash(seed + 771u) - 0.5f);
                 const float z = -1110.0f + 24.0f * row + 22.0f * (UnitHash(seed + 419u) - 0.5f);
                 if (InsideVillageTerrain(x, z) || (InValleyWoodlandGrid(x, z) && ValleyWoodland(x, z) >= 0.13f) || (x > 2825.0f && x < 3100.0f && z > 130.0f && z < 400.0f)) continue;
-                // Avoid isolated pinhead trees on bare distant ridge crests; keep hillside trees clustered in groves
-                if (BlendedHeight(x, z) > 12.0f && ValleyWoodland(x, z) < 0.08f) continue;
+                const float h = BlendedHeight(x, z);
+                const float distV = hypotf(x, z);
+                const float groveNoise = sinf(x * 0.0085f + z * 0.0062f) * cosf(x * 0.0053f - z * 0.0091f)
+                                       + 0.35f * sinf(x * 0.019f - z * 0.015f);
+                if (distV > 360.0f && groveNoise < 0.24f) continue;
+                if (h > 95.0f && ValleyWoodland(x, z) < 0.08f) continue;
+                if (h > 12.0f && groveNoise < 0.30f && ValleyWoodland(x, z) < 0.08f) continue;
                 AddForestTree(trees, &count, x, z, seed, false, 0.0f);
             }
         }
+        // Outer regional mountain foothill groves (compact 3-tree clusters on mid-elevation slopes)
         for (int r = 1; r < s_region.rows; r += 5) {
             for (int c = 1; c < s_region.cols; c += 5) {
                 const uint32_t seed = (uint32_t)(r * s_region.cols + c + 13209);
-                if (UnitHash(seed) < 0.31f) continue;
-                const float x = s_region.minX + s_region.stepX * c + 77.0f * (UnitHash(seed + 112u) - 0.5f);
-                const float z = s_region.minZ + s_region.stepZ * r + 77.0f * (UnitHash(seed + 592u) - 0.5f);
-                if (x >= -750.0f && x <= 3500.0f && z >= -1160.0f && z <= 710.0f) continue;
-                AddForestTree(trees, &count, x, z, seed, false, 0.0f);
+                if (UnitHash(seed) < 0.36f) continue;
+                const float gx = s_region.minX + s_region.stepX * c + 77.0f * (UnitHash(seed + 112u) - 0.5f);
+                const float gz = s_region.minZ + s_region.stepZ * r + 77.0f * (UnitHash(seed + 592u) - 0.5f);
+                if (gx >= -750.0f && gx <= 3500.0f && gz >= -1160.0f && gz <= 710.0f) continue;
+                const float gh = BlendedHeight(gx, gz);
+                if (gh < 9.0f || gh > 165.0f) continue;
+                const float groveNoise = sinf(gx * 0.0065f + gz * 0.0052f) * cosf(gx * 0.0047f - gz * 0.0073f);
+                if (groveNoise < 0.14f) continue;
+                for (int k = 0; k < 3; ++k) {
+                    const uint32_t ks = seed + (uint32_t)k * 997u;
+                    const float ox = (k == 0) ? 0.0f : (18.0f * (UnitHash(ks + 13u) - 0.5f));
+                    const float oz = (k == 0) ? 0.0f : (18.0f * (UnitHash(ks + 41u) - 0.5f));
+                    AddForestTree(trees, &count, gx + ox, gz + oz, ks, false, 0.0f);
+                }
             }
         }
         // Curated ancient sacred grove (Rừng cổ thụ Lam Kinh) around Thành Lam Kinh, Vĩnh Lăng & Núi Dầu
@@ -1186,9 +1202,23 @@ static void CreateForest(void)
                           99301u + (uint32_t)i * 73u, true, 0.95f);
         }
     }
-    s_forest = MapProp_CreateTreeSystem(trees, count, NULL, (Vector3){0}, 420.0f);
-    TraceLog(LOG_INFO, "LAM_KINH_WOODLAND: total=%d", count);
+    const float forestDrawDist = (GfxQuality_Get() >= GFX_HIGH) ? 1800.0f : 950.0f;
+    s_forest = MapProp_CreateTreeSystem(trees, count, NULL, (Vector3){0}, forestDrawDist);
+    TraceLog(LOG_INFO, "LAM_KINH_WOODLAND: total=%d drawDist=%.0f", count, forestDrawDist);
     MemFree(trees);
+}
+
+static float BaiDau_RegionCanopyCb(float x, float z, float y, Vector3 normal, void *ctx)
+{
+    (void)ctx;
+    if (InsideVillageTerrain(x, z)) return 0.0f;
+    if (RegionalRiverDistance(x, z) < 58.0f) return 0.0f;
+    // Dense valley/road groves + natural Vietnamese upland forest cover on moderate slopes (10m..280m)
+    const float explicitWood = fmaxf(ValleyWoodland(x, z) * Smooth(-0.5f, 2.5f, y), RoadWoodland(x, z));
+    const float slopeOk = Smooth(0.62f, 0.88f, normal.y);
+    const float uplandForest = Smooth(6.0f, 32.0f, y) * (1.0f - Smooth(240.0f, 440.0f, y)) * 0.72f;
+    const float patchVar = 0.65f + 0.35f * sinf(x * 0.011f + z * 0.008f) * cosf(x * 0.007f - z * 0.013f);
+    return Clamp(fmaxf(explicitWood, uplandForest * patchVar) * slopeOk, 0.0f, 1.0f);
 }
 
 static MapSurfaceShader s_villageMesh;
@@ -2845,6 +2875,9 @@ void InitLamKinhMap(void)
     s_cameraValid = false;
     s_focus = BaiDau_GetAnchor(BAI_DAU_CAKE);
     if (s_ready) {
+        if (s_region.heights) {
+            SceneTargets_SetClipPlanes(1.0f, (GfxQuality_Get() >= GFX_HIGH) ? 6000.0f : 2800.0f);
+        }
         CreateVillageFlora();
         s_villageRiverSurf = CreateVillageRiver();
         if (s_region.heights) {
@@ -2961,6 +2994,10 @@ void InitLamKinhMap(void)
     MapLighting_Init(&s_lighting, kLightingPhases, (int)(sizeof(kLightingPhases) / sizeof(kLightingPhases[0])));
     s_lighting.applyMistCallback = ApplyVillageMistPhase;
     BaiDau_SetStoryLighting(1);
+    if (s_region.heights) {
+        const Vector3 sunToLight = Vector3Normalize(Vector3Negate(s_lighting.current.sunDirection));
+        MapProp_BakeRegionMacroMap(&s_region, BaiDau_RegionCanopyCb, NULL, sunToLight);
+    }
     EnsureVillageBaked();
     MapWorldStream_UpdateStreaming(&s_worldStream, s_focus, 0);
     EnvShadow_SetFocus(s_focus, 26.0f);
@@ -2970,8 +3007,17 @@ void InitLamKinhMap(void)
 void UpdateLamKinhMap(float dt)
 {
     if (!s_ready || !isfinite(dt) || dt < 0.0f) return;
+    if (s_region.heights) {
+        SceneTargets_SetClipPlanes(1.0f, (GfxQuality_Get() >= GFX_HIGH) ? 6000.0f : 2800.0f);
+        if (s_forest.ready)
+            s_forest.drawDistance = (GfxQuality_Get() >= GFX_HIGH) ? 1800.0f : 950.0f;
+    }
     s_time += dt;
     MapLighting_Update(&s_lighting, dt, &s_sky);
+    if (s_region.macroReady) {
+        const Vector3 sunToLight = Vector3Normalize(Vector3Negate(s_lighting.current.sunDirection));
+        MapProp_UpdateRegionHorizonShadow(&s_region, sunToLight);
+    }
     SyncBaiDauAtmosphere();
     MapProp_ResetNatureRenderStats();
     MapProp_BeginNatureInteraction(s_focus, dt);
@@ -3003,6 +3049,43 @@ void UpdateLamKinhMap(float dt)
     }
 }
 
+// Lightweight distant village silhouette proxy rendered when viewing Bãi Dâu from >530m
+// (e.g. Núi Mắt Rồng or Lam Kinh approach) so the village remains anchored in the valley.
+static void DrawVillageDistantProxy(Vector3 eye)
+{
+    const float d2 = eye.x * eye.x + eye.z * eye.z;
+    if (d2 > 3200.0f * 3200.0f) return;
+    const Color roofClay = PhaseColor((Color){142, 84, 58, 255});
+    const Color roofThatch = PhaseColor((Color){158, 134, 92, 255});
+    const Color wallBuff = PhaseColor((Color){174, 156, 128, 255});
+    const Color crownGreen = PhaseColor((Color){54, 86, 48, 255});
+
+    BeginVillageReceiver(s_villageBatch, false);
+    // Đình Làng main hall + pitched terracotta silhouette
+    DrawCube((Vector3){17.0f, YARD_Y + 2.4f, -29.0f}, 16.0f, 4.8f, 9.5f, wallBuff);
+    DrawCube((Vector3){17.0f, YARD_Y + 5.6f, -29.0f}, 18.5f, 2.6f, 11.2f, roofClay);
+    // Village hamlet roof clusters (West / Center / South-East)
+    static const float kClusters[][4] = {
+        {-26.0f, 12.0f, 11.0f, 7.0f},
+        {-12.0f, 26.0f, 10.0f, 6.5f},
+        { 40.0f,  8.0f, 12.0f, 7.5f},
+        { 48.0f, -18.0f, 10.5f, 6.8f},
+        { 28.0f, 34.0f,  9.0f, 6.0f},
+    };
+    for (size_t i = 0; i < sizeof(kClusters) / sizeof(kClusters[0]); ++i) {
+        const float cx = kClusters[i][0], cz = kClusters[i][1];
+        const float sx = kClusters[i][2], sz = kClusters[i][3];
+        DrawCube((Vector3){cx, YARD_Y + 1.8f, cz}, sx, 3.6f, sz, wallBuff);
+        DrawCube((Vector3){cx, YARD_Y + 4.0f, cz}, sx + 1.8f, 1.8f, sz + 1.6f, roofThatch);
+    }
+    // Landmark ancient banyan crowns (Đình Banyan & River Banyan)
+    DrawCylinderEx((Vector3){2.0f, YARD_Y + 6.5f, -18.8f}, (Vector3){2.0f, YARD_Y + 13.5f, -18.8f},
+                   11.5f, 5.5f, 8, crownGreen);
+    DrawCylinderEx((Vector3){-60.6f, YARD_Y + 5.0f, -35.3f}, (Vector3){-60.6f, YARD_Y + 10.5f, -35.3f},
+                   8.8f, 4.2f, 8, crownGreen);
+    if (s_villageBatch.shader.id) EndShaderMode();
+}
+
 void DrawLamKinhMap(void)
 {
     if (!s_ready) return;
@@ -3020,6 +3103,8 @@ void DrawLamKinhMap(void)
     // 1. Solid foreground village architecture, landmark trees, and rocks.
     if (inVillageRange) {
         VillageScene_DrawOpaque(&s_villageScene, eye, s_villageStatic, &surfaceState, s_villageDebug, useBaked);
+    } else {
+        DrawVillageDistantProxy(eye);
     }
     MapWorldStream_DrawOpaque(&s_worldStream, eye, &surfaceState);
 
@@ -3126,6 +3211,7 @@ void DrawTransparentLamKinhMap(void)
 void UnloadLamKinhMap(void)
 {
     if (s_ready) {
+        SceneTargets_SetClipPlanes(1.0f, 1000.0f);
         EnvShadow_SetMapCasterCallback(NULL, NULL);
         MapLighting_RestoreDefaults();
         MapProp_ClearNatureInteraction();

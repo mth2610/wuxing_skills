@@ -28,6 +28,7 @@ uniform float u_firstFrame;
 uniform float u_historySamples;
 uniform float u_depthValid;
 uniform float u_fastTaps;
+uniform float u_depthFar;
 uniform float u_hasVelocity;         // >0.5 when u_velocityTex / u_flagsTex are bound
 uniform float u_hasCameraReproj;     // >0.5 when u_invCurrViewProj / u_prevViewProj are valid
 uniform mat4  u_invCurrViewProj;     // Unjittered inverse(currProj * currView)
@@ -133,8 +134,10 @@ void main()
 
     // 1. Center depth fetch; only gather 4 cross depth neighbors eagerly when velocity
     // dilation needs closestUV (otherwise gather lazily only on depth-mismatch edges).
+    float farPlane = (u_depthFar > 10.0) ? u_depthFar : 1000.0;
+    float farValidLimit = farPlane * 0.992;
     vec2 prevUV = fragTexCoord;
-    float dCurr = (u_depthValid > 0.5) ? textureLod(u_currDepthTex, fragTexCoord, 0.0).r : 1000.0;
+    float dCurr = (u_depthValid > 0.5) ? textureLod(u_currDepthTex, fragTexCoord, 0.0).r : farPlane;
     float dMin = dCurr, dMax = dCurr;
     float closestDepth = dCurr;
     vec2 closestUV = fragTexCoord;
@@ -170,14 +173,14 @@ void main()
         }
     }
     if (!usedVelocity && u_hasCameraReproj > 0.5) {
-        // Use this pixel's own depth (dCurr), not foreground-dilated neighbor depth, so
-        // background pixels next to foreground silhouettes reproject accurately.
-        if (u_depthValid > 0.5 && dCurr > 0.01 && dCurr < 500.0) {
+        // Use this pixel's own depth (dCurr) across the full view frustum (no 500m cliff!)
+        // so distant 1-6km mountains reproject identically to foreground geometry.
+        if (u_depthValid > 0.5 && dCurr > 0.01 && dCurr < farValidLimit) {
             prevUV = ReprojectStaticUV(fragTexCoord, dCurr);
         } else {
             vec4 midP = u_invCurrViewProj * vec4(fragTexCoord * 2.0 - 1.0, 0.0, 1.0);
             vec3 rayDir = normalize(midP.xyz / max(abs(midP.w), 1e-5) - u_camPos);
-            vec4 prevClip = u_prevViewProj * vec4(u_camPos + rayDir * 800.0, 1.0);
+            vec4 prevClip = u_prevViewProj * vec4(u_camPos + rayDir * (farPlane * 0.95), 1.0);
             prevUV = (prevClip.w > 1e-5) ? ((prevClip.xy / prevClip.w) * 0.5 + 0.5) : vec2(-1.0);
         }
     }
@@ -199,15 +202,18 @@ void main()
     float difference = Peak(abs(curr - hist));
     if (u_gfxDebugView != 11 && u_gfxDebugView != 12 &&
         motionMag < 0.02 && difference <= 0.0025 * max(0.5, max(currPeak, histPeak))) {
-        float fastAlpha = 1.0 / clamp(u_historySamples + 1.0, 2.0, 4.0);
+        float fastAlpha = 1.0 / clamp(u_historySamples + 1.0, 2.0, 8.0);
         finalColor = vec4(mix(hist, curr, fastAlpha), alpha);
         return;
     }
 
-    // 2. Neighborhood YCoCg statistics in compressed HDR space
+    // 2. Neighborhood YCoCg statistics in Karis-weighted compressed HDR space
+    //    (Karis SIGGRAPH 2014: suppresses isolated specular fireflies from expanding AABB).
     vec3 centerComp = Compress(curr);
     vec3 center = RGBToYCoCg(centerComp);
-    vec3 m1 = center, m2 = center * center, lo = center, hi = center;
+    float wCenter = 1.0 / (1.0 + currPeak * 0.35);
+    vec3 m1 = center * wCenter, m2 = (center * center) * wCenter, lo = center, hi = center;
+    float wSum = wCenter;
     vec3 crossLo = center, crossHi = center;
     float neighborhoodPeak = currPeak;
     vec3 mean, sigma, roundLo, roundHi;
@@ -217,14 +223,16 @@ void main()
         );
         for (int k = 0; k < 4; ++k) {
             vec3 sampleRGB = max(textureLod(texture0, srcUV + offsets[k] * u_texelSize, 0.0).rgb, vec3(0.0));
-            neighborhoodPeak = max(neighborhoodPeak, Peak(sampleRGB));
+            float sp = Peak(sampleRGB);
+            neighborhoodPeak = max(neighborhoodPeak, sp);
             vec3 v = RGBToYCoCg(Compress(sampleRGB));
-            m1 += v; m2 += v * v;
+            float w = 1.0 / (1.0 + sp * 0.35);
+            m1 += v * w; m2 += (v * v) * w; wSum += w;
             crossLo = min(crossLo, v);
             crossHi = max(crossHi, v);
         }
-        mean = m1 * (1.0 / 5.0);
-        sigma = sqrt(max(m2 * (1.0 / 5.0) - mean * mean, vec3(0.0)));
+        mean = m1 / max(wSum, 1e-5);
+        sigma = sqrt(max(m2 / max(wSum, 1e-5) - mean * mean, vec3(0.0)));
         roundLo = crossLo;
         roundHi = crossHi;
     } else {
@@ -232,25 +240,28 @@ void main()
             for (int x = -1; x <= 1; ++x) {
                 if (x == 0 && y == 0) continue;
                 vec3 sampleRGB = SafeColor(textureLod(texture0, clamp(srcUV + vec2(float(x), float(y)) * u_texelSize, vec2(0.0), vec2(1.0)), 0.0).rgb, curr);
-                neighborhoodPeak = max(neighborhoodPeak, Peak(sampleRGB));
+                float sp = Peak(sampleRGB);
+                neighborhoodPeak = max(neighborhoodPeak, sp);
                 vec3 v = RGBToYCoCg(Compress(sampleRGB));
-                m1 += v; m2 += v * v; lo = min(lo, v); hi = max(hi, v);
+                float w = 1.0 / (1.0 + sp * 0.35);
+                m1 += v * w; m2 += (v * v) * w; wSum += w;
+                lo = min(lo, v); hi = max(hi, v);
                 if (x == 0 || y == 0) { crossLo = min(crossLo, v); crossHi = max(crossHi, v); }
             }
         }
-        mean = m1 * (1.0 / 9.0);
-        sigma = sqrt(max(m2 * (1.0 / 9.0) - mean * mean, vec3(0.0)));
+        mean = m1 / max(wSum, 1e-5);
+        sigma = sqrt(max(m2 / max(wSum, 1e-5) - mean * mean, vec3(0.0)));
         roundLo = 0.5 * (lo + crossLo);
         roundHi = 0.5 * (hi + crossHi);
     }
 
-    // 3. Reprojected depth-interval disocclusion check (jitter-safe at silhouettes)
+    // 3. Reprojected depth-interval disocclusion check (jitter-safe at silhouettes across full farPlane)
     float depthReactive = 0.0;
     if (u_depthValid > 0.5) {
         float dPrev = textureLod(u_prevDepthTex, prevUV, 0.0).r;
-        bool pValid = dPrev > 0.01 && dPrev < 220.0;
+        bool pValid = dPrev > 0.01 && dPrev < farValidLimit;
         float tolLo = mix(0.030, 0.065, clamp(motionMag * 0.15, 0.0, 1.0));
-        bool centerValid = dCurr > 0.01 && dCurr < 220.0;
+        bool centerValid = dCurr > 0.01 && dCurr < farValidLimit;
         // Fast path (~95% of interior pixels): if center depth already matches prevDepth
         // within tolLo, the 4-neighbor interval [dMin..dMax] also contains dPrev -> 0.0.
         bool needNeighbors = !gatheredDepthNeighbors &&
@@ -270,7 +281,7 @@ void main()
                 }
             }
         }
-        bool cValid = dMin > 0.01 && dMax < 220.0;
+        bool cValid = dMin > 0.01 && dMax < farValidLimit;
         if (pValid && cValid) {
             float dDist = max(dMin - dPrev, max(dPrev - dMax, 0.0));
             float relDepth = dDist / max(min(dMin, dPrev), 0.5);
@@ -282,36 +293,37 @@ void main()
 
     // 4. Crisp variance-box ray clipping + anti-smear motion & un-vectored ghosting rejection
     vec3 histYCoCg = RGBToYCoCg(Compress(hist));
-    vec3 normDelta = abs(histYCoCg - mean) / max(sigma, vec3(0.020));
-    float ldrReactive = smoothstep(1.8, 3.6, max(normDelta.x, max(normDelta.y, normDelta.z)));
-    float hdrReactive = smoothstep(1.25, 3.5, max(currPeak, histPeak)) *
-                        smoothstep(0.10, 0.65, difference / max(0.25, max(currPeak, histPeak)));
+    vec3 normDelta = abs(histYCoCg - mean) / max(sigma, vec3(0.022));
+    float ldrReactive = smoothstep(2.0, 4.0, max(normDelta.x, max(normDelta.y, normDelta.z)));
+    float hdrReactive = smoothstep(1.35, 3.6, max(currPeak, histPeak)) *
+                        smoothstep(0.12, 0.68, difference / max(0.25, max(currPeak, histPeak)));
     float hardReactive = max(max(hdrReactive, depthReactive), reactiveMask);
-    float motionTighten = clamp(motionMag * 0.20, 0.0, 0.85);
-    float gamma = mix(1.02, 0.62, max(hardReactive, motionTighten));
+    float motionTighten = clamp(motionMag * 0.18, 0.0, 0.80);
+    float gamma = mix(1.15, 0.72, max(hardReactive, motionTighten));
 
     vec3 low  = min(center, max(roundLo, mean - gamma * sigma));
     vec3 high = max(center, min(roundHi, mean + gamma * sigma));
     vec3 clipped = ClipHistory(center, histYCoCg, low, high);
 
     // Clip-distance reactivity catches un-vectored moving objects (hero, weapons,
-    // swaying foliage) whose history fell outside the current neighborhood box.
+    // swaying foliage) while avoiding over-reacting to sub-pixel micro-shimmer.
     float clipDist = length(histYCoCg - clipped);
-    float boxSpan  = max(length(high - low), 0.030);
-    float clipReactive = smoothstep(0.10, 0.65, clipDist / boxSpan);
+    float boxSpan  = max(length(high - low), 0.032);
+    float clipReactive = smoothstep(0.16, 0.72, clipDist / boxSpan);
 
     // Compensate for fractional bicubic resampling blur during camera pans: when prevUV
     // lands mid-texel, raise current-frame authority so fine textures do not turn to mush.
     vec2 histPos = prevUV / max(histTexel, vec2(1e-6)) - 0.5;
     vec2 subpixDist = abs(fract(histPos) - 0.5);
     float resampleBlur = clamp(1.0 - 2.0 * min(subpixDist.x, subpixDist.y), 0.0, 1.0);
-    float movingFactor = smoothstep(0.05, 0.75, motionMag);
+    float movingFactor = smoothstep(0.08, 0.80, motionMag);
 
-    // Responsive 4-frame RGSS accumulation (25% steady current); rises decisively under motion
-    float baseAlpha = 1.0 / clamp(u_historySamples + 1.0, 2.0, 4.0);
-    float motionAlpha = clamp(motionMag * 0.13, 0.0, 0.40) + resampleBlur * 0.16 * movingFactor;
-    float reactiveAlpha = max(hardReactive * 0.82, max(clipReactive * 0.72, ldrReactive * 0.42));
-    float alphaBlend = clamp(max(baseAlpha + motionAlpha, reactiveAlpha), 0.20, 0.94);
+    // 8-sample Halton steady accumulation (12.5% steady current) kills sub-pixel shimmer;
+    // rises decisively under real motion or disocclusion to stay crisp and ghost-free.
+    float baseAlpha = 1.0 / clamp(u_historySamples + 1.0, 2.0, 8.0);
+    float motionAlpha = clamp(motionMag * 0.12, 0.0, 0.36) + resampleBlur * 0.14 * movingFactor;
+    float reactiveAlpha = max(hardReactive * 0.80, max(clipReactive * 0.62, ldrReactive * 0.34));
+    float alphaBlend = clamp(max(baseAlpha + motionAlpha, reactiveAlpha), 0.125, 0.92);
 
     vec3 blendedYCoCg = mix(clipped, center, alphaBlend);
     vec3 resolved = Decompress(YCoCgToRGB(blendedYCoCg));

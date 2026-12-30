@@ -15,6 +15,9 @@
 #define SOFT_PARTICLE_SCENE_NEAR 1.0f
 #define SOFT_PARTICLE_SCENE_FAR 1000.0f
 
+static float s_clipNear = SOFT_PARTICLE_SCENE_NEAR;
+static float s_clipFar  = SOFT_PARTICLE_SCENE_FAR;
+
 #if defined(GRAPHICS_API_VULKAN)
 #define SCENE_PIXELFORMAT_R11G11B10F 101
 extern bool rlvkSetFramebufferDiscardOnBegin(unsigned int fbId, bool discard);
@@ -137,8 +140,8 @@ static inline SoftParticleShaderCacheEntry *GetSoftParticleLocs(Shader shader)
   entry->orthoValue = -1.0f;
   entry->modeValue = -1;
 
-  float nearVal = SOFT_PARTICLE_SCENE_NEAR;
-  float farVal = SOFT_PARTICLE_SCENE_FAR;
+  float nearVal = s_clipNear;
+  float farVal = s_clipFar;
   entry->nearValue=nearVal; entry->farValue=farVal;
   if (entry->nearLoc >= 0)
     SetShaderValue(shader, entry->nearLoc, &nearVal, SHADER_UNIFORM_FLOAT);
@@ -490,7 +493,7 @@ void SceneTargets_Init(int width, int height)
     depthCopyFarLoc = GetShaderLocation(depthCopyShader, "u_far");
   }
   /* A real far-plane value, not a black/white UNORM clear of linear depth. */
-  float farDepth = SOFT_PARTICLE_SCENE_FAR;
+  float farDepth = s_clipFar;
   s_farDepth = (Texture2D){rlLoadTexture(&farDepth, 1, 1, RL_PIXELFORMAT_UNCOMPRESSED_R32, 1),
                            1, 1, 1, RL_PIXELFORMAT_UNCOMPRESSED_R32};
   if (s_farDepth.id) {
@@ -510,6 +513,20 @@ void SceneTargets_Resize(int width, int height)
 
 int SceneTargets_GetWidth(void) { return s_targetWidth; }
 int SceneTargets_GetHeight(void) { return s_targetHeight; }
+
+void SceneTargets_SetClipPlanes(float nearPlane, float farPlane)
+{
+  if (!isfinite(nearPlane) || nearPlane < 1.0f) nearPlane = 1.0f;
+  if (!isfinite(farPlane) || farPlane <= nearPlane + 10.0f) farPlane = SOFT_PARTICLE_SCENE_FAR;
+  if (fabsf(s_clipNear - nearPlane) < 1e-4f && fabsf(s_clipFar - farPlane) < 1e-2f) return;
+  s_clipNear = nearPlane;
+  s_clipFar = farPlane;
+  if (s_farDepth.id) UpdateTexture(s_farDepth, &s_clipFar);
+  SceneTargets_InvalidateDepthHistory();
+}
+
+float SceneTargets_GetNearPlane(void) { return s_clipNear; }
+float SceneTargets_GetFarPlane(void) { return s_clipFar; }
 
 bool SceneTargets_IsHDR(void) { return s_hdrActive; }
 
@@ -1238,8 +1255,8 @@ void SceneTargets_SnapshotDepth(void)
     SetShaderValue(copy,s_cameraDepthFarLoc,&s_sceneCamera.farPlane,SHADER_UNIFORM_FLOAT);
     SetShaderValue(copy,s_cameraDepthOrthoLoc,&ortho,SHADER_UNIFORM_FLOAT);
   } else {
-    float nearVal = s_sceneCameraValid ? s_sceneCamera.nearPlane : SOFT_PARTICLE_SCENE_NEAR;
-    float farVal  = s_sceneCameraValid ? s_sceneCamera.farPlane  : SOFT_PARTICLE_SCENE_FAR;
+    float nearVal = s_sceneCameraValid ? s_sceneCamera.nearPlane : s_clipNear;
+    float farVal  = s_sceneCameraValid ? s_sceneCamera.farPlane  : s_clipFar;
     if (depthCopyNearLoc >= 0) SetShaderValue(copy, depthCopyNearLoc, &nearVal, SHADER_UNIFORM_FLOAT);
     if (depthCopyFarLoc >= 0)  SetShaderValue(copy, depthCopyFarLoc, &farVal, SHADER_UNIFORM_FLOAT);
   }
@@ -1464,8 +1481,8 @@ void SceneTargets_BindDepthForSoftParticles(Shader shader, int textureSlot)
   if (locs == NULL) return;
   const SceneDepthCamera *dc = s_inScenePass ? (s_sceneCameraValid?&s_sceneCamera:NULL) :
                                (s_snapshotCameraValid && HasCurrentDepth()?&s_snapshotCamera:NULL);
-  float nearVal=dc?dc->nearPlane:SOFT_PARTICLE_SCENE_NEAR;
-  float farVal=dc?dc->farPlane:SOFT_PARTICLE_SCENE_FAR;
+  float nearVal=dc?dc->nearPlane:s_clipNear;
+  float farVal=dc?dc->farPlane:s_clipFar;
   if (locs->nearLoc>=0 && locs->nearValue!=nearVal) {
     SetShaderValue(shader,locs->nearLoc,&nearVal,SHADER_UNIFORM_FLOAT);locs->nearValue=nearVal;
   }

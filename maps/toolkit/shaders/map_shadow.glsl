@@ -419,7 +419,7 @@ float MapStaticShadowVisibilityLSDist(vec4 lightSpace, float slope, float camDis
                        0.00022, 0.0028);
     float compareDepth = projected.z - bias;
     float visibility;
-    if (camDistSqXZ > 3600.0) {
+    if (camDistSqXZ > 9025.0) {
         visibility = MapShadowCompare(staticShadowMap, projected.xy, compareDepth);
     } else {
         float staticQuality = min(MAP_SHADOW_QUALITY, float(MAP_STATIC_SHADOW_FILTER_CAP));
@@ -479,9 +479,9 @@ float MapShadowVisibilityCovLSFar(vec4 lightSpace, vec4 staticLightSpace, vec3 n
 
 #ifdef MAP_SHADOW_NEAR_PRIORITY
     if (dynamicCoverage >= 1.0 || !inStat) return dynamicShadow;
-    // Keep filtered static shadows across the whole village sightline (<=60m) so roof eaves
-    // never degrade into 1-tap staircase sawteeth; fall back to 1-tap only on far hills (>60m).
-    float farVisibility = (camDistSq > 3600.0)
+    // Keep filtered static shadows across the whole village sightline (<=95m) so roof eaves
+    // never degrade into 1-tap staircase sawteeth; fall back to 1-tap only on far hills (>95m).
+    float farVisibility = (camDistSq > 9025.0)
         ? MapStaticShadowVisibilityLSDist(statLS, slope, camDistSq)
         : MapStaticShadowVisibilityLS(statLS, slope);
     return clamp(dynamicShadow + (farVisibility - 1.0) * (1.0 - dynamicCoverage), 0.0, 1.0);
@@ -529,8 +529,10 @@ float MapShadowFoliageVisibilityLS(vec4 lightSpace, vec4 staticLightSpace, vec3 
             dynCov = edgeFade;
             float bias = clamp(MapShadowDynWorldTexel() * mix(0.42, 1.18, slope) * MapShadowDynDepthPerMeter(),
                                0.00009, 0.0020);
-            // 1-tap lookup on individual canopy leaves (softened by 0.36 wrap + TAA jitter).
-            float vis = MapShadowCompare(shadowMap, proj.xy, proj.z - bias);
+            // 2x2 bilinear PCF inside 35m kills 1-tap canopy shadow shimmering during wind sway.
+            float vis = (distSq < 1225.0)
+                ? MapShadowCompareBilinear(shadowMap, proj.xy, proj.z - bias, u_shadowTexel)
+                : MapShadowCompare(shadowMap, proj.xy, proj.z - bias);
             dynShadow = MapShadowContrast(mix(1.0, vis, edgeFade));
         }
     }
@@ -549,7 +551,10 @@ float MapShadowFoliageVisibilityLS(vec4 lightSpace, vec4 staticLightSpace, vec3 
     if (sFade > 0.0) {
         float sBias = clamp(MapShadowStatWorldTexel() * mix(0.55, 1.45, slope) * MapShadowStatDepthPerMeter(),
                             0.00022, 0.0028);
-        statVis = mix(1.0, MapShadowCompare(staticShadowMap, sProj.xy, sProj.z - sBias), sFade);
+        float sComp = (distSq < 3025.0)
+            ? MapShadowCompareBilinear(staticShadowMap, sProj.xy, sProj.z - sBias, u_staticShadowTexel)
+            : MapShadowCompare(staticShadowMap, sProj.xy, sProj.z - sBias);
+        statVis = mix(1.0, sComp, sFade);
     }
 #ifdef MAP_SHADOW_NEAR_PRIORITY
     return clamp(dynShadow + (statVis - 1.0) * (1.0 - dynCov), 0.0, 1.0);

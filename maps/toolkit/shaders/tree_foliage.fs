@@ -2,6 +2,7 @@
 #include "core/shaders/common/vfx_lights.glsl"
 #include "core/shaders/common/pbr_wuxia.glsl"
 #include "core/shaders/common/clustered_lights.glsl"
+#include "core/shaders/common/specular_aa.glsl"
 #include "core/shaders/common/noise.glsl"
 #include "maps/toolkit/shaders/tree_bark.glsl"
 #define MAP_SHADOW_NEAR_PRIORITY 1
@@ -71,16 +72,10 @@ float Tree_Noise3D(vec3 p)
     return mix(mx.x, mx.y, f.y);
 }
 
-float Tree_Bayer4x4(vec2 fragXY)
+// Interleaved Gradient Noise (Jimenez 2014): eliminates periodic 4x4 checkerboard shimmering on LOD cross-fades.
+float Tree_IGN(vec2 fragXY)
 {
-    ivec2 p = ivec2(fragXY) & 3;
-    const float kBayer[16] = float[16](
-        0.0625, 0.5625, 0.1875, 0.6875,
-        0.8125, 0.3125, 0.9375, 0.4375,
-        0.2500, 0.7500, 0.1250, 0.6250,
-        1.0000, 0.5000, 0.8750, 0.3750
-    );
-    return kBayer[(p.y << 2) | p.x];
+    return fract(52.9829189 * fract(dot(fragXY, vec2(0.06711056, 0.00583715))));
 }
 
 void main()
@@ -90,17 +85,19 @@ void main()
     vec2 uvDy = dFdy(fragTexCoord);
     vec3 dPdx = dFdx(fragPosition);
     vec3 dPdy = dFdy(fragPosition);
+    vec3 nUnitPre = fragNormal * inversesqrt(max(dot(fragNormal, fragNormal), 1e-8));
+    float leafNormVar = SpecAA_NormalVariance(nUnitPre, 0.50, 0.38);
 
-    // Complementary Bayer masks for coincident surfaces; actual LOD silhouettes
+    // Complementary IGN masks for coincident surfaces; actual LOD silhouettes
     // can still differ. Delay discard until after the uniform derivative calls.
     bool lodRejected = false;
     if (v_lodVis < 0.995) {
-        float bayer = Tree_Bayer4x4(gl_FragCoord.xy);
+        float dither = Tree_IGN(gl_FragCoord.xy);
         if (v_lodVis < 0.0) {
             float vis = -v_lodVis;
-            lodRejected = vis <= 0.005 || (1.0 - vis) >= bayer;
+            lodRejected = vis <= 0.005 || (1.0 - vis) >= dither;
         } else {
-            lodRejected = v_lodVis <= 0.005 || v_lodVis < bayer;
+            lodRejected = v_lodVis <= 0.005 || v_lodVis < dither;
         }
     }
 
@@ -276,28 +273,31 @@ void main()
                 + albedo * u_lightColor * leafTransmit;
         }
 
-        // GPU Gems 3 Ch.4 waxy leaf cuticle specular (exact ndh^24 via 5 multiplies, zero pow())
+        // GPU Gems 3 Ch.4 waxy leaf cuticle specular + Tokuyoshi/Kaplanyan geometric specular AA
         if (isFoliage && distSq < 625.0 && ndlRaw > 0.0) {
             vec3 halfSum = L + V;
             vec3 H = halfSum * inversesqrt(max(dot(halfSum, halfSum), 1e-6));
-            float ndh = max(dot(N, H), 0.0);
-            float h2 = ndh * ndh;
-            float h4 = h2 * h2;
-            float h8 = h4 * h4;
-            float specPow = h8 * h8 * h8; // ndh^24
+            float ndh = max(dot(N, H), 1e-4);
+            float a2Leaf = clamp(2.0 / (24.0 + 2.0) + leafNormVar, 0.0025, 1.0);
+            float pLeaf = max(2.0 / a2Leaf - 2.0, 2.0);
+            float specPow = pow(ndh, pLeaf) * SpecAA_EnergyRatio(24.0, pLeaf);
             float waxyMask = (1.0 - dryness * 0.72) * (1.0 - snowMask * 0.85) * smoothstep(0.0, 0.35, ndlRaw);
-            float spec = specPow * 0.28 + rimDot * 0.20;
+            float spec = specPow * 0.28 + rimDot * 0.20 * (1.0 / (1.0 + leafNormVar * 4.0));
             if (individualBlade) {
                 // Broad waxy cuticle lobe across sunlit crown shells, faded early to prevent sky-edge shimmer.
                 float distanceFade = 1.0 - smoothstep(100.0, 784.0, distSq);
+                float a2Blade = clamp(2.0 / (12.0 + 2.0) + leafNormVar, 0.0025, 1.0);
+                float pBlade = max(2.0 / a2Blade - 2.0, 2.0);
                 float strength = fragTexCoord.y < 0.5 ? 0.06 : 0.14;
-                spec = h8 * h4 * strength * distanceFade + rimDot * 0.06 * distanceFade;
+                spec = pow(ndh, pBlade) * SpecAA_EnergyRatio(12.0, pBlade) * strength * distanceFade
+                     + rimDot * 0.06 * distanceFade;
             }
             surfaceSpec = u_lightColor * (spec * waxyMask * directVis * (0.42 + 0.58 * canopyShell));
         }
 
         if (barkRoughness < 1.0) {
-            float spec = TreeBarkSpecular(N, V, L, barkRoughness);
+            float aaBarkRough = sqrt(clamp(barkRoughness * barkRoughness + leafNormVar * 0.75, 0.04, 1.0));
+            float spec = TreeBarkSpecular(N, V, L, aaBarkRough);
             float bambooBoost = (fragTexCoord.x >= -56.0 && fragTexCoord.x <= -48.0) ? 2.6 : 1.0;
             surfaceSpec = u_lightColor * (spec * bambooBoost * directVis * (1.0 - snowMask) * (1.0 - scorch));
         }

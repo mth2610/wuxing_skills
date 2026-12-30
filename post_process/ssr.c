@@ -158,7 +158,8 @@ void SSR_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
 
     Matrix view = MatrixLookAt(camera.position, camera.target, camera.up);
     double aspect = (s_height > 0) ? ((double)s_width / (double)s_height) : (16.0 / 9.0);
-    Matrix proj = MatrixPerspective((double)camera.fovy * DEG2RAD, aspect, 1.0, 1000.0);
+    Matrix proj = MatrixPerspective((double)camera.fovy * DEG2RAD, aspect,
+                                    (double)SceneTargets_GetNearPlane(), (double)SceneTargets_GetFarPlane());
     Matrix invProj = MatrixInvert(proj);
 
     int outSize[2] = { s_width, s_height };

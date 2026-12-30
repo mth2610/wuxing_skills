@@ -19,7 +19,8 @@ uniform float u_treeDrawDistSq;
 uniform int u_instanceBaseOffset;
 uniform float u_treeGlobalDryness;
 uniform float u_treeGlobalScorch;
-uniform vec4 u_treeLodFade; // x = lod0Dist, y = lod1Dist, z = fadeHalfWidth, w = activeLod (0, 1, 2)
+uniform vec4 u_treeLodFade;  // x = lod0Dist, y = lod1Dist, z = fadeHalfWidth, w = activeLod (0, 1, 2, 3)
+uniform vec4 u_treeLod3Fade; // x = lod2Dist, y = lod2FadeHalf, z = drawFadeStart, w = drawDist
 
 out vec3 fragPosition;
 out vec3 fragNormal;
@@ -63,7 +64,7 @@ void main()
         return;
     }
 
-    // Smooth complementary Bayer screen-door LOD cross-fade (skips sqrt outside the 6m band)
+    // Smooth complementary IGN screen-door LOD cross-fade across 4 LODs (0=pos, 1=neg, 2=pos, 3=neg)
     float lodVis = 1.0;
     float fadeHalf = u_treeLodFade.z;
     if (fadeHalf > 0.01) {
@@ -72,6 +73,10 @@ void main()
         float lod0Hi = u_treeLodFade.x + fadeHalf;
         float lod1Lo = max(0.0, u_treeLodFade.y - fadeHalf);
         float lod1Hi = u_treeLodFade.y + fadeHalf;
+        float lod2Dist = u_treeLod3Fade.x;
+        float lod2Half = max(u_treeLod3Fade.y, 1.0);
+        float lod2Lo = max(0.0, lod2Dist - lod2Half);
+        float lod2Hi = lod2Dist + lod2Half;
 
         if (lodIdx < 0.5) {
             if (distSq > lod0Lo * lod0Lo) {
@@ -94,15 +99,32 @@ void main()
                 }
                 lodVis = (vis < 0.995) ? -vis : 1.0;
             }
-        } else {
-            if (distSq < lod1Hi * lod1Hi) {
+        } else if (lodIdx < 2.5) {
+            bool hasLod3 = (lod2Dist > 1.0);
+            if (distSq < lod1Hi * lod1Hi || (hasLod3 && distSq > lod2Lo * lod2Lo)) {
                 float camDist = sqrt(max(distSq, 1e-4));
-                lodVis = smoothstep(lod1Lo, lod1Hi, camDist);
+                float fadeIn  = smoothstep(lod1Lo, lod1Hi, camDist);
+                float fadeOut = hasLod3 ? (1.0 - smoothstep(lod2Lo, lod2Hi, camDist)) : 1.0;
+                lodVis = min(fadeIn, fadeOut);
                 if (lodVis <= 0.005) {
                     EmitCulledVertex(vec4(0.0));
                     return;
                 }
             }
+        } else {
+            // Distant LOD3 impostor: cross-fades in from LOD2 (complementary negative sign)
+            // and dissolves smoothly into the DEM mountain canopy carpet near drawDist.
+            float camDist = sqrt(max(distSq, 1e-4));
+            float fadeIn = (lod2Dist > 1.0) ? smoothstep(lod2Lo, lod2Hi, camDist) : 1.0;
+            float drawStart = u_treeLod3Fade.z;
+            float drawEnd = max(u_treeLod3Fade.w, drawStart + 1.0);
+            float fadeOut = (drawStart > 1.0) ? (1.0 - smoothstep(drawStart, drawEnd, camDist)) : 1.0;
+            float vis = min(fadeIn, fadeOut);
+            if (vis <= 0.005) {
+                EmitCulledVertex(vec4(0.0));
+                return;
+            }
+            lodVis = (vis < 0.995) ? -vis : 1.0;
         }
     }
 

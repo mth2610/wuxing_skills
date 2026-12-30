@@ -34,6 +34,8 @@ MapSurfaceShader MapSurface_LoadShader(const char *defines, bool batch)
         shader.locs[SHADER_LOC_MAP_METALNESS] = cloud;
         const int soil = GetShaderLocation(shader, "u_earthGrain");
         if (soil >= 0) shader.locs[SHADER_LOC_MAP_NORMAL] = soil;
+        const int regMacro = GetShaderLocation(shader, "u_regionMacroTex");
+        if (regMacro >= 0) shader.locs[SHADER_LOC_MAP_ROUGHNESS] = regMacro;
     }
     return (MapSurfaceShader){
         .shader = shader,
@@ -52,7 +54,11 @@ MapSurfaceShader MapSurface_LoadShader(const char *defines, bool batch)
         .gfxDebugFlags = GetShaderLocation(shader, "u_gfxDebugFlags"),
         .night = GetShaderLocation(shader, "u_surfaceNight"),
         .haze = GetShaderLocation(shader, "u_surfaceHaze"),
+        .aerialSkip = GetShaderLocation(shader, "u_surfaceAerialSkip"),
         .lamp = GetShaderLocation(shader, "u_lamp"),
+        .regionMacroTex = GetShaderLocation(shader, "u_regionMacroTex"),
+        .regionMacroBounds = GetShaderLocation(shader, "u_regionMacroBounds"),
+        .hasRegionMacro = GetShaderLocation(shader, "u_hasRegionMacro"),
         .stoneWeather = GetShaderLocation(shader, "u_stoneWeather"),
         .surfaceBounds = GetShaderLocation(shader, "u_surfaceBounds"),
         .streamWave = GetShaderLocation(shader, "u_streamWave"),
@@ -96,6 +102,10 @@ void MapSurface_Begin(MapSurfaceShader receiver, const MapSurfaceLightingState *
     if (receiver.haze >= 0) {
         const Vector3 haze = {lighting->sky.r / 255.0f, lighting->sky.g / 255.0f, lighting->sky.b / 255.0f};
         SetShaderValue(receiver.shader, receiver.haze, &haze, SHADER_UNIFORM_VEC3);
+    }
+    if (receiver.aerialSkip >= 0) {
+        const float skip = AtmosphereLUT_IsAerialPassActive() ? 1.0f : 0.0f;
+        SetShaderValue(receiver.shader, receiver.aerialSkip, &skip, SHADER_UNIFORM_FLOAT);
     }
     Environment_BindCloudShadowShader(receiver.shader);
     transform.m12 = transform.m13 = transform.m14 = 0.0f;

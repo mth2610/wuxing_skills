@@ -18,6 +18,7 @@
 #include "environment/shaders/aerial_perspective.glsl"
 #include "core/shaders/common/pbr_wuxia.glsl"
 #include "core/shaders/common/clustered_lights.glsl"
+#include "core/shaders/common/specular_aa.glsl"
 uniform sampler2D u_cloudNoise;
 uniform mat4 u_worldFromView;
 uniform float u_iblEnabled;
@@ -27,6 +28,12 @@ uniform int u_gfxDebugView;
 uniform int u_gfxDebugFlags;
 uniform float u_surfaceNight;
 uniform vec3 u_surfaceHaze;
+uniform float u_surfaceAerialSkip;
+#ifdef MAP_SURFACE_REGION
+uniform sampler2D u_regionMacroTex;
+uniform vec4 u_regionMacroBounds; // xy = minXZ, zw = invSpanXZ
+uniform float u_hasRegionMacro;
+#endif
 #if defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
 uniform vec4 u_lamp;
 uniform float u_stoneWeather; // 0 off, <1 fired brick, 1 dressed stone; set per baked bucket / textured prim
@@ -420,29 +427,62 @@ void main()
 #if defined(MAP_SURFACE_TERRAIN)
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, micro), chipDetail * (1.0 - regional), 0.42);
 #elif defined(MAP_SURFACE_REGION)
+    // Baked Regional DEM Macro Map: RG=smooth Sobel normal XZ, B=6km heightmap horizon self-shadow, A=canopy carpet
+    float regCamDist = length(fragPosition);
+    vec4 regMacro = vec4(0.5, 0.5, 1.0, 0.0);
+    if (u_hasRegionMacro > 0.5) {
+        vec2 macroUV = clamp((surfaceWorld.xz - u_regionMacroBounds.xy) * u_regionMacroBounds.zw, vec2(0.002), vec2(0.998));
+        regMacro = texture(u_regionMacroTex, macroUV);
+        // Smoothly blend high-res Sobel DEM normal beyond 140m to erase 30m triangle facets & sharpen ridges
+        float mnx = regMacro.r * 2.0 - 1.0;
+        float mnz = regMacro.g * 2.0 - 1.0;
+        float mny = sqrt(max(1.0 - mnx * mnx - mnz * mnz, 0.04));
+        vec3 macroViewN = normalize(transpose(mat3(u_worldFromView)) * vec3(mnx, mny, mnz));
+        float macroBlend = smoothstep(140.0, 380.0, regCamDist) * 0.72;
+        litNormal = normalize(mix(litNormal, macroViewN, macroBlend));
+    }
     // Unified mountain geological masks: height, slope, curvature/concavity, erosion flow, and moisture.
-    vec3 geomUpN = normalize(terrainNormal);
+    vec3 geomUpN = normalize(litNormal);
     float regUp = clamp(dot(geomUpN, u_surfaceUpView), 0.0, 1.0);
     float slope = 1.0 - regUp;
     float slopeBand = smoothstep(0.025, 0.24, slope);
     float elevMask = smoothstep(5.0, 42.0, surfaceWorld.y);
-    // Analytical erosion flow channels & ridge/gully concavity aligned with terrain relief
+    // Analytical erosion flow channels & ridge/gully concavity aligned with terrain relief.
+    // Band-limit high-frequency procedural crag/gully waves by pixel footprint to prevent
+    // distant hillside shimmering (Tokuyoshi/Kaplanyan anti-aliasing discipline).
+    float gullyFreqFade = 1.0 - smoothstep(3.5, 16.0, pxSize);
+    float cragFreqFade  = 1.0 - smoothstep(2.0, 11.0, pxSize);
+    float regReliefFade = 1.0 - smoothstep(2.2, 12.0, pxSize);
     vec2 flowP = mat2(0.82, -0.57, 0.57, 0.82) * regP;
-    float ridgeF = MapSurfaceFbm2Oct(flowP * 0.032 + vec2(surfaceWorld.y * 0.014, -surfaceWorld.y * 0.011));
-    float gullyWave = abs(sin(flowP.x * 0.068 + ridgeF * 2.8) * cos(flowP.y * 0.048 - ridgeF * 2.1));
+    float ridgeF = mix(0.4375, MapSurfaceFbm2Oct(flowP * 0.032 + vec2(surfaceWorld.y * 0.014, -surfaceWorld.y * 0.011)),
+                       1.0 - smoothstep(6.0, 22.0, pxSize));
+    float gullyWave = mix(0.42, abs(sin(flowP.x * 0.068 + ridgeF * 2.8) * cos(flowP.y * 0.048 - ridgeF * 2.1)), gullyFreqFade);
     float flowAccum = smoothstep(0.14, 0.66, 1.0 - gullyWave) * smoothstep(0.02, 0.22, slope);
     float concavity = clamp(flowAccum * 0.72 + (1.0 - ridgeF) * 0.36, 0.0, 1.0);
     float moisture = clamp(concavity * 0.68 + (1.0 - elevMask) * 0.32, 0.0, 1.0);
     // Cool slate-sage mountain palette (#778B83 distant mountain family) with moist gully shrubs
     vec3 moistGully = vec3(0.20, 0.31, 0.22) * colDiffuse.rgb;
     color.rgb = mix(color.rgb, moistGully, flowAccum * (0.50 + 0.26 * moisture));
+    // Distant forested mountain canopy carpet seamlessly absorbs LOD3 tree fade-out out to 6km
+    if (u_hasRegionMacro > 0.5 && regMacro.a > 0.01) {
+        float canopyDistW = smoothstep(180.0, 1150.0, regCamDist);
+        float canopyMask = regMacro.a * canopyDistW * (1.0 - smoothstep(0.26, 0.55, slope));
+        vec3 deepCanopy = mix(vec3(0.13, 0.23, 0.14), vec3(0.21, 0.31, 0.19), ridgeF) * colDiffuse.rgb;
+        color.rgb = mix(color.rgb, deepCanopy, canopyMask * 0.74);
+        // Subtle crown-cluster ambient occlusion darkens deep wooded valleys naturally
+        color.rgb *= (1.0 - canopyMask * 0.14);
+    }
     // Organic diagonal erosion gullies & anisotropic crag relief (never periodic horizontal stripes!)
     float karstRelief = -flowAccum * 3.2 * elevMask;
     if (slopeBand > 0.01 || elevMask > 0.05) {
         vec2 cragP = flowP * 0.046 + vec2(ridgeF * 1.65, -ridgeF * 1.15);
-        float cragMacro = MapSurfaceFbm2Oct(cragP);
-        float cragRidged = 1.0 - abs(2.0 * MapSurfaceFbm2Oct(cragP * 1.75 + vec2(0.4, 1.1)) - 1.0);
-        float strata = MapSurfaceFbm2Oct(vec2(flowP.x * 0.036 + flowP.y * 0.024, surfaceWorld.y * 0.065 + ridgeF * 1.8));
+        float cragMacro = mix(0.44, MapSurfaceFbm2Oct(cragP), 1.0 - smoothstep(4.0, 18.0, pxSize));
+        float cragRidged = (cragFreqFade > 0.01)
+            ? mix(0.50, 1.0 - abs(2.0 * MapSurfaceFbm2Oct(cragP * 1.75 + vec2(0.4, 1.1)) - 1.0), cragFreqFade)
+            : 0.50;
+        float strata = (cragFreqFade > 0.01)
+            ? mix(0.44, MapSurfaceFbm2Oct(vec2(flowP.x * 0.036 + flowP.y * 0.024, surfaceWorld.y * 0.065 + ridgeF * 1.8)), cragFreqFade)
+            : 0.44;
         float convexSpur = clamp(1.0 - concavity * 0.85, 0.0, 1.0);
         float rockMask = clamp(slopeBand * smoothstep(0.16, 0.60, strata * 0.58 + slope * 1.45 + convexSpur * 0.42), 0.0, 0.90);
         vec3 karstDark = vec3(0.24, 0.28, 0.27);
@@ -451,16 +491,23 @@ void main()
         color.rgb = mix(color.rgb, rockCol, rockMask * (0.62 + 0.28 * elevMask));
         karstRelief += rockMask * (cragRidged * 2.8 + (cragMacro - 0.5) * 3.6) * (0.55 + 0.45 * elevMask);
     }
-    if (pxSize < 24.0)
-        litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief + karstRelief, regMicro), 0.0, 0.86);
+    if (regReliefFade > 0.005)
+        litNormal = TerrainRelief(fragPosition, litNormal, vec2((relief + karstRelief) * regReliefFade, regMicro), 0.0, 0.86);
 #elif defined(MAP_SURFACE_APPROACH)
     litNormal = TerrainRelief(fragPosition, litNormal, vec2(roadMacroH, roadMicroH), chipDetail, 0.42);
 #elif defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
+    vec2 matUvDx = dFdx(fragUV), matUvDy = dFdy(fragUV);
+    float matUvFoot = max(length(matUvDx), length(matUvDy));
+    // Band-limit micro-relief before Nyquist aliasing turns thatch/tile courses into shimmer.
+    float reliefBand = 1.0 - smoothstep(0.08, 0.42, matUvFoot);
     float matLuma = dot(material.rgb, vec3(0.2126, 0.7152, 0.0722));
     // Stronger directional micro-relief on thatch courses, wattle-and-daub plaster, and timber grain
-    float relief = matLuma * 0.082;
-    litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, 0.0), 0.0, 0.46);
+    float relief = matLuma * 0.082 * reliefBand;
+    if (reliefBand > 0.005)
+        litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, 0.0), 0.0, 0.46);
 #endif
+    // Geometric Specular AA normal variance evaluated once in uniform control flow (Tokuyoshi/Kaplanyan).
+    float specNormVar = SpecAA_NormalVariance(litNormal, 0.50, 0.40);
     // Keep geometric receiver normal consistently outward-facing (toward camera / terrain up).
     // Never flip a back-facing roof facet toward the sun (that pushes normal offset INWARD
     // and causes grazing curved-roof zebra acne). Back-facing facets have ndl == 0 and skip
@@ -507,6 +554,11 @@ void main()
                                           u_surfaceLightDir, surfDistSq, coverage)
             : 1.0)
         : 0.0;
+    // Seamless handoff from CSM shadow map (0..130m) to 6km DEM heightmap horizon self-shadowing
+    if (u_hasRegionMacro > 0.5 && visibility > 0.001) {
+        float macroShadowW = smoothstep(110.0, 215.0, regCamDist);
+        visibility *= mix(1.0, regMacro.b, macroShadowW);
+    }
     if (u_shadowEnabled > 0.5 && visibility > 0.001 && surfDistSq < 4356.0) {
         float grassCasterCov = 0.0;
         if (u_meadowShadowFade.w > 0.001) {
@@ -603,11 +655,9 @@ void main()
         vec3 halfSum = u_surfaceLightDir + toCam;
         vec3 halfVec = halfSum * inversesqrt(max(dot(halfSum, halfSum), 1e-8));
         float nh = clamp(dot(litNormal, halfVec), 0.0, 1.0);
-        float nh2 = nh * nh;
-        float nh4 = nh2 * nh2;
-        float nh8 = nh4 * nh4;
-        float nh16 = nh8 * nh8;
-        float wetSpec = (nh16 * nh16 * nh4 * nh2) * wet * 0.34;
+        float a2Wet = clamp(2.0 / (38.0 + 2.0) + specNormVar, 0.0025, 1.0);
+        float pWet = max(2.0 / a2Wet - 2.0, 2.0);
+        float wetSpec = pow(max(nh, 1e-4), pWet) * SpecAA_EnergyRatio(38.0, pWet) * wet * 0.34;
         lightMul += direct * wetSpec * shadow;
     }
     float sheen = 0.0;
@@ -653,11 +703,13 @@ void main()
     if (shadow > 0.001) {
         vec3 halfSum = u_surfaceLightDir + toCam;
         float spec = clamp(dot(litNormal, halfSum * inversesqrt(max(dot(halfSum, halfSum), 1e-8))), 0.0, 1.0);
-        float s2 = spec * spec;
-        float s4 = s2 * s2;
-        float s8 = s4 * s4;
-        spec9 = s8 * spec;
-        float s34 = (s8 * s8) * (s8 * s8) * s2;
+        float a2Base = clamp(2.0 / (9.0 + 2.0) + specNormVar * 0.90, 0.0025, 1.0);
+        float pBase = max(2.0 / a2Base - 2.0, 2.0);
+        float a2Tile = clamp(2.0 / (34.0 + 2.0) + specNormVar * 1.15, 0.0025, 1.0);
+        float pTile = max(2.0 / a2Tile - 2.0, 2.0);
+        float safeSpec = max(spec, 1e-4);
+        spec9 = pow(safeSpec, pBase) * SpecAA_EnergyRatio(9.0, pBase);
+        float s34 = pow(safeSpec, pTile) * SpecAA_EnergyRatio(34.0, pTile);
         float roughVar = 0.65 + 0.70 * roofPatina;
         lightMul += direct * shadow * (mix(0.018 * spec9, 0.012 * spec9, roof) * roughVar + 0.12 * s34 * isTileRoof);
     }
@@ -719,7 +771,7 @@ void main()
                           (color.rgb * pool * 1.7 + wick * 1.9);
     }
 #endif
-    if (surfDistSq > 1156.0 && u_gfxDebugView != 17) {
+    if (u_surfaceAerialSkip < 0.5 && surfDistSq > 1156.0 && u_gfxDebugView != 17) {
         float range = sqrt(surfDistSq);
         // Unified 3-layer atmospheric perspective: cool sage-slate distant mountain layering (#778B83 family)
         vec3 mountainSage = vec3(0.46, 0.55, 0.52) * max(dot(u_surfaceHaze, vec3(0.3, 0.5, 0.2)) * 1.35, 0.45);

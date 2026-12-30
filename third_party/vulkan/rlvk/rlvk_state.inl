@@ -91,6 +91,7 @@ typedef struct rlvkTextureSlot
     bool mipEnabled;                   // raw GL min filter selects mipmaps (NEAREST/LINEAR do not)
     VkSamplerAddressMode wrapS, wrapT; // Sampler wrap modes (GL default: repeat)
     f32 maxAniso;                      // Requested anisotropic filtering level (1.0 = off)
+    f32 mipLodBias;                    // Applied sampler mipLodBias (negative when TAA active)
     bool inUse;                        // Slot occupied
 } rlvkTextureSlot;
 

@@ -201,6 +201,184 @@ bool MapProp_BuildRegionTiles(MapRegionTerrain *region,
     return true;
 }
 
+static Texture2D s_activeRegionMacroTex = {0};
+static unsigned int s_regionMacroLocShaderId = 0;
+static int s_regionMacroLocBounds = -1;
+static int s_regionMacroLocHas = -1;
+
+static float Region_SampleHeightFast(const MapRegionTerrain *region, float x, float z)
+{
+    const float u = Clamp((x - region->minX) / region->stepX, 0.0f, (float)(region->cols - 1));
+    const float v = Clamp((z - region->minZ) / region->stepZ, 0.0f, (float)(region->rows - 1));
+    const int c = (int)fminf(floorf(u), (float)(region->cols - 2));
+    const int r = (int)fminf(floorf(v), (float)(region->rows - 2));
+    const float fu = u - (float)c;
+    const float fv = v - (float)r;
+    const float *h = region->heights + r * region->cols + c;
+    const float n = h[0] + (h[1] - h[0]) * fu;
+    const float s = h[region->cols] + (h[region->cols + 1] - h[region->cols]) * fu;
+    return n + (s - n) * fv;
+}
+
+void MapProp_UpdateRegionHorizonShadow(MapRegionTerrain *region, Vector3 sunToLight)
+{
+    if (!region || !region->heights || !region->macroBaseRgba || region->macroTex.id == 0 ||
+        region->macroW < 4 || region->macroH < 4)
+        return;
+
+    const float len = Vector3Length(sunToLight);
+    if (len < 1e-5f) return;
+    sunToLight = Vector3Scale(sunToLight, 1.0f / len);
+    if (region->macroReady && Vector3DotProduct(sunToLight, region->macroLastSunDir) > 0.9994f)
+        return;
+    region->macroLastSunDir = sunToLight;
+
+    const int w = region->macroW;
+    const int h = region->macroH;
+    const float spanX = (float)(region->cols - 1) * region->stepX;
+    const float spanZ = (float)(region->rows - 1) * region->stepZ;
+    const float horizLen = hypotf(sunToLight.x, sunToLight.z);
+    const bool daySun = (sunToLight.y > 0.025f && horizLen > 1e-4f);
+
+    if (!daySun)
+    {
+        // Soft ambient moonlight occlusion when sun is at/below horizon
+        for (int i = 0; i < w * h; ++i)
+            region->macroBaseRgba[i * 4 + 2] = 178u;
+        UpdateTexture(region->macroTex, region->macroBaseRgba);
+        region->macroReady = true;
+        return;
+    }
+
+    const float dirX = sunToLight.x / horizLen;
+    const float dirZ = sunToLight.z / horizLen;
+    const float sunSlope = sunToLight.y / horizLen;
+    const float maxX = region->minX + spanX;
+    const float maxZ = region->minZ + spanZ;
+
+    // 18 exponentially spaced raymarch steps from 36m out to ~2750m capture both
+    // local foothill ridges and mountain-on-mountain distant range shadows.
+    enum { HORIZON_STEPS = 18 };
+    float stepD[HORIZON_STEPS];
+    float invStepD[HORIZON_STEPS];
+    float d = 36.0f;
+    for (int s = 0; s < HORIZON_STEPS; ++s)
+    {
+        stepD[s] = d;
+        invStepD[s] = 1.0f / d;
+        d *= 1.29f;
+    }
+
+    const float invW = 1.0f / (float)(w - 1);
+    const float invH = 1.0f / (float)(h - 1);
+    for (int y = 0; y < h; ++y)
+    {
+        const float wz = region->minZ + ((float)y * invH) * spanZ;
+        unsigned char *rowPtr = region->macroBaseRgba + (size_t)y * (size_t)w * 4u;
+        for (int x = 0; x < w; ++x)
+        {
+            const float wx = region->minX + ((float)x * invW) * spanX;
+            const float h0 = Region_SampleHeightFast(region, wx, wz);
+            float maxSlope = -1.0f;
+            for (int s = 0; s < HORIZON_STEPS; ++s)
+            {
+                const float sx = wx + dirX * stepD[s];
+                const float sz = wz + dirZ * stepD[s];
+                if (sx < region->minX || sx > maxX || sz < region->minZ || sz > maxZ)
+                    break;
+                const float hs = Region_SampleHeightFast(region, sx, sz);
+                const float sl = (hs - h0) * invStepD[s];
+                if (sl > maxSlope)
+                {
+                    maxSlope = sl;
+                    if (maxSlope > sunSlope + 0.14f)
+                        break; // Already deeply occluded; early out
+                }
+            }
+            const float t = Clamp((sunSlope - maxSlope + 0.06f) / 0.17f, 0.0f, 1.0f);
+            const float smoothVis = t * t * (3.0f - 2.0f * t);
+            const float shadowVal = 0.24f + 0.76f * smoothVis;
+            rowPtr[x * 4 + 2] = (unsigned char)Clamp(shadowVal * 255.0f + 0.5f, 0.0f, 255.0f);
+        }
+    }
+
+    UpdateTexture(region->macroTex, region->macroBaseRgba);
+    region->macroReady = true;
+}
+
+void MapProp_BakeRegionMacroMap(MapRegionTerrain *region,
+                                float (*canopyFn)(float x, float z, float y, Vector3 normal, void *ctx),
+                                void *ctx, Vector3 sunToLight)
+{
+    if (!region || !region->heights || region->cols < 2 || region->rows < 2)
+        return;
+
+    if (region->macroTex.id != 0) { UnloadTexture(region->macroTex); region->macroTex = (Texture2D){0}; }
+    if (region->macroBaseRgba) { MemFree(region->macroBaseRgba); region->macroBaseRgba = NULL; }
+    region->macroReady = false;
+
+    const int dim = (GfxQuality_Get() >= GFX_HIGH) ? 512 : 256;
+    unsigned char *rgba = (unsigned char *)MemAlloc((unsigned int)(dim * dim * 4));
+    if (!rgba) return;
+
+    const float spanX = (float)(region->cols - 1) * region->stepX;
+    const float spanZ = (float)(region->rows - 1) * region->stepZ;
+    const float invDim = 1.0f / (float)(dim - 1);
+    const float dStep = fmaxf(region->stepX * 0.65f, 16.0f);
+    const float inv2Step = 1.0f / (2.0f * dStep);
+
+    for (int y = 0; y < dim; ++y)
+    {
+        const float wz = region->minZ + ((float)y * invDim) * spanZ;
+        unsigned char *rowPtr = rgba + (size_t)y * (size_t)dim * 4u;
+        for (int x = 0; x < dim; ++x)
+        {
+            const float wx = region->minX + ((float)x * invDim) * spanX;
+            const float hC = Region_SampleHeightFast(region, wx, wz);
+            // Smooth 3x3 Sobel normal over DEM suppresses 30m grid faceting on distant cones
+            const float hL = Region_SampleHeightFast(region, wx - dStep, wz);
+            const float hR = Region_SampleHeightFast(region, wx + dStep, wz);
+            const float hU = Region_SampleHeightFast(region, wx, wz - dStep);
+            const float hD = Region_SampleHeightFast(region, wx, wz + dStep);
+            const float hUL = Region_SampleHeightFast(region, wx - dStep, wz - dStep);
+            const float hUR = Region_SampleHeightFast(region, wx + dStep, wz - dStep);
+            const float hDL = Region_SampleHeightFast(region, wx - dStep, wz + dStep);
+            const float hDR = Region_SampleHeightFast(region, wx + dStep, wz + dStep);
+
+            const float gx = ((hUR + 2.0f * hR + hDR) - (hUL + 2.0f * hL + hDL)) * (0.25f * inv2Step);
+            const float gz = ((hDL + 2.0f * hD + hDR) - (hUL + 2.0f * hU + hUR)) * (0.25f * inv2Step);
+            const Vector3 n = Vector3Normalize((Vector3){-gx, 1.0f, -gz});
+            const float canopy = canopyFn ? Clamp(canopyFn(wx, wz, hC, n, ctx), 0.0f, 1.0f) : 0.0f;
+
+            rowPtr[x * 4 + 0] = (unsigned char)Clamp((n.x * 0.5f + 0.5f) * 255.0f + 0.5f, 0.0f, 255.0f);
+            rowPtr[x * 4 + 1] = (unsigned char)Clamp((n.z * 0.5f + 0.5f) * 255.0f + 0.5f, 0.0f, 255.0f);
+            rowPtr[x * 4 + 2] = 255u;
+            rowPtr[x * 4 + 3] = (unsigned char)Clamp(canopy * 255.0f + 0.5f, 0.0f, 255.0f);
+        }
+    }
+
+    Image img = {
+        .data = rgba,
+        .width = dim,
+        .height = dim,
+        .mipmaps = 1,
+        .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8,
+    };
+    region->macroTex = LoadTextureFromImage(img);
+    if (region->macroTex.id == 0)
+    {
+        MemFree(rgba);
+        return;
+    }
+    SetTextureFilter(region->macroTex, TEXTURE_FILTER_BILINEAR);
+    SetTextureWrap(region->macroTex, TEXTURE_WRAP_CLAMP);
+    region->macroBaseRgba = rgba;
+    region->macroW = dim;
+    region->macroH = dim;
+    region->macroLastSunDir = (Vector3){0.0f, 0.0f, 0.0f};
+    MapProp_UpdateRegionHorizonShadow(region, sunToLight);
+}
+
 void MapProp_DrawRegionTiles(const MapRegionTerrain *region, Vector3 eye, float maxDrawDistance,
                              Color tint, Shader shader, Texture2D diffuseOverride)
 {
@@ -232,6 +410,23 @@ void MapProp_DrawRegionTiles(const MapRegionTerrain *region, Vector3 eye, float 
             for (int v = 0; v < visCount; ++v)
                 DrawModel(region->tiles[order[v]].model, (Vector3){0}, 1.0f, tint);
         } else {
+            if (s_regionMacroLocShaderId != shader.id) {
+                s_regionMacroLocBounds = GetShaderLocation(shader, "u_regionMacroBounds");
+                s_regionMacroLocHas = GetShaderLocation(shader, "u_hasRegionMacro");
+                s_regionMacroLocShaderId = shader.id;
+            }
+            const bool hasMacro = (region->macroReady && region->macroTex.id != 0);
+            s_activeRegionMacroTex = hasMacro ? region->macroTex : (Texture2D){0};
+            const float hasVal = hasMacro ? 1.0f : 0.0f;
+            if (s_regionMacroLocHas >= 0)
+                SetShaderValue(shader, s_regionMacroLocHas, &hasVal, SHADER_UNIFORM_FLOAT);
+            if (hasMacro && s_regionMacroLocBounds >= 0) {
+                const float spanX = fmaxf((float)(region->cols - 1) * region->stepX, 1.0f);
+                const float spanZ = fmaxf((float)(region->rows - 1) * region->stepZ, 1.0f);
+                const float bounds[4] = {region->minX, region->minZ, 1.0f / spanX, 1.0f / spanZ};
+                SetShaderValue(shader, s_regionMacroLocBounds, bounds, SHADER_UNIFORM_VEC4);
+            }
+            const Texture2D fallback = {rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
             MaterialMap maps[12] = {0};
             Material mat = {.shader = shader, .maps = maps};
             maps[MATERIAL_MAP_DIFFUSE].color = tint;
@@ -241,6 +436,7 @@ void MapProp_DrawRegionTiles(const MapRegionTerrain *region, Vector3 eye, float 
             const Texture2D cloudNoise = Environment_GetCloudShadowFrame().noiseTexture;
             if (cloudNoise.id)
                 maps[MATERIAL_MAP_METALNESS].texture = cloudNoise;
+            maps[MATERIAL_MAP_ROUGHNESS].texture = hasMacro ? region->macroTex : fallback;
             for (int v = 0; v < visCount; ++v) {
                 const Model model = region->tiles[order[v]].model;
                 for (int m = 0; m < model.meshCount; ++m) {
@@ -260,6 +456,11 @@ void MapProp_DrawRegionTiles(const MapRegionTerrain *region, Vector3 eye, float 
 void MapProp_UnloadRegionTerrain(MapRegionTerrain *region)
 {
     if (!region) return;
+    if (s_activeRegionMacroTex.id != 0 && s_activeRegionMacroTex.id == region->macroTex.id)
+        s_activeRegionMacroTex = (Texture2D){0};
+    if (region->macroTex.id != 0)
+        UnloadTexture(region->macroTex);
+    MemFree(region->macroBaseRgba);
     for (int i = 0; i < region->tileCount; ++i) {
         if (region->tiles[i].model.meshCount > 0)
             UnloadModel(region->tiles[i].model);
@@ -349,6 +550,7 @@ void MapProp_DrawRegionPatch(const MapRegionPatch *patch, Vector3 eye, float max
         DrawModel(*target, (Vector3){0}, 1.0f, tint);
         return;
     }
+    const Texture2D fallback = {rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
     MaterialMap maps[12] = {0};
     Material mat = {.shader = shader, .maps = maps};
     maps[MATERIAL_MAP_DIFFUSE].color = tint;
@@ -358,6 +560,7 @@ void MapProp_DrawRegionPatch(const MapRegionPatch *patch, Vector3 eye, float max
     const Texture2D cloudNoise = Environment_GetCloudShadowFrame().noiseTexture;
     if (cloudNoise.id)
         maps[MATERIAL_MAP_METALNESS].texture = cloudNoise;
+    maps[MATERIAL_MAP_ROUGHNESS].texture = (s_activeRegionMacroTex.id != 0) ? s_activeRegionMacroTex : fallback;
     for (int m = 0; m < target->meshCount; ++m) {
         if (!diffuseOverride.id) {
             const Material src = target->materials[target->meshMaterial[m]];

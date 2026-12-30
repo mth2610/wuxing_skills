@@ -229,6 +229,7 @@ void MapProp_DrawSkyDome(const MapSkyDome *sky)
         SetShaderValue(sky->shader, sky->cumulusLoc, &sky->cumulus, SHADER_UNIFORM_FLOAT);
     {
         float hasBaked = (sky->bakedValid && sky->bakedTex.id != 0 && night <= 0.05f) ? 1.0f : 0.0f;
+        AtmosphereLUT_SetActiveSkyDome(sky->bakedTex, hasBaked > 0.5f, sky->nightFloor, moon);
         if (sky->hasBakedSkyLoc >= 0) SetShaderValue(sky->shader, sky->hasBakedSkyLoc, &hasBaked, SHADER_UNIFORM_FLOAT);
         if (hasBaked > 0.5f && sky->bakedSkyTexLoc >= 0) SetShaderValueTexture(sky->shader, sky->bakedSkyTexLoc, sky->bakedTex);
 

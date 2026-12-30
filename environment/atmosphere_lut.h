@@ -15,9 +15,17 @@ void      AtmosphereLUT_Init(void);
 void      AtmosphereLUT_Shutdown(void);
 
 // Recomputes transmittance/multi-scatter when atmosphere params change, and updates
-// Sky-View + Aerial Perspective LUTs when sun/camera elevation changes.
+// Sky-View + Aerial Perspective LUTs when sun/camera elevation or camera pose changes.
 void      AtmosphereLUT_Update(Camera3D camera);
 void      AtmosphereLUT_ForceRebuild(void);
+
+// Registers the active MapSkyDome panorama for the current frame so the unified
+// full-screen Aerial Perspective pass matches sky_dome.fs bit-for-bit at the horizon.
+void      AtmosphereLUT_SetActiveSkyDome(Texture2D bakedSkyTex, bool hasBakedSky,
+                                         float nightFloor, float moonVisibility);
+void      AtmosphereLUT_PreFrame(void);
+void      AtmosphereLUT_RenderAerialPerspective(Camera3D camera);
+bool      AtmosphereLUT_IsAerialPassActive(void);
 
 bool      AtmosphereLUT_IsReady(void);
 Texture2D AtmosphereLUT_GetTransmittanceLUT(void);

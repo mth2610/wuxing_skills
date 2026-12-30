@@ -9,6 +9,7 @@
 
 #if defined(__GNUC__) || defined(__clang__)
 extern bool rlvkSetFramebufferDiscardOnBegin(unsigned int fbId, bool discard) __attribute__((weak));
+extern void rlvkSetGlobalMipLodBias(float bias) __attribute__((weak));
 #endif
 
 static RenderTexture2D s_history[2];
@@ -16,6 +17,7 @@ static Shader s_taaShader;
 static int s_locHistoryTex = -1, s_locTexelSize = -1, s_locHistoryTexelSize = -1, s_locFirstFrame = -1;
 static int s_locHistorySamples = -1;
 static int s_locCurrDepthTex = -1, s_locPrevDepthTex = -1, s_locDepthValid = -1, s_locDepthTexelSize = -1, s_locFastTaps = -1;
+static int s_locDepthFar = -1;
 static int s_locVelocityTex = -1, s_locFlagsTex = -1, s_locHasVelocity = -1;
 static int s_locHasCameraReproj = -1, s_locInvCurrVP = -1, s_locPrevVP = -1;
 static int s_locCamPos = -1, s_locCamForward = -1, s_locJitterUV = -1;
@@ -31,18 +33,22 @@ static bool s_hasPrevCamera;
 static Matrix s_currVP, s_prevVP, s_invCurrVP;
 static bool s_hasPrevVP;
 static unsigned int s_idleFrames;
-enum { TAA_MAX_HISTORY = 6, TAA_IDLE_RELEASE_FRAMES = 300 };
+enum { TAA_MAX_HISTORY = 8, TAA_IDLE_RELEASE_FRAMES = 300 };
 static float s_jitterX, s_jitterY;
 static bool s_cameraMoved;
 
-/* 4-sample Rotated Grid (RGSS 2x2) subpixel jitter (zero mean, +/-0.27 px crisp span).
-   Matches MSAA-4x rotated-grid diagonal coverage while converging in 4 frames (2x faster
-   than 8-tap Halton) with a tighter footprint that preserves fine surface textures. */
-static const Vector2 s_jitter[4] = {
-    {-0.093750f, -0.265625f},
-    { 0.265625f, -0.093750f},
-    { 0.093750f,  0.265625f},
-    {-0.265625f,  0.093750f}
+/* 8-sample Halton(2,3) subpixel jitter (compact +/-0.34 px span, zero mean).
+   Balances Karis SIGGRAPH 2014 temporal supersampling coverage against crisp
+   texture retention, paired with negative mipLodBias (-0.35) on rlvk. */
+static const Vector2 s_jitter[8] = {
+    { 0.000000f, -0.125000f},
+    {-0.187500f,  0.250000f},
+    { 0.187500f, -0.291667f},
+    {-0.281250f, -0.041667f},
+    { 0.093750f,  0.333333f},
+    {-0.093750f, -0.208333f},
+    { 0.281250f,  0.166667f},
+    {-0.328125f,  0.083333f}
 };
 
 static int SceneFormat(void)
@@ -52,6 +58,24 @@ static int SceneFormat(void)
 
 static int ActiveOutW(void) { return (s_outWidth >= s_width && s_outWidth >= 8) ? s_outWidth : s_width; }
 static int ActiveOutH(void) { return (s_outHeight >= s_height && s_outHeight >= 8) ? s_outHeight : s_height; }
+
+static void TAA_SyncMipBias(bool active)
+{
+#if defined(__GNUC__) || defined(__clang__)
+    if (!rlvkSetGlobalMipLodBias) return;
+    if (!active || s_width < 8) {
+        rlvkSetGlobalMipLodBias(0.0f);
+        return;
+    }
+    int ow = ActiveOutW();
+    float scaleBias = (ow > s_width) ? log2f((float)s_width / (float)ow) : 0.0f;
+    float bias = -0.35f + scaleBias;
+    if (bias < -1.0f) bias = -1.0f;
+    rlvkSetGlobalMipLodBias(bias);
+#else
+    (void)active;
+#endif
+}
 
 static bool ValidTarget(RenderTexture2D t)
 {
@@ -164,7 +188,9 @@ static Matrix ComputeViewProj(Camera3D cam, int w, int h)
 {
     double aspect = (h > 0) ? ((double)w / (double)h) : 1.0;
     Matrix view = MatrixLookAt(cam.position, cam.target, cam.up);
-    Matrix proj = MatrixPerspective(cam.fovy * DEG2RAD, aspect, 1.0, 1000.0);
+    Matrix proj = MatrixPerspective(cam.fovy * DEG2RAD, aspect,
+                                    (double)SceneTargets_GetNearPlane(),
+                                    (double)SceneTargets_GetFarPlane());
     return MatrixMultiply(view, proj);
 }
 
@@ -207,6 +233,7 @@ void TAA_Init(int width, int height)
         s_locDepthValid = GetShaderLocation(s_taaShader, "u_depthValid");
         s_locDepthTexelSize = GetShaderLocation(s_taaShader, "u_depthTexelSize");
         s_locFastTaps = GetShaderLocation(s_taaShader, "u_fastTaps");
+        s_locDepthFar = GetShaderLocation(s_taaShader, "u_depthFar");
         s_locVelocityTex = GetShaderLocation(s_taaShader, "u_velocityTex");
         s_locFlagsTex = GetShaderLocation(s_taaShader, "u_flagsTex");
         s_locHasVelocity = GetShaderLocation(s_taaShader, "u_hasVelocity");
@@ -253,11 +280,12 @@ void TAA_SetOutputSize(int displayWidth, int displayHeight)
 
 void TAA_Shutdown(void)
 {
+    TAA_SyncMipBias(false);
     DestroyTargets();
     if (s_taaShader.id) UnloadShader(s_taaShader);
     s_taaShader = (Shader){0};
     s_locHistoryTex = s_locTexelSize = s_locHistoryTexelSize = s_locFirstFrame = s_locHistorySamples = -1;
-    s_locCurrDepthTex = s_locPrevDepthTex = s_locDepthValid = s_locDepthTexelSize = s_locFastTaps = -1;
+    s_locCurrDepthTex = s_locPrevDepthTex = s_locDepthValid = s_locDepthTexelSize = s_locFastTaps = s_locDepthFar = -1;
     s_locVelocityTex = s_locFlagsTex = s_locHasVelocity = s_locHasCameraReproj = -1;
     s_locInvCurrVP = s_locPrevVP = s_locCamPos = s_locCamForward = s_locJitterUV = -1;
     s_width = s_height = s_outWidth = s_outHeight = s_format = 0;
@@ -304,6 +332,7 @@ void TAA_NextFrame(Camera3D camera, int width, int height)
     if (!s_initialized) return;
     if (width >= 8 && height >= 8) TAA_Resize(width, height);
     if (!s_enabled || !s_taaShader.id || width < 8 || height < 8 || !ValidCamera(camera)) {
+        TAA_SyncMipBias(false);
         TAA_InvalidateHistory();
         TAA_IdleFrame();
         return;
@@ -328,12 +357,13 @@ void TAA_NextFrame(Camera3D camera, int width, int height)
     SceneTargets_PublishCameraMatrices(s_currVP, s_prevVP, s_hasPrevVP);
     SceneTargets_RequestDepth();
 
-    if (!EnsureTargets()) return;
+    if (!EnsureTargets()) { TAA_SyncMipBias(false); return; }
+    TAA_SyncMipBias(true);
     s_idleFrames = 0;
     s_frameActive = true;
     s_jitterX = s_jitter[s_frameIdx].x;
     s_jitterY = s_jitter[s_frameIdx].y;
-    s_frameIdx = (s_frameIdx + 1) & 3;
+    s_frameIdx = (s_frameIdx + 1) & 7;
 }
 
 void TAA_GetJitterPixels(float *outJitterX, float *outJitterY)
@@ -404,10 +434,14 @@ Texture2D TAA_Resolve(Texture2D currHdr)
         SetShaderValue(s_taaShader, s_locDepthTexelSize, depthTexel, SHADER_UNIFORM_VEC2);
     }
     if (s_locFastTaps >= 0) {
-        // 5-tap cross YCoCg neighborhood saves 4 full-res HDR taps/px (~3.7M fetches/frame)
-        // while keeping tighter ghosting rejection alongside 5-tap Catmull-Rom history + RCAS.
-        float fastTaps = 1.0f;
+        // Full 3x3 rounded YCoCg bounds on >= GFX_HIGH prevent diagonal foliage/roof-edge
+        // variance clipping oscillation (shimmering); 5-tap cross kept for MED/LOW mobile.
+        float fastTaps = (GfxQuality_Get() >= GFX_HIGH) ? 0.0f : 1.0f;
         SetShaderValue(s_taaShader, s_locFastTaps, &fastTaps, SHADER_UNIFORM_FLOAT);
+    }
+    if (s_locDepthFar >= 0) {
+        float depthFar = SceneTargets_GetFarPlane();
+        SetShaderValue(s_taaShader, s_locDepthFar, &depthFar, SHADER_UNIFORM_FLOAT);
     }
     if (s_locVelocityTex >= 0) SetShaderValueTexture(s_taaShader, s_locVelocityTex, hasVel > 0.5f ? velTex : currHdr);
     if (s_locFlagsTex >= 0) SetShaderValueTexture(s_taaShader, s_locFlagsTex, hasVel > 0.5f ? flagsTex : currHdr);

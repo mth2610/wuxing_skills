@@ -1773,26 +1773,28 @@ int MapFlora_AppendBambooGrove(MapTreePlacement *out, int capacity, Vector2 cent
 
 typedef struct MapTreeSystem
 {
-    Model models[MAP_TREE_ARCHETYPE_COUNT][3]; // 0 = Hero LOD0, 1 = Mid LOD1, 2 = Far LOD2
+    Model models[MAP_TREE_ARCHETYPE_COUNT][4]; // 0 = Hero LOD0, 1 = Mid LOD1, 2 = Far LOD2, 3 = Distant Impostor LOD3
     bool modelLoaded[MAP_TREE_ARCHETYPE_COUNT];
     Texture2D instanceTextures[MAP_TREE_ARCHETYPE_COUNT];
     Texture2D barkMaterial; // Borrowed from ResourceManager.
     int instanceCounts[MAP_TREE_ARCHETYPE_COUNT];
     float viewRadius[MAP_TREE_ARCHETYPE_COUNT]; // Union of all visible LODs, including sway.
     float *allTexels[MAP_TREE_ARCHETYPE_COUNT];     // Immutable source texels (8 floats/instance)
-    float *visibleTexels[MAP_TREE_ARCHETYPE_COUNT]; // CPU-compacted visible texels [LOD0 | LOD1 | LOD2]
+    float *visibleTexels[MAP_TREE_ARCHETYPE_COUNT]; // CPU-compacted visible texels [LOD0 | LOD1 | LOD2 | LOD3]
     int texWidth[MAP_TREE_ARCHETYPE_COUNT];
     int texHeight[MAP_TREE_ARCHETYPE_COUNT];
-    int lodOffsets[MAP_TREE_ARCHETYPE_COUNT][3];
-    int lodCounts[MAP_TREE_ARCHETYPE_COUNT][3];
+    int lodOffsets[MAP_TREE_ARCHETYPE_COUNT][4];
+    int lodCounts[MAP_TREE_ARCHETYPE_COUNT][4];
     unsigned int lastUploadedHash[MAP_TREE_ARCHETYPE_COUNT];
     MapTreePlacement *placements;
     int totalPlacements;
     float drawDistance;
     float lod0Distance;
     float lod1Distance;
+    float lod2Distance;
     float effectiveLod0Dist;
     float effectiveLod1Dist;
+    float effectiveLod2Dist;
     float snowCoverage;  // -1.0 = auto per-archetype; 0.0..1.0 = explicit snow coverage ratio
     float globalDryness; // 0.0..1.0 global minimum dryness override (zero mesh rebuild)
     float globalScorch;  // 0.0..1.0 global minimum scorch override (zero mesh rebuild)
@@ -2033,7 +2035,8 @@ typedef struct
     Shader shader;
     int lightDir, strength, shadowMap, staticMap;
     int sunColor, skyAmbient, groundAmbient, upView;
-    int cloud, worldFromView, debug, gfxDebugView, gfxDebugFlags, night, haze, lamp;
+    int cloud, worldFromView, debug, gfxDebugView, gfxDebugFlags, night, haze, aerialSkip, lamp;
+    int regionMacroTex, regionMacroBounds, hasRegionMacro;
     int stoneWeather; // village/batch only: 0 off, <1 fired brick, 1 dressed stone (rock_weathering field)
     int surfaceBounds, streamWave, streamRange, paddyRect, paddyGrid, paddyGridNS;
     int clayGradient, clayColorA, clayColorB;
@@ -2240,6 +2243,12 @@ typedef struct
     int meshCols, meshRows;
     MapRegionTile *tiles;
     int tileCount;
+    // Baked Regional DEM Macro Map (RGBA8: RG=Sobel normal XZ, B=horizon self-shadow, A=canopy carpet)
+    Texture2D macroTex;
+    unsigned char *macroBaseRgba;
+    int macroW, macroH;
+    Vector3 macroLastSunDir;
+    bool macroReady;
 } MapRegionTerrain;
 
 typedef struct
@@ -2272,6 +2281,10 @@ bool MapProp_BuildRegionTiles(MapRegionTerrain *region,
                               void *ctx);
 void MapProp_DrawRegionTiles(const MapRegionTerrain *region, Vector3 eye, float maxDrawDistance,
                              Color tint, Shader shader, Texture2D diffuseOverride);
+void MapProp_BakeRegionMacroMap(MapRegionTerrain *region,
+                                float (*canopyFn)(float x, float z, float y, Vector3 normal, void *ctx),
+                                void *ctx, Vector3 sunToLight);
+void MapProp_UpdateRegionHorizonShadow(MapRegionTerrain *region, Vector3 sunToLight);
 void MapProp_UnloadRegionTerrain(MapRegionTerrain *region);
 
 // Multi-patch high-res terrain insets stitched onto DEM grid boundaries

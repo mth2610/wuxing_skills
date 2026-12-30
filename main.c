@@ -378,7 +378,7 @@ static void MyBeginMode3D(Camera3D camera, bool publishDepth) {
   if (th <= 0) th = GetScreenHeight();
   const float aspect = (float)(tw > 0 ? tw : 1) / (float)(th > 0 ? th : 1);
   Matrix depthProjection = MatrixIdentity();
-  float nearPlane = 1.0f, farPlane = 1000.0f;
+  float nearPlane = SceneTargets_GetNearPlane(), farPlane = SceneTargets_GetFarPlane();
 
   if (camera.projection == CAMERA_PERSPECTIVE) {
     // near/far real-world-scaled (root CLAUDE.md "Standard coordinates &
@@ -388,9 +388,8 @@ static void MyBeginMode3D(Camera3D camera, bool publishDepth) {
     // identified — suspected precision issue at very small frustum extents,
     // not a near/far *ratio* problem since the same ratio at 0.1/150 also
     // failed). sandbox_core.c's g_camDist is clamped with margin above this
-    // near plane — keep core/screen_distort.c's SOFT_PARTICLE_SCENE_NEAR/FAR
-    // in sync if this ever changes.
-    double top = 1.0 * tan(camera.fovy * 0.5 * DEG2RAD);
+    // near plane — SceneTargets_GetNearPlane/FarPlane keeps all passes in sync.
+    double top = (double)nearPlane * tan(camera.fovy * 0.5 * DEG2RAD);
     double right = top * aspect;
     float jx = 0.0f, jy = 0.0f;
     TAA_GetJitterPixels(&jx, &jy);
@@ -400,9 +399,9 @@ static void MyBeginMode3D(Camera3D camera, bool publishDepth) {
     if (!isfinite(jy)) jy = 0.0f;
     double jitX = (double)jx * (2.0 * right) / (double)tw;
     double jitY = (double)jy * (2.0 * top) / (double)th;
-    rlFrustum(-right - jitX, right - jitX, -top - jitY, top - jitY, 1.0, 1000.0);
+    rlFrustum(-right - jitX, right - jitX, -top - jitY, top - jitY, (double)nearPlane, (double)farPlane);
     if (publishDepth)
-      depthProjection = MatrixFrustum(-right - jitX, right - jitX, -top - jitY, top - jitY, 1.0, 1000.0);
+      depthProjection = MatrixFrustum(-right - jitX, right - jitX, -top - jitY, top - jitY, (double)nearPlane, (double)farPlane);
   } else if (camera.projection == CAMERA_ORTHOGRAPHIC) {
     double top = camera.fovy / 2.0;
     double right = top * aspect;
@@ -3226,10 +3225,12 @@ int main(int argc, char **argv) {
     {
         Matrix curView = MatrixLookAt(camera.position, camera.target, camera.up);
         double curAspect = (curSceneH > 0) ? ((double)curSceneW / (double)curSceneH) : (16.0 / 9.0);
+        double curNear = (double)SceneTargets_GetNearPlane();
+        double curFar  = (double)SceneTargets_GetFarPlane();
         Matrix curProj = (camera.projection == CAMERA_ORTHOGRAPHIC)
             ? MatrixOrtho(-(double)camera.fovy * 0.5 * curAspect, (double)camera.fovy * 0.5 * curAspect,
-                          -(double)camera.fovy * 0.5, (double)camera.fovy * 0.5, 1.0, 1000.0)
-            : MatrixPerspective((double)camera.fovy * DEG2RAD, curAspect, 1.0, 1000.0);
+                          -(double)camera.fovy * 0.5, (double)camera.fovy * 0.5, 0.0001, 150.0)
+            : MatrixPerspective((double)camera.fovy * DEG2RAD, curAspect, curNear, curFar);
         Matrix currVP = MatrixMultiply(curView, curProj);
         SceneTargets_PublishCameraMatrices(currVP, s_hasPrevViewProj ? s_prevViewProjNoJitter : currVP, s_hasPrevViewProj);
         s_prevViewProjNoJitter = currVP;
@@ -3279,6 +3280,7 @@ int main(int argc, char **argv) {
     VFXModel_UpdateFrame(camera);
     GroundShadow_UpdateFrame(); // Real Shading P6 — push shadow map to raw-immediate ground draws
     VolumetricFog_PreFrame();   // Ghost of Tsushima: arm depth snapshot for volumetric raymarch
+    AtmosphereLUT_PreFrame();   // Unified sky-matched aerial perspective depth request
     if (!(currentScreen == SCREEN_VFX_TESTER && s_vfxDarkMode) && !vfxBgActive) {
         // Skipping the map is not optional for the bright harness: the skybox
         // paints over ClearBackground, so clearing alone leaves the same dark
@@ -3399,12 +3401,25 @@ int main(int argc, char **argv) {
             Texture2D curColor = SceneTargets_GetSceneTexture();
             Texture2D gbufNrm  = SceneTargets_GetGBufferNormalRM();
             Texture2D gbufVel  = SceneTargets_GetGBufferVelocity();
-            // Staggered screen-space passes across slots so raymarches never collide:
-            // slot 0 = HiZ + SSR (water reflections), slot 1 = ContactShadows (surface_lit feet/props).
+            // Keep ContactShadows & SSR temporally coherent during camera motion (avoid 15Hz stutter):
+            // on camera pan, alternate SSR/CS at 30Hz (2-frame cadence); when stationary, stay at 4-frame cadence.
             static unsigned int s_ssInterleave = 0;
+            static Vector3 s_ssPrevCamPos = {0}, s_ssPrevCamTgt = {0};
+            static bool s_ssHasPrevCam = false;
+            bool ssCamMoved = !s_ssHasPrevCam ||
+                              Vector3DistanceSqr(camera.position, s_ssPrevCamPos) > 1e-4f ||
+                              Vector3DistanceSqr(camera.target, s_ssPrevCamTgt) > 1e-4f;
+            s_ssPrevCamPos = camera.position;
+            s_ssPrevCamTgt = camera.target;
+            s_ssHasPrevCam = true;
             const unsigned int slot = s_ssInterleave & 3u;
-            const bool runSsrThisFrame = !SSR_HasValidHistory() || (slot == 0u);
-            const bool runCsThisFrame = ContactShadows_IsEnabled() && (!ContactShadows_HasValidResult() || (slot == 1u));
+            const bool ultraTier = (GfxQuality_Get() >= GFX_ULTRA);
+            const bool runSsrThisFrame = !SSR_HasValidHistory() ||
+                                         (ssCamMoved ? ((slot & 1u) == 0u) : (slot == 0u));
+            const bool runCsThisFrame = ContactShadows_IsEnabled() &&
+                                        (!ContactShadows_HasValidResult() ||
+                                         ultraTier ||
+                                         (ssCamMoved ? ((slot & 1u) == 1u) : (slot == 1u)));
             s_ssInterleave++;
             if (runSsrThisFrame) {
                 HiZ_BuildMaxMips(curLinearDepth, 4);
@@ -3469,6 +3484,7 @@ int main(int argc, char **argv) {
     if (benchmarkVisible) profileScreenVfxSeconds = GetTime() - profileScreenVfxSeconds;
     if (benchmarkVisible) profileTime[6] = GetTime();
     PASS_MARK("transparent");
+    AtmosphereLUT_RenderAerialPerspective(camera);
     VolumetricFog_Render(camera);
     if (benchmarkVisible) profileTime[7] = GetTime();
     PASS_MARK("fog");

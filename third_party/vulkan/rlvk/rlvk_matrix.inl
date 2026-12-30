@@ -434,6 +434,75 @@ void rlDisableTextureCubemap(void)
     rlDisableTexture();
 }
 
+// Global mip LOD bias applied to trilinear-mipmapped 2D scene color textures
+// when TAA subpixel jitter is active (Karis SIGGRAPH 2014). Excludes depth,
+// compute storage, cubemap/3D, and non-mipmapped targets.
+static f32 s_rlvkGlobalMipLodBias = 0.0f;
+
+static f32 rlvkEffectiveMipBias(const rlvkTextureSlot *t)
+{
+    if (!t || !t->mipEnabled || t->mipCount <= 1 || t->isDepthFormat || t->isStorageImage)
+        return 0.0f;
+    if (t->viewType != VK_IMAGE_VIEW_TYPE_2D)
+        return 0.0f;
+    if (t->minFilter != VK_FILTER_LINEAR || t->mipMode != VK_SAMPLER_MIPMAP_MODE_LINEAR)
+        return 0.0f;
+    return s_rlvkGlobalMipLodBias;
+}
+
+static void rlvkRebuildTextureSampler(rlvkTextureSlot *t, f32 mipBias)
+{
+    VkSampler oldSampler = t->sampler;
+    for (u32 b = 0; b < RLVK_MAX_TEXTURE_UNITS; b++)
+    {
+        if (oldSampler && RLVK.pushedSampler[b] == oldSampler)
+        {
+            RLVK.pushedSampler[b] = VK_NULL_HANDLE;
+            RLVK.set0Dirty = true;
+        }
+    }
+    s_bindingValid = false;
+
+    t->mipLodBias = mipBias;
+    if (oldSampler != VK_NULL_HANDLE)
+        rlvkDeferDestroy(VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, oldSampler, VK_NULL_HANDLE, VK_NULL_HANDLE);
+    RLVK_CHECK(vkCreateSampler(RLVK.device,
+                               &(VkSamplerCreateInfo){
+                                   VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+                                   .magFilter = t->magFilter,
+                                   .minFilter = t->minFilter,
+                                   .mipmapMode = t->mipMode,
+                                   .addressModeU = t->wrapS,
+                                   .addressModeV = t->wrapT,
+                                   .addressModeW = t->wrapT,
+                                   .mipLodBias = mipBias,
+                                   .anisotropyEnable = (RLVK.Caps.samplerAnisotropy && t->maxAniso > 1.0f) ? VK_TRUE : VK_FALSE,
+                                   .maxAnisotropy = (RLVK.Caps.samplerAnisotropy && t->maxAniso > 1.0f) ? t->maxAniso : 1.0f,
+                                   .maxLod = (t->mipEnabled && t->mipCount > 1) ? (f32)(t->mipCount - 1) : 0.0f,
+                               },
+                               RLVK_ALLOC, &t->sampler));
+}
+
+void rlvkSetGlobalMipLodBias(float bias)
+{
+    if (bias < -2.0f) bias = -2.0f;
+    if (bias > 0.0f) bias = 0.0f;
+    if (fabsf(bias - s_rlvkGlobalMipLodBias) < 1e-4f)
+        return;
+    s_rlvkGlobalMipLodBias = bias;
+    if (!RLVK.device)
+        return;
+    for (u32 id = 1; id < RLVK_MAX_TEXTURE_SLOTS; id++)
+    {
+        rlvkTextureSlot *t = &RLVK.textureSlots[id];
+        if (!t->inUse || !t->image || t->sampler == VK_NULL_HANDLE)
+            continue;
+        f32 targetBias = rlvkEffectiveMipBias(t);
+        if (fabsf(targetBias - t->mipLodBias) > 1e-4f)
+            rlvkRebuildTextureSampler(t, targetBias);
+    }
+}
+
 // Set texture parameters (wrap mode/filter mode)
 void rlTextureParameters(unsigned int id, int param, int value)
 {
@@ -516,11 +585,18 @@ void rlTextureParameters(unsigned int id, int param, int value)
         newMaxAniso = 1.0f;
     }
 
+    f32 newMipBias = (newMipEnabled && t->mipCount > 1 && !t->isDepthFormat && !t->isStorageImage &&
+                      t->viewType == VK_IMAGE_VIEW_TYPE_2D &&
+                      newMin == VK_FILTER_LINEAR && newMipMode == VK_SAMPLER_MIPMAP_MODE_LINEAR)
+                         ? s_rlvkGlobalMipLodBias
+                         : 0.0f;
+
     if (t->sampler != VK_NULL_HANDLE &&
         newMag == t->magFilter && newMin == t->minFilter &&
         newMipMode == t->mipMode && newMipEnabled == t->mipEnabled &&
         newWrapS == t->wrapS && newWrapT == t->wrapT &&
-        newMaxAniso == t->maxAniso)
+        newMaxAniso == t->maxAniso &&
+        fabsf(newMipBias - t->mipLodBias) < 1e-4f)
     {
         return; // No sampler state changed; skip redundant vkCreateSampler
     }
@@ -533,32 +609,7 @@ void rlTextureParameters(unsigned int id, int param, int value)
     t->wrapT = newWrapT;
     t->maxAniso = newMaxAniso;
 
-    VkSampler oldSampler = t->sampler;
-    for (u32 b = 0; b < RLVK_MAX_TEXTURE_UNITS; b++)
-    {
-        if (oldSampler && RLVK.pushedSampler[b] == oldSampler)
-        {
-            RLVK.pushedSampler[b] = VK_NULL_HANDLE;
-            RLVK.set0Dirty = true;
-        }
-    }
-    s_bindingValid = false;
-
-    rlvkDeferDestroy(VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, oldSampler, VK_NULL_HANDLE, VK_NULL_HANDLE);
-    RLVK_CHECK(vkCreateSampler(RLVK.device,
-                               &(VkSamplerCreateInfo){
-                                   VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-                                   .magFilter = t->magFilter,
-                                   .minFilter = t->minFilter,
-                                   .mipmapMode = t->mipMode,
-                                   .addressModeU = t->wrapS,
-                                   .addressModeV = t->wrapT,
-                                   .addressModeW = t->wrapT,
-                                   .anisotropyEnable = (RLVK.Caps.samplerAnisotropy && t->maxAniso > 1.0f) ? VK_TRUE : VK_FALSE,
-                                   .maxAnisotropy = (RLVK.Caps.samplerAnisotropy && t->maxAniso > 1.0f) ? t->maxAniso : 1.0f,
-                                   .maxLod = (t->mipEnabled && t->mipCount > 1) ? (f32)(t->mipCount - 1) : 0.0f,
-                               },
-                               RLVK_ALLOC, &t->sampler));
+    rlvkRebuildTextureSampler(t, newMipBias);
 }
 // Set cubemap parameters (wrap mode/filter mode)
 void rlCubemapParameters(unsigned int id, int param, int value) { rlTextureParameters(id, param, value); }

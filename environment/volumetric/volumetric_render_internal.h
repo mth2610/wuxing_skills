@@ -1,6 +1,7 @@
 #ifndef WUXING_VOLUMETRIC_RENDER_INTERNAL_H
 #define WUXING_VOLUMETRIC_RENDER_INTERNAL_H
 
+#include "post_process/scene_targets.h"
 #include "raylib.h"
 #include "raymath.h"
 
@@ -12,9 +13,11 @@ static inline Matrix Volumetric_MakeProjection(Camera3D camera, float aspect) {
         return MatrixOrtho(-right, right, -top, top, 0.0001, 150.0);
     }
 
-    double top = tan(camera.fovy * 0.5 * DEG2RAD);
+    double nearP = (double)SceneTargets_GetNearPlane();
+    double farP  = (double)SceneTargets_GetFarPlane();
+    double top = nearP * tan(camera.fovy * 0.5 * DEG2RAD);
     double right = top * aspect;
-    return MatrixFrustum(-right, right, -top, top, 1.0, 1000.0);
+    return MatrixFrustum(-right, right, -top, top, nearP, farP);
 }
 
 #endif

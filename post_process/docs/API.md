@@ -26,6 +26,7 @@ Documents the **Post-Processing** module (`post_process/post_fx.h` and `post_pro
 | `ColorGradeLut_Load(path)` | `post_process/color_grade_lut.h` | Loads an external $256 \times 16$ 3D LUT strip from disk. |
 | `ColorGradeLut_Texture()` | `post_process/color_grade_lut.h` | Returns the active 2D strip texture for shader binding. |
 | `SceneTargets_GetWidth()` / `GetHeight()` | `post_process/scene_targets.h` | Size actually in use by the scene chain — the render scale may make it smaller than the window. Anything drawing **into** the scene target must use these. |
+| `SceneTargets_SetClipPlanes(nearP, farP)` / `GetNearPlane()` / `GetFarPlane()` | `post_process/scene_targets.h` | Synchronizes the active camera clip range across main 3D projection, depth copy linearization, TAA/SSR/SSGI/ContactShadows, and volumetric/aerial passes (default `1.0..1000.0`; open-world maps raise `farP` up to `6000.0` and restore on unload). |
 | `SceneTargets_GetColorFormat()` | `post_process/scene_targets.h` | Active HDR/LDR pixel format (`R11G11B10F` on Vulkan by default for half-bandwidth HDR; `RGBA16F` when `WUXING_FORCE_RGBA16F=1` or probe active). |
 | `SceneTargets_GetPostBackgroundLuma()` / `GetBackgroundLumaSerial()` | `post_process/scene_targets.h` | Downsampled scene luminance target and monotonic capture serial used to throttle auto-exposure histogram updates. |
 | `HiZ_BuildMaxMips(linearDepth, maxMips)` | `post_process/hiz_pyramid.h` | Builds a bounded subset of Hi-Z mip levels (keeping full-pyramid `HiZ_Build()` intact). |

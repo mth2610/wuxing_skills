@@ -16,6 +16,7 @@ uniform vec3  u_sunDir;
 uniform vec3  u_sunColor;
 uniform vec4  u_atmoMeta;
 uniform ivec3 u_volSize;
+uniform float u_farDistKm;
 
 const float PI       = 3.14159265359;
 const float R_ATMO   = 100.0;
@@ -33,7 +34,8 @@ void main() {
     vec3 rayDir = normalize(wFar.xyz / max(wFar.w, 1e-5) - u_camPos);
 
     float sliceT = (float(coord.z) + 0.5) / float(u_volSize.z);
-    float distKm = sliceT * sliceT * 16.0; // quadratic depth distribution up to 16 km
+    float maxKm = (u_farDistKm > 0.1) ? u_farDistKm : 16.0;
+    float distKm = sliceT * sliceT * maxKm; // quadratic depth distribution up to active far plane
 
     vec3 sunD = normalize(u_sunDir);
     float cosTheta = dot(rayDir, sunD);

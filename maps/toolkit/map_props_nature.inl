@@ -2829,7 +2829,7 @@ static void Nature_UpdateShader(Shader shader, float time, Vector2 windDirection
         if (locs->aerialHaze >= 0)
         {
             const EnvFogConfig fog = Environment_GetFogConfig();
-            const float hazeScale = (fog.enabled && fog.density > 0.0001f) ? 0.83f : 0.0f;
+            const float hazeScale = (!AtmosphereLUT_IsAerialPassActive() && fog.enabled && fog.density > 0.0001f) ? 0.83f : 0.0f;
             const Vector4 haze = {
                 (fog.color.r / 255.0f) * 0.70f,
                 (fog.color.g / 255.0f) * 0.70f,
@@ -3151,10 +3151,14 @@ static float Nature_ResolveVelPrevTime(const void *key, float currTime)
     return currTime;
 }
 
+static void Tree_BeginVelocityFrame(void);
+static void Tree_DrawDynamicVelocityPass(Matrix currViewProjNoJitter, Matrix prevViewProjNoJitter);
+
 void MapProp_BeginVelocityFrame(void)
 {
     s_velMeadowCount = 0;
     s_velCoLauCount = 0;
+    Tree_BeginVelocityFrame();
     s_velFrameSerial++;
     if (s_velFrameSerial == 0)
         s_velFrameSerial = 1;
@@ -3171,4 +3175,5 @@ void MapProp_DrawDynamicVelocityPass(Matrix currViewProjNoJitter, Matrix prevVie
         NatureParametric_DrawVelocity(&s_velMeadowQueue[i], currViewProjNoJitter, prevViewProjNoJitter);
     for (int i = 0; i < s_velCoLauCount; ++i)
         CoLau_DrawVelocity(&s_velCoLauQueue[i], currViewProjNoJitter, prevViewProjNoJitter);
+    Tree_DrawDynamicVelocityPass(currViewProjNoJitter, prevViewProjNoJitter);
 }

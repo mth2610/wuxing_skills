@@ -30,6 +30,11 @@ int  SceneTargets_GetWidth(void);
 int  SceneTargets_GetHeight(void);
 void SceneTargets_Resize(int width, int height);
 
+// Active 3D scene camera clip planes (default near=1.0m, far=1000.0m; open-world maps raise far up to 6000m).
+void  SceneTargets_SetClipPlanes(float nearPlane, float farPlane);
+float SceneTargets_GetNearPlane(void);
+float SceneTargets_GetFarPlane(void);
+
 // Đợt G — true HDR: true if the scene buffer (renderTex, where the whole 3D
 // world is drawn) is a 16-bit half-float target, so emissive/additive VFX keep
 // values > 1.0 until PostFX tone-maps. false = LDR RGBA8 fallback (GLES2).

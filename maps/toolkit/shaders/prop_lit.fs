@@ -7,6 +7,7 @@
 #include "core/shaders/common/vfx_lights.glsl"
 #include "core/shaders/common/pbr_wuxia.glsl"
 #include "core/shaders/common/clustered_lights.glsl"
+#include "core/shaders/common/specular_aa.glsl"
 #define MAP_SHADOW_NORMAL_OFFSET_TEXELS 1.8
 #include "maps/toolkit/shaders/map_shadow.glsl"
 #include "environment/shaders/cloud_shadow.glsl"
@@ -71,6 +72,7 @@ void main() {
     vec3 worldPosition = vec3(u_cloudWorldFromShader * vec4(fragPosition, 1.0));
     vec3 smoothN = fragNormal * inversesqrt(max(dot(fragNormal, fragNormal), 1e-8));
     vec3 worldSmoothN = worldRot * smoothN;
+    float geomNormVar = SpecAA_NormalVariance(worldSmoothN, 0.35, 0.28);
     float isRiverStone = (colDiffuse.a < 0.985) ? 1.0 : smoothstep(0.01, 0.05, colDiffuse.b - colDiffuse.r);
 
     // Drop inactive axes smoothly and blend around diagonals. The projected
@@ -239,7 +241,7 @@ void main() {
         roughness = clamp(roughness, 0.25, 0.95);
     }
 
-    roughness = min(0.98, sqrt(roughness * roughness + variance * 0.24));
+    roughness = min(0.98, sqrt(roughness * roughness + variance * 0.24 + geomNormVar));
 
     // Soft micro-wrap diffuse (0.15) brings out chiseled granite facets on the shaded side
     vec3 rawModelL = lightDir + vec3(0.32, -0.18, -0.26) * max(worldLightDir.y - 0.50, 0.0);

@@ -9,6 +9,6 @@ void main()
 {
     skyRay = vertexPosition;
     vec4 clipPos = mvp * vec4(vertexPosition, 1.0);
-    clipPos.z = clipPos.w * 0.999998;
+    clipPos.z = clipPos.w * 0.9999995;
     gl_Position = clipPos;
 }

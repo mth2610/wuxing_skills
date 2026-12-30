@@ -1,5 +1,6 @@
 #version 330
 #include "core/shaders/common/vfx_lights.glsl"
+#include "core/shaders/common/specular_aa.glsl"
 
 in vec3 fragPosition;
 in vec2 fragLakeCoord;
@@ -736,9 +737,13 @@ void main()
     float nh96  = nh64 * nh32;
     float nh128 = nh64 * nh64;
     float glintSharp = nh128 * nh128; // nh256 sharp specular crest
+    // Tokuyoshi/Kaplanyan slope-variance specular AA suppresses grazing river shimmer
+    float waterNormVar = SpecAA_NormalVariance(normal, 0.45, 0.35);
+    float sharpDamp = 1.0 / (1.0 + waterNormVar * 28.0);
+    float midDamp   = 1.0 / (1.0 + waterNormVar * 12.0);
     float waveSlopeEnergy = clamp(sqrt(slopeLenSq) * 14.0, 0.14, 1.0);
-    float glintMid = (nh96 * 0.24 + nh64 * 0.10) * waveSlopeEnergy;
-    float glintUltra = (nh64 * 0.35 + glintSharp * (1.2 + 2.0 * detailDistFade));
+    float glintMid = (nh96 * 0.24 + nh64 * 0.10) * waveSlopeEnergy * midDamp;
+    float glintUltra = (nh64 * 0.35 * midDamp + glintSharp * sharpDamp * (1.2 + 2.0 * detailDistFade));
 
     vec3 rawGlint = effectiveLight * (glintUltra * 1.45 + glintMid * 0.52) * (0.20 + fresnel * 0.80) * (0.35 + 0.65 * detailDistFade);
     vec3 sunGlint = rawGlint / (vec3(1.0) + rawGlint * 0.45);

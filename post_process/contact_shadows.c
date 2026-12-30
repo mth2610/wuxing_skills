@@ -1,4 +1,5 @@
 #include "post_process/contact_shadows.h"
+#include "post_process/scene_targets.h"
 #include "core/gfx_quality.h"
 #include "rlgl.h"
 #include "raymath.h"
@@ -139,7 +140,8 @@ void ContactShadows_Build(Texture2D linearDepthTex, Camera3D camera, Vector3 sun
 
     Matrix view = MatrixLookAt(camera.position, camera.target, camera.up);
     double aspect = (s_height > 0) ? ((double)s_width / (double)s_height) : (16.0 / 9.0);
-    Matrix proj = MatrixPerspective((double)camera.fovy * DEG2RAD, aspect, 1.0, 1000.0);
+    Matrix proj = MatrixPerspective((double)camera.fovy * DEG2RAD, aspect,
+                                    (double)SceneTargets_GetNearPlane(), (double)SceneTargets_GetFarPlane());
     Matrix invProj = MatrixInvert(proj);
 
     Vector3 s = Vector3Normalize(sunToLightWorld);
