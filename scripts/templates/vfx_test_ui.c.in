@@ -212,6 +212,21 @@ static void VFXTest_UILogParameter(int index)
     TraceLog(LOG_INFO, "[VFXUI] %s / %s: %s", s_inspectorParams[index].group, s_inspectorParams[index].name, value);
 }
 
+static void VFXTest_ReplayGranular(bool presetChanged)
+{
+    if (presetChanged) {
+        VFX_GranularConfig *cfg = VFX_Granular_GetLiveConfig();
+        VFX_Granular_ApplyPreset(cfg, cfg->preset);
+    }
+    int selected = s_inspectorSelectedParam;
+    VFXTest_RefreshInspectorParams(true);
+    if (!presetChanged && selected < s_inspectorParamCount)
+        s_inspectorSelectedParam = selected;
+    VFXTest_UIRevealSelectedParameter();
+    VFXTest_FireNewFx(s_testIndex, s_prefabStartPos);
+    s_meshTime = 0.0f;
+}
+
 static void VFXTest_UIEditParameter(int index, int direction)
 {
     VFX_ParamDef *param = &s_inspectorParams[index];
@@ -232,6 +247,10 @@ static void VFXTest_UIEditParameter(int index, int direction)
         VFX_Param_CycleNext(param);
     } else {
         VFX_Param_CyclePrev(param);
+    }
+    if (VFXTest_IsNewFxNamed("GRANULAR FLOW")) {
+        VFXTest_ReplayGranular(param->valPtr == &VFX_Granular_GetLiveConfig()->preset);
+        return;
     }
 }
 
@@ -329,6 +348,10 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
     if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
         s_vfxButtonArmed = false;
         s_vfxPointerCaptured = false;
+        // Commit one cast on release instead of rebuilding thousands of grains per drag frame.
+        if (s_vfxDraggingSlider >= 0 && s_vfxDraggingSlider < s_inspectorParamCount &&
+            VFXTest_IsNewFxNamed("GRANULAR FLOW"))
+            VFXTest_ReplayGranular(s_inspectorParams[s_vfxDraggingSlider].valPtr == &VFX_Granular_GetLiveConfig()->preset);
         s_vfxDraggingSlider = -1;
     }
     return back;
@@ -356,6 +379,7 @@ static bool VFXTest_UIVariantUsesShift(void)
            VFXTest_IsNewFxNamed("WOOD VINE") ||
            VFXTest_IsNewFxNamed("GUIDED FIRE") ||
            VFXTest_IsNewFxNamed("GUIDED EARTH") ||
+           VFXTest_IsNewFxNamed("GRANULAR FLOW") ||
            VFXTest_IsNewFxNamed("SEISMIC WAVE") ||
            VFXTest_IsNewFxNamed("GUIDED LIQUID") ||
            VFXTest_IsNewFxNamed("GAS SHOCKWAVE");
@@ -375,6 +399,7 @@ static const char *VFXTest_UIActiveVariant(void)
     if (VFXTest_IsNewFxNamed("MESH SURFACE AURA")) return VFX_MeshSurfaceAuraVariant_Name(s_meshSurfaceAuraFixtureVariant);
     if (VFXTest_IsNewFxNamed("PARTICLE RING")) return VFX_SurfaceParticleRingVariant_Name(s_surfaceParticleRingFixtureVariant);
     if (VFXTest_IsNewFxNamed("IMPACT DUST")) return VFX_ImpactDustVariant_Name(s_impactDustFixtureVariant);
+    if (VFXTest_IsNewFxNamed("GRANULAR FLOW")) return VFX_GranularPreset_Name(VFX_Granular_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("GUIDED FIRE")) return VFX_FirePreset_Name(VFX_Fire_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("GAS SHOCKWAVE")) return VFX_GasShockwavePreset_Name(VFX_GasShockwave_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("SURFACE IMPACT")) return VFXTest_SurfaceImpactReceiverName(s_surfaceImpactFixtureSurface);

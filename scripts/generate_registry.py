@@ -115,7 +115,7 @@ def main():
         (r"LiquidSurface_Register(?:Particle|Ellipsoid)\b", "LiquidSurface (SSF)", "SKILL_VFX_CAT_LIQUID"),
         (r"LiquidSWE_Spawn\b",                   "LiquidSWE",               "SKILL_VFX_CAT_LIQUID"),
         (r"LiquidImpact_SpawnWater\b",           "LiquidImpact (SSF)",      "SKILL_VFX_CAT_LIQUID"),
-        (r"GranularSim_Init\b",                  "GranularSim (Cát/Bão)",   "SKILL_VFX_CAT_LIQUID"),
+        (r"GranularSim_Init\b",                  "GranularSim",             "SKILL_VFX_CAT_PARTICLE"),
         (r"VFX_ComposeTsunami",                  "Tsunami",                 "SKILL_VFX_CAT_COMPOSITION"),
         (r"VFX_ComposeGuidedFire\b",             "GuidedFire",              "SKILL_VFX_CAT_COMPOSITION"),
         (r"VFX_ComposeFireballBurst\b",          "FireballBurst",           "SKILL_VFX_CAT_COMPOSITION"),
@@ -126,7 +126,7 @@ def main():
         (r"VFX_ComposeIceCrystal",               "IceCrystal",              "SKILL_VFX_CAT_COMPOSITION"),
         (r"VFX_DrawIceCrystalBurst\b",           "IceCrystalBurst",         "SKILL_VFX_CAT_COMPOSITION"),
         (r"VFX_ComposeSurfaceFreeze",           "SurfaceFreeze",           "SKILL_VFX_CAT_COMPOSITION"),
-        (r"VFX_ComposeGranularSand",            "GranularSand",            "SKILL_VFX_CAT_COMPOSITION"),
+        (r"VFX_ComposeGranular",                "Granular Flow",            "SKILL_VFX_CAT_COMPOSITION"),
         (r"VFX_FreezePatch_Spawn\b",             "FreezePatch",             "SKILL_VFX_CAT_COMPOSITION"),
         (r"VFX_FrostEcho_Spawn\b",               "FrostEcho",               "SKILL_VFX_CAT_COMPOSITION"),
         (r"VFX_IceSwordArray_Spawn\b",           "IceSwordArray",           "SKILL_VFX_CAT_COMPOSITION"),
@@ -192,6 +192,9 @@ def main():
                 src += "\n" + shared.read()
         if "HBCP_SKILL_CALLBACKS(" in src:
             with open(os.path.join(dir_path, "..", "han_bang_chuong_phap.c"), encoding="utf-8") as shared:
+                src += "\n" + shared.read()
+        if "TVKP_SKILL_CALLBACKS(" in src or "TVKP_PROJECTILE_CALLBACKS(" in src:
+            with open(os.path.join(dir_path, "..", "tuyet_vuc_kiem_phap", "tuyet_vuc_kiem_phap.c"), encoding="utf-8") as shared:
                 src += "\n" + shared.read()
         found = []
         seen = set()

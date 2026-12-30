@@ -61,8 +61,8 @@ static int s_waterLocResolution = -1;
 static int s_waterLocInteractor = -1;
 static int s_waterLocVelocity = -1;
 static int s_waterLocRadius = -1;
-static int s_waterLocRippleRings[MAX_WATER_RIPPLES] = {-1, -1, -1, -1};
-static int s_waterLocRippleParams[MAX_WATER_RIPPLES] = {-1, -1, -1, -1};
+static int s_waterLocRippleRings[MAX_WATER_RIPPLES] = {-1, -1, -1, -1, -1, -1, -1, -1};
+static int s_waterLocRippleParams[MAX_WATER_RIPPLES] = {-1, -1, -1, -1, -1, -1, -1, -1};
 static int s_waterLocRippleRingsArray = -1;
 static int s_waterLocRippleParamsArray = -1;
 static int s_waterLocObstacles[MAX_WATER_OBSTACLES] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
@@ -74,6 +74,31 @@ static int s_waterLocFlowFieldTex = -1;
 static int s_waterLocFlowFieldEnabled = -1;
 static int s_waterLocRain = -1;
 static int s_waterLocRainRise = -1;
+static int s_waterLocWaveNormalTex = -1;
+static int s_waterLocShadowSpotsArray = -1;
+static int s_waterLocShadowSpots[MAX_WATER_SHADOW_SPOTS] = {-1, -1, -1, -1};
+
+typedef struct WaterShadowLocs
+{
+    int locShadowMap;
+    int locStaticShadowMap;
+    int locShadowEnabled;
+    int locShadowFilterQuality;
+    int locShadowThinFeatureBoost;
+    int locStaticShadowEnabled;
+    int locLightVP;
+    int locShadowTexel;
+    int locStaticLightVP;
+    int locStaticShadowTexel;
+    int locShadowMetrics;
+    int locMeadowShadowFade;
+} WaterShadowLocs;
+
+static WaterShadowLocs s_waterShadowLocs = {
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+static WaterShadowLocs s_bedShadowLocs = {
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+static Texture2D s_waterWaveNormalTex = {0};
 
 static Shader s_waterBedShader = {0};
 static bool s_waterBedShaderReady = false;
@@ -2300,10 +2325,21 @@ static Shader Water_GetShader(void)
         s_waterLocVelocity = GetShaderLocation(s_waterShader, "u_waterVelocity");
         s_waterLocRadius = GetShaderLocation(s_waterShader, "u_waterRadius");
 
-        static const char *ringArrayNames[] = {"u_rippleRings[0]", "u_rippleRings[1]", "u_rippleRings[2]", "u_rippleRings[3]"};
-        static const char *paramArrayNames[] = {"u_rippleParams[0]", "u_rippleParams[1]", "u_rippleParams[2]", "u_rippleParams[3]"};
-        static const char *ringLegacyNames[] = {"u_rippleRing0", "u_rippleRing1", "u_rippleRing2", "u_rippleRing3"};
-        static const char *paramLegacyNames[] = {"u_rippleParam0", "u_rippleParam1", "u_rippleParam2", "u_rippleParam3"};
+        static const char *ringArrayNames[MAX_WATER_RIPPLES] = {
+            "u_rippleRings[0]", "u_rippleRings[1]", "u_rippleRings[2]", "u_rippleRings[3]",
+            "u_rippleRings[4]", "u_rippleRings[5]", "u_rippleRings[6]", "u_rippleRings[7]"};
+        static const char *paramArrayNames[MAX_WATER_RIPPLES] = {
+            "u_rippleParams[0]", "u_rippleParams[1]", "u_rippleParams[2]", "u_rippleParams[3]",
+            "u_rippleParams[4]", "u_rippleParams[5]", "u_rippleParams[6]", "u_rippleParams[7]"};
+        static const char *ringLegacyNames[MAX_WATER_RIPPLES] = {
+            "u_rippleRing0", "u_rippleRing1", "u_rippleRing2", "u_rippleRing3",
+            "u_rippleRing4", "u_rippleRing5", "u_rippleRing6", "u_rippleRing7"};
+        static const char *paramLegacyNames[MAX_WATER_RIPPLES] = {
+            "u_rippleParam0", "u_rippleParam1", "u_rippleParam2", "u_rippleParam3",
+            "u_rippleParam4", "u_rippleParam5", "u_rippleParam6", "u_rippleParam7"};
+        static const char *shadowSpotNames[MAX_WATER_SHADOW_SPOTS] = {
+            "u_waterShadowSpots[0]", "u_waterShadowSpots[1]",
+            "u_waterShadowSpots[2]", "u_waterShadowSpots[3]"};
         static const char *obstacleNames[] = {
             "u_obstacle0", "u_obstacle1", "u_obstacle2", "u_obstacle3",
             "u_obstacle4", "u_obstacle5", "u_obstacle6", "u_obstacle7",
@@ -2315,6 +2351,11 @@ static Shader Water_GetShader(void)
         s_waterLocRippleParamsArray = GetShaderLocation(s_waterShader, "u_rippleParams[0]");
         if (s_waterLocRippleParamsArray < 0)
             s_waterLocRippleParamsArray = GetShaderLocation(s_waterShader, "u_rippleParams");
+        s_waterLocShadowSpotsArray = GetShaderLocation(s_waterShader, "u_waterShadowSpots[0]");
+        if (s_waterLocShadowSpotsArray < 0)
+            s_waterLocShadowSpotsArray = GetShaderLocation(s_waterShader, "u_waterShadowSpots");
+        for (int i = 0; i < MAX_WATER_SHADOW_SPOTS; i++)
+            s_waterLocShadowSpots[i] = GetShaderLocation(s_waterShader, shadowSpotNames[i]);
         for (int i = 0; i < MAX_WATER_RIPPLES; i++)
         {
             s_waterLocRippleRings[i] = GetShaderLocation(s_waterShader, ringArrayNames[i]);
@@ -2334,6 +2375,20 @@ static Shader Water_GetShader(void)
         s_waterLocFlowFieldEnabled = GetShaderLocation(s_waterShader, "u_flowFieldEnabled");
         s_waterLocRain = GetShaderLocation(s_waterShader, "u_rain");
         s_waterLocRainRise = GetShaderLocation(s_waterShader, "u_rainRise");
+        s_waterLocWaveNormalTex = GetShaderLocation(s_waterShader, "u_waveNormalTex");
+
+        s_waterShadowLocs.locShadowMap = GetShaderLocation(s_waterShader, "shadowMap");
+        s_waterShadowLocs.locStaticShadowMap = GetShaderLocation(s_waterShader, "staticShadowMap");
+        s_waterShadowLocs.locShadowEnabled = GetShaderLocation(s_waterShader, "u_shadowEnabled");
+        s_waterShadowLocs.locShadowFilterQuality = GetShaderLocation(s_waterShader, "u_shadowFilterQuality");
+        s_waterShadowLocs.locShadowThinFeatureBoost = GetShaderLocation(s_waterShader, "u_shadowThinFeatureBoost");
+        s_waterShadowLocs.locStaticShadowEnabled = GetShaderLocation(s_waterShader, "u_staticShadowEnabled");
+        s_waterShadowLocs.locLightVP = GetShaderLocation(s_waterShader, "u_lightVP");
+        s_waterShadowLocs.locShadowTexel = GetShaderLocation(s_waterShader, "u_shadowTexel");
+        s_waterShadowLocs.locStaticLightVP = GetShaderLocation(s_waterShader, "u_staticLightVP");
+        s_waterShadowLocs.locStaticShadowTexel = GetShaderLocation(s_waterShader, "u_staticShadowTexel");
+        s_waterShadowLocs.locShadowMetrics = GetShaderLocation(s_waterShader, "u_shadowMetrics");
+        s_waterShadowLocs.locMeadowShadowFade = GetShaderLocation(s_waterShader, "u_meadowShadowFade");
 
         BeginShaderMode(s_waterShader);
         int causticSlot = 1;
@@ -2351,6 +2406,15 @@ static Shader Water_GetShader(void)
         int ssrSlot = 5;
         if (s_waterLocSsrTex >= 0)
             SetShaderValue(s_waterShader, s_waterLocSsrTex, &ssrSlot, SHADER_UNIFORM_INT);
+        int dynShadowSlot = 6;
+        if (s_waterShadowLocs.locShadowMap >= 0)
+            SetShaderValue(s_waterShader, s_waterShadowLocs.locShadowMap, &dynShadowSlot, SHADER_UNIFORM_INT);
+        int statShadowSlot = 7;
+        if (s_waterShadowLocs.locStaticShadowMap >= 0)
+            SetShaderValue(s_waterShader, s_waterShadowLocs.locStaticShadowMap, &statShadowSlot, SHADER_UNIFORM_INT);
+        int waveNormSlot = 8;
+        if (s_waterLocWaveNormalTex >= 0)
+            SetShaderValue(s_waterShader, s_waterLocWaveNormalTex, &waveNormSlot, SHADER_UNIFORM_INT);
         EndShaderMode();
 
         VFXLight_RegisterShader(s_waterShader);
@@ -2390,10 +2454,29 @@ static Shader Water_GetBedShader(void)
         s_bedLocCausticTex = GetShaderLocation(s_waterBedShader, "u_causticTex");
         s_bedLocModelPos = GetShaderLocation(s_waterBedShader, "u_modelPos");
 
+        s_bedShadowLocs.locShadowMap = GetShaderLocation(s_waterBedShader, "shadowMap");
+        s_bedShadowLocs.locStaticShadowMap = GetShaderLocation(s_waterBedShader, "staticShadowMap");
+        s_bedShadowLocs.locShadowEnabled = GetShaderLocation(s_waterBedShader, "u_shadowEnabled");
+        s_bedShadowLocs.locShadowFilterQuality = GetShaderLocation(s_waterBedShader, "u_shadowFilterQuality");
+        s_bedShadowLocs.locShadowThinFeatureBoost = GetShaderLocation(s_waterBedShader, "u_shadowThinFeatureBoost");
+        s_bedShadowLocs.locStaticShadowEnabled = GetShaderLocation(s_waterBedShader, "u_staticShadowEnabled");
+        s_bedShadowLocs.locLightVP = GetShaderLocation(s_waterBedShader, "u_lightVP");
+        s_bedShadowLocs.locShadowTexel = GetShaderLocation(s_waterBedShader, "u_shadowTexel");
+        s_bedShadowLocs.locStaticLightVP = GetShaderLocation(s_waterBedShader, "u_staticLightVP");
+        s_bedShadowLocs.locStaticShadowTexel = GetShaderLocation(s_waterBedShader, "u_staticShadowTexel");
+        s_bedShadowLocs.locShadowMetrics = GetShaderLocation(s_waterBedShader, "u_shadowMetrics");
+        s_bedShadowLocs.locMeadowShadowFade = GetShaderLocation(s_waterBedShader, "u_meadowShadowFade");
+
         BeginShaderMode(s_waterBedShader);
         int causticSlot = 1;
         if (s_bedLocCausticTex >= 0)
             SetShaderValue(s_waterBedShader, s_bedLocCausticTex, &causticSlot, SHADER_UNIFORM_INT);
+        int bedDynShadowSlot = 2;
+        if (s_bedShadowLocs.locShadowMap >= 0)
+            SetShaderValue(s_waterBedShader, s_bedShadowLocs.locShadowMap, &bedDynShadowSlot, SHADER_UNIFORM_INT);
+        int bedStatShadowSlot = 3;
+        if (s_bedShadowLocs.locStaticShadowMap >= 0)
+            SetShaderValue(s_waterBedShader, s_bedShadowLocs.locStaticShadowMap, &bedStatShadowSlot, SHADER_UNIFORM_INT);
         EndShaderMode();
         s_waterBedShaderReady = true;
     }

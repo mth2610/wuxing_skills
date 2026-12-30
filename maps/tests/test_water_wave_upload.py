@@ -58,6 +58,7 @@ typedef struct {
     float *eqDepth;
     unsigned char *flowPixels;
     Texture2D flowFieldTex;
+    Texture2D reflectionField;
     bool flowDirty, hydrologyReady;
     float waveGridRadius;
     Vector3 waveGridCenter;

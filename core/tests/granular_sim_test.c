@@ -184,6 +184,46 @@ static void test_toroidal_grid_far_travel_collision(void)
     printf("[PASS] test_toroidal_grid_far_travel_collision (sep=%.4f m, relVx=%.4f m/s)\n", sep, relVx);
 }
 
+static void test_funnel_capture_radius(void)
+{
+    GranularWaveDesc wave = {
+        .kind = GRANULAR_WAVE_CONICAL_FUNNEL, .length = 3, .radius = 0.4f,
+        .topRadius = 2, .axialSpeed = 3, .swirlSpeed = 8, .loopTop = true, .duration = 2
+    };
+    GranularGrainState grains[] = {
+        {.position = {3, 4, 0}, .radius = 0.03f, .lifetime = 1},
+        {.position = {5, 4, 0}, .radius = 0.03f, .lifetime = 1},
+        {.position = {0, 1, 5}, .radius = 0.03f, .lifetime = 1},
+    };
+    GranularSim_StepCpuDeterministicWithWaves(grains, 3, NULL, &wave, 1, 1.0f / 60, 0,
+                                             (Vector3){0}, (Vector3){0,1,0});
+    assert(grains[0].position.y < 1);  // Nearby grain recycles through the top.
+    assert(grains[1].position.y > 3 && grains[1].position.x == 5);
+    assert(grains[2].position.z == 5 && grains[2].velocity.x == 0);
+    printf("[PASS] test_funnel_capture_radius\n");
+}
+
+static void test_wrapped_row_occupancy(void)
+{
+    /* Contact spans X bits 31 and 0 in adjacent Z rows. Moving the grid
+     * origin in the plane must not change which grains interact. */
+    GranularGrainState across[] = {
+        {.position = {-0.02f, 1, -0.01f}, .radius = 0.03f, .lifetime = 1},
+        {.position = { 0.02f, 1,  0.01f}, .radius = 0.03f, .lifetime = 1},
+    };
+    GranularGrainState inside[2] = {across[0], across[1]};
+    Vector3 up = {0, 1, 0};
+    GranularSim_StepCpuDeterministic(across, 2, NULL, 1.0f / 60, (Vector3){0}, up);
+    GranularSim_StepCpuDeterministic(inside, 2, NULL, 1.0f / 60, (Vector3){-1, 0, -1}, up);
+    assert(across[0].velocity.x < 0 && across[1].velocity.x > 0);
+    for (int i = 0; i < 2; i++) {
+        assert(across[i].velocity.x == inside[i].velocity.x);
+        assert(across[i].velocity.z == inside[i].velocity.z);
+        assert(across[i].contactAO == inside[i].contactAO);
+    }
+    printf("[PASS] test_wrapped_row_occupancy\n");
+}
+
 static void test_mass_and_morphology_entrainment_sorting(void)
 {
     enum { N = 3 };
@@ -549,6 +589,8 @@ int main(void)
     test_angle_of_repose_pile_vs_frictionless();
     test_tornado_centripetal_equilibrium();
     test_toroidal_grid_far_travel_collision();
+    test_wrapped_row_occupancy();
+    test_funnel_capture_radius();
     test_mass_and_morphology_entrainment_sorting();
     test_progressive_palm_wave_sweep();
     test_mixed_material_bed_simulation();

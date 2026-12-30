@@ -1,4 +1,5 @@
 #version 330
+#include "maps/toolkit/shaders/map_shadow.glsl"
 
 in vec3 fragPosition;
 in vec2 fragTexCoord;
@@ -78,8 +79,17 @@ void main()
         causticLight = u_lightColor * (causticWave * (u_causticsStrength * 0.82) * causticFade * max(L.y, 0.25));
     }
 
+    float bedShadowVis = 1.0;
+    if ((u_shadowEnabled > 0.5 || u_staticShadowEnabled > 0.5) && distSq < 25600.0) {
+        vec4 dynLS = (u_shadowEnabled > 0.5) ? (u_lightVP * vec4(fragPosition, 1.0)) : vec4(0.0);
+        vec4 statLS = (u_staticShadowEnabled > 0.5) ? (u_staticLightVP * vec4(fragPosition, 1.0)) : vec4(0.0);
+        bedShadowVis = MapShadowFoliageVisibilityLS(dynLS, statLS, N, L, distSq);
+    }
+
     float NdotL = max(dot(N, L), 0.0);
-    vec3 litBed = bedAlbedo * (u_lightColor * (NdotL * 0.90) + causticLight + u_ambientColor * 0.95);
+    vec3 litBed = bedAlbedo * (u_lightColor * (NdotL * 0.90 * bedShadowVis) +
+                               causticLight * bedShadowVis +
+                               u_ambientColor * mix(0.68, 0.95, bedShadowVis));
 
     vec3 finalRgb = litBed;
     if (waterDepth > 0.0001) {

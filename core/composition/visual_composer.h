@@ -41,6 +41,7 @@
 #include "core/trails/trail_ribbon.h"
 #include "environment/volumetric/volumetric_gas.h"                 // Volumetric smoke/fire/energy simulation
 #include "core/liquid/liquid_motion.h"
+#include "core/granular/granular_sim.h"
 #include "core/composition/fire/surface_burn.h"
 #include "core/composition/common/vc_params.h"   // Universal VFX Parameter System
 
@@ -724,10 +725,25 @@ typedef enum {
     VFX_GRANULAR_PRESET_COUNT
 } VFX_GranularPreset;
 
-typedef struct VFX_GranularSandConfig {
+// Motion and palette are independent. PRESET resolves the choreography from
+// preset for source compatibility with designated and zero-initialized configs.
+typedef enum {
+    VFX_GRANULAR_MOTION_PRESET = 0,
+    VFX_GRANULAR_ERUPTION,
+    VFX_GRANULAR_SURGE,
+    VFX_GRANULAR_VORTEX,
+    VFX_GRANULAR_JET,
+    VFX_GRANULAR_COLLAPSE,
+    VFX_GRANULAR_PILLAR,
+    VFX_GRANULAR_SWEEP,
+    VFX_GRANULAR_CYCLONE,
+    VFX_GRANULAR_MOTION_COUNT
+} VFX_GranularMotion;
+
+typedef struct VFX_GranularConfig {
     VFX_GranularPreset preset;
-    int     materialId;        // GranularMaterialId (0..12)
-    int     grainCount;        // 128..4096 (clamped by quality tier)
+    int     materialId;        // GranularMaterialId
+    int     grainCount;        // 1..4096, capped to available slots
     float   grainRadius;       // Physical grain radius in meters (0.015..0.09)
     float   spreadRadius;      // Initial cluster / nozzle radius in meters
     float   launchSpeed;       // Initial ejection speed (m/s)
@@ -758,15 +774,37 @@ typedef struct VFX_GranularSandConfig {
     bool    airborneFree;
     bool    ringDistribution;    // Free mode: spawn on a ring/curtain around the source->target axis at spreadRadius; false = disc cluster biased toward source along the segment
     float   freeWindInfluence;   // Free mode: Wind coupling [0..1]; <=0 means 1.0 (full advection)
-} VFX_GranularSandConfig;
+    VFX_GranularMotion motion;   // Ignored for free drift
+    Vector3 inheritedVelocity;   // Added at birth, m/s in world space
+    unsigned int seed;           // Nonzero for repeatable placement, zero varies per cast
+    bool localOnly;              // Do not publish guides/vortices to other Motion receivers
+} VFX_GranularConfig;
 
-VFX_GranularSandConfig  VFX_GranularSand_DefaultConfig(void);
-VFX_GranularSandConfig *VFX_GranularSand_GetLiveConfig(void);
-void                    VFX_GranularSand_ApplyPreset(VFX_GranularSandConfig *cfg, VFX_GranularPreset preset);
-int                     VFX_GranularSand_GetParams(VFX_GranularSandConfig *cfg, VFX_ParamDef *outParams, int maxParams);
-const char             *VFX_GranularSandPreset_Name(VFX_GranularPreset preset);
-int                     VFX_ComposeGranularSand(Vector3 pos, VFX_GranularPreset preset);
-int                     VFX_ComposeGranularSandEx(Vector3 source, Vector3 target, const VFX_GranularSandConfig *cfg);
+VFX_GranularConfig VFX_Granular_DefaultConfig(void);
+VFX_GranularConfig VFX_Granular_FromPreset(VFX_GranularPreset preset);
+// Single-material local secondary effect. No dust or published motion fields.
+VFX_GranularConfig VFX_Granular_Make(VFX_GranularMotion motion, GranularMaterialId material, int count);
+VFX_GranularConfig *VFX_Granular_GetLiveConfig(void);
+void VFX_Granular_ApplyPreset(VFX_GranularConfig *cfg, VFX_GranularPreset preset);
+int VFX_Granular_GetParams(VFX_GranularConfig *cfg, VFX_ParamDef *outParams, int maxParams);
+const char *VFX_GranularPreset_Name(VFX_GranularPreset preset);
+// 0 = rejected, positive = independent DEM handle, -1 = fire-and-forget
+// airborne particles. Shared DEM contacts and spatial waves affect nearby grains.
+// Kill stops the owned grains, waves and guide. Already emitted dust/tracers expire.
+int VFX_ComposeGranular(Vector3 pos, VFX_GranularPreset preset);
+int VFX_ComposeGranularEx(Vector3 source, Vector3 target, const VFX_GranularConfig *cfg);
+void VFX_KillGranular(int handle);
+
+// Legacy source spellings. New callers use Granular Flow.
+#define VFX_GranularSandConfig VFX_GranularConfig
+#define VFX_GranularSand_DefaultConfig VFX_Granular_DefaultConfig
+#define VFX_GranularSand_GetLiveConfig VFX_Granular_GetLiveConfig
+#define VFX_GranularSand_ApplyPreset VFX_Granular_ApplyPreset
+#define VFX_GranularSand_GetParams VFX_Granular_GetParams
+#define VFX_GranularSandPreset_Name VFX_GranularPreset_Name
+#define VFX_ComposeGranularSand VFX_ComposeGranular
+#define VFX_ComposeGranularSandEx VFX_ComposeGranularEx
+#define VFX_KillGranularSand VFX_KillGranular
 
 // ── Cohesive Volumetric Sand / Dust Funnel (Core Funnel + Shear Veil + Ground Skirt) ──
 typedef struct VFX_SandFunnelConfig {
@@ -791,7 +829,6 @@ void VFX_SandFunnel_UpdateState(int handle, Vector3 basePos, Vector3 velocity,
                                 float power01, float implosion01);
 void VFX_SandFunnel_Stop(int handle);
 void VFX_KillSandFunnel(int handle);
-void                    VFX_KillGranularSand(int handle);
 
 // ── GENERALIZED GUIDED LIQUID SYSTEM (HỆ THỦY: DẪN LỰC THỦY QUÁI) ───────────
 typedef enum {
@@ -849,6 +886,7 @@ typedef enum {
     VFX_LIQUID_BACKEND_METABALL3D = 0,// Analytical 3D true metaball raymarching with Beer-Lambert absorption
     VFX_LIQUID_BACKEND_SSF,           // Screen Space Fluid depth reconstruction with shimmer waves
     VFX_LIQUID_BACKEND_HYBRID,        // 3D Metaball core body + SSF splash/satellite droplets
+    VFX_LIQUID_BACKEND_MESH,          // Sculpted refractive 3D LiquidMesh tubes/jets/crowns + LiquidDroplets
     VFX_LIQUID_BACKEND_COUNT
 } VFX_LiquidRenderBackend;
 
@@ -950,29 +988,45 @@ void                    VC_GuidedLiquid_Update(float dt);
 void                    VC_GuidedLiquid_Draw3D(Camera3D cam);
 void                    VC_GuidedLiquid_SubmitSurface(void);
 void                    VC_GuidedLiquid_DrawShadowPass(void);
+void                    VC_GuidedLiquid_DrawRefraction(Camera3D cam);
 
-// ── Water Dragon (Thủy Long Xuất Hải) ────────────────────────────────────────
+// ── Water Dragon (Thủy Long Trảm — Sculpted Liquid Dragon + Splash Crown) ────
+typedef enum {
+    VFX_WATER_DRAGON_PRESET_THUY_LONG_TRAM = 0, // Balanced serpentine charge -> surge -> splash crown
+    VFX_WATER_DRAGON_PRESET_XUAT_HAI,           // Towering high-arch surge & heavy impact geyser
+    VFX_WATER_DRAGON_PRESET_DU_LONG,            // Fast low-skimming wake strike across water
+    VFX_WATER_DRAGON_PRESET_COUNT
+} VFX_WaterDragonPreset;
+
 typedef struct VFX_WaterDragonConfig {
     Vector3 source;
     Vector3 target;
-    float travelSpeed;      // Velocity in m/s (12.0 to 35.0)
-    float bodyRadius;       // Water stream radius in meters (0.25 to 1.0m)
-    float arcHeight;        // Ballistic arc apex in meters (1.0 to 8.0m)
-    float swimFrequency;    // Serpentine swimming undulation frequency (6.0 to 20.0 rad/s)
-    float swimAmplitude;    // S-curve wave lateral amplitude in meters (0.2 to 1.5m)
-    float headScale;        // Dragon head scale multiplier (0.8 to 2.5)
-    float spiralSpeed;      // Helical tendril spin rate (8.0 to 30.0 rad/s)
-    float spiralRadius;     // Helical tendril coil radius (0.4 to 2.0m)
-    Color waterBodyColor;   // Deep water cyan body
-    Color waterGlowColor;   // Specular rim / luminous eye glow
+    float travelSpeed;      // Velocity in m/s (4.0 to 24.0)
+    float bodyRadius;       // Water stream radius in meters (0.18 to 0.85m)
+    float arcHeight;        // Ballistic arc apex in meters (0.3 to 5.0m)
+    float swimFrequency;    // Serpentine swimming undulation frequency (3.0 to 20.0 rad/s)
+    float swimAmplitude;    // S-curve wave lateral amplitude in meters (0.1 to 1.5m)
+    float headScale;        // 3D Dragon mesh scale multiplier (0.5 to 2.2)
+    float spiralSpeed;      // Helical tendril spin rate (4.0 to 30.0 rad/s)
+    float spiralRadius;     // Helical tendril coil radius (0.3 to 2.0m)
+    Color waterBodyColor;   // Deep water marine-teal body
+    Color waterGlowColor;   // Shallow jade-aqua sheen & light
     Color waterFoamColor;   // Crest foam highlight
-    float puddleRadius;     // Ground puddle impact size (1.5 to 6.0m)
-    float puddleDuration;   // Puddle persistence (seconds)
-    bool impactGeyser;      // Upward water geyser eruption on impact
+    float puddleRadius;     // Ground impact splash radius (1.2 to 6.0m)
+    float puddleDuration;   // Impact splash duration (seconds)
+    bool impactGeyser;      // Arching ballistic jets & dual torn splash crowns
     bool impactDecal;       // Wet splash ground decal
+    // Append-only fields for the sculpted liquid dragon system
+    VFX_WaterDragonPreset preset;
+    float chargeDuration;   // Pre-launch gathering water swirl (seconds)
+    bool useDragonMesh;     // Render GPU-skinned dragon_v12_gold.glb in LIQUID_WATER style
+    int filamentCount;      // Number of spiraling peeling liquid filaments (0..12)
+    float dropletScale;     // Scale multiplier for shedding & impact water droplets
 } VFX_WaterDragonConfig;
 
+const char            *VFX_WaterDragonPreset_Name(VFX_WaterDragonPreset preset);
 VFX_WaterDragonConfig  VFX_WaterDragon_DefaultConfig(void);
+void                   VFX_WaterDragon_ApplyPreset(VFX_WaterDragonConfig *cfg, VFX_WaterDragonPreset preset);
 VFX_WaterDragonConfig *VFX_WaterDragon_GetLiveConfig(void);
 int                    VFX_WaterDragon_GetParams(VFX_WaterDragonConfig *cfg, VFX_ParamDef *outParams, int maxParams);
 int                    VFX_ComposeWaterDragon(const VFX_WaterDragonConfig *cfg);
@@ -981,6 +1035,112 @@ void                   VFX_KillWaterDragon(int handle);
 bool                   VFX_WaterDragon_IsAnyActive(void);
 void                   VC_WaterDragon_Update(float dt);
 void                   VC_WaterDragon_Draw3D(Camera3D cam);
+void                   VC_WaterDragon_DrawRefraction(Camera3D cam);
+
+// ── Water Splash & Wave Slash (Thủy Hoa / Thủy Trảm Sóng Nước) ───────────────
+typedef enum {
+    VFX_WATER_SPLASH_IMPACT_CROWN = 0, // Layered Worthington crown + ballistic tongues (any surface normal)
+    VFX_WATER_SPLASH_ARC_SLASH,        // Sculpted 3D double-curved refractive water blade arc (any 3D plane/roll)
+    VFX_WATER_SPLASH_DIRECTIONAL_SURGE,// Forward-blasting asymmetric splash fan + leaping surge tongues
+    VFX_WATER_SPLASH_WALL_IMPACT,      // Angled/vertical surface radial splash sheet flaring along surfaceNormal
+    VFX_WATER_SPLASH_GEYSER,           // Sustained erupting vertical liquid column + pulsing collar crown
+    VFX_WATER_SPLASH_PLUNGE,           // Fast compact wading/entry splash + double map-water ripple
+    VFX_WATER_SPLASH_PRESET_COUNT
+} VFX_WaterSplashPreset;
+
+typedef struct VFX_WaterSplashConfig {
+    VFX_WaterSplashPreset preset;
+    Vector3 position;
+    Vector3 direction;
+    Vector3 surfaceNormal;   // Arbitrary 3D surface/slash-plane normal (default +Y)
+    float rollDeg;           // Tilt slash/splash plane around direction (-180..180 deg)
+    float arcSpanDeg;        // Angular span (35..360 deg; <360 = directional fan / slash arc)
+    float radius;
+    float intensity;
+    float duration;
+    int dropletCount;        // Lightweight accent rim beads when accentDroplets is enabled
+    int jetCount;
+    float dropletScale;
+    float crownHeight;
+    float sheetThickness;    // 3D volumetric thickness for slash wave blade (meters)
+    int crownLayers;         // 1 or 2 concentric crown skirts
+    bool includeMist;
+    bool includeCrown;
+    bool includeSlashWave;   // Render sculpted 3D double-curved crescent water slash wave
+    bool accentDroplets;     // Lightweight optional rim spray (full droplet VFX is WATER DROPLETS)
+    bool rippleOnWater;
+    Color deepColor;
+    Color shallowColor;
+    Color foamColor;
+} VFX_WaterSplashConfig;
+
+const char            *VFX_WaterSplashPreset_Name(VFX_WaterSplashPreset preset);
+VFX_WaterSplashConfig  VFX_WaterSplash_DefaultConfig(void);
+void                   VFX_WaterSplash_ApplyPreset(VFX_WaterSplashConfig *cfg, VFX_WaterSplashPreset preset);
+VFX_WaterSplashConfig *VFX_WaterSplash_GetLiveConfig(void);
+int                    VFX_WaterSplash_GetParams(VFX_WaterSplashConfig *cfg, VFX_ParamDef *outParams, int maxParams);
+int                    VFX_ComposeWaterSplash(const VFX_WaterSplashConfig *cfg);
+int                    VFX_ComposeWaterSplashEx(Vector3 position, Vector3 direction, const VFX_WaterSplashConfig *cfg);
+int                    VFX_ComposeWaterSplashOriented(Vector3 position, Vector3 direction, Vector3 surfaceNormal, const VFX_WaterSplashConfig *cfg);
+void                   VFX_KillWaterSplash(int handle);
+bool                   VFX_WaterSplash_IsAnyActive(void);
+void                   VC_WaterSplash_Update(float dt);
+void                   VC_WaterSplash_Draw3D(Camera3D cam);
+void                   VC_WaterSplash_DrawRefraction(Camera3D cam);
+void                   VC_WaterSplash_DrawShadowPass(void);
+
+// ── Water Droplets (Thủy Châu Phi Tiễn / Hạt Nước Văng) ─────────────────────
+typedef enum {
+    VFX_WATER_DROPLETS_RADIAL_BURST = 0,  // 360-deg spherical/hemispherical drop explosion
+    VFX_WATER_DROPLETS_DIRECTIONAL_SPRAY, // Focused cone spray along any 3D direction
+    VFX_WATER_DROPLETS_SLASH_WHIP,        // Centrifugal planar arc of teardrops & streaks at any roll angle
+    VFX_WATER_DROPLETS_MIST_CASCADE,      // Continuous waterfall/fountain spray & fine wind-drifting mist
+    VFX_WATER_DROPLETS_VORTEX_SWIRL,      // Helical orbiting droplets & foam flecks around any 3D axis
+    VFX_WATER_DROPLETS_RAIN_CURTAIN,      // Falling sunlit raindrops & eave drips with ground bounce
+    VFX_WATER_DROPLETS_RICOCHET,          // Angled wall/cliff/shield splashback along planeNormal
+    VFX_WATER_DROPLETS_PRESET_COUNT
+} VFX_WaterDropletsPreset;
+
+typedef struct VFX_WaterDropletsConfig {
+    VFX_WaterDropletsPreset preset;
+    int emissionShape;      // LiquidDropletEmitShape (0..5)
+    Vector3 position;
+    Vector3 direction;
+    Vector3 planeNormal;    // Arbitrary 3D plane/surface normal (default +Y)
+    float rollDeg;          // Plane roll angle around direction (-180..180 deg)
+    float arcSpanDeg;       // Arc span for slash fan (20..360 deg)
+    float spreadDeg;        // Cone/elevation spread half-angle (deg)
+    float emitRadius;       // Spawn disc/ring/vortex radius (m)
+    float lineLength;       // Curtain segment length (m)
+    bool continuous;        // Sustained emitter vs one-shot burst
+    float duration;
+    float emitRate;         // Droplets/sec when continuous
+    int beadCount;          // Initial burst droplet count
+    float speedMin;
+    float speedMax;
+    float liftSpeed;
+    float dropletScale;
+    float gravity;
+    float drag;
+    float bounce;           // Solid ground bounce restitution (0..0.65)
+    float windInfluence;    // 0..1 world wind advection
+    bool includeMist;
+    bool includeFoam;
+    bool includeStreaks;
+    bool rippleOnWater;
+} VFX_WaterDropletsConfig;
+
+const char              *VFX_WaterDropletsPreset_Name(VFX_WaterDropletsPreset preset);
+VFX_WaterDropletsConfig  VFX_WaterDroplets_DefaultConfig(void);
+void                     VFX_WaterDroplets_ApplyPreset(VFX_WaterDropletsConfig *cfg, VFX_WaterDropletsPreset preset);
+VFX_WaterDropletsConfig *VFX_WaterDroplets_GetLiveConfig(void);
+int                      VFX_WaterDroplets_GetParams(VFX_WaterDropletsConfig *cfg, VFX_ParamDef *outParams, int maxParams);
+int                      VFX_ComposeWaterDroplets(const VFX_WaterDropletsConfig *cfg);
+int                      VFX_ComposeWaterDropletsEx(Vector3 position, Vector3 direction, Vector3 planeNormal, const VFX_WaterDropletsConfig *cfg);
+void                     VFX_KillWaterDroplets(int handle);
+bool                     VFX_WaterDroplets_IsAnyActive(void);
+void                     VC_WaterDroplets_Update(float dt);
+void                     VC_WaterDroplets_Draw3D(Camera3D cam);
 
 // ── Tsunami SWE & ATLA Hydro-Manifold (Thủy Triều & Thủy Pháp Sóng Nông) ─────
 typedef enum {

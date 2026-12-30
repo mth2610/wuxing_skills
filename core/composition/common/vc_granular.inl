@@ -1,6 +1,6 @@
-// ── GRANULAR MATERIALS (GPU Gems 3 Ch.29 DEM: Sand, Gravel, Loam & Coupled Dust) ──
-#ifndef VC_GRANULAR_SAND_INL
-#define VC_GRANULAR_SAND_INL
+// Granular Flow — shared ground simulation and wind-carried tracers.
+#ifndef VC_GRANULAR_INL
+#define VC_GRANULAR_INL
 
 #include "core/composition/visual_composer.h"
 #include "core/composition/common/vc_params.h"
@@ -13,20 +13,31 @@
 #include <stdbool.h>
 #include <string.h>
 
+#define VC_GRANULAR_MAX_CASTS 32
 typedef struct {
-    bool active;
-    VFX_GranularSandConfig config;
+    int handle;
+    unsigned int generation;
+    MotionFieldHandle guide;
+    VFX_GranularConfig config;
     float timer;
     float dustAcc;
-    Vector3 dustOrigin;
     bool burstFired;
-} VC_GranularSandInstance;
+} VC_GranularInstance;
 
-static VC_GranularSandInstance s_granularSandInst = {0};
-static VFX_GranularSandConfig s_liveGranularSandConfig;
-static bool s_liveGranularSandInit = false;
+static VC_GranularInstance s_granularCasts[VC_GRANULAR_MAX_CASTS];
+static unsigned int s_granularSerial;
+static unsigned int s_granularSeed;
+static VFX_GranularConfig s_liveGranularConfig;
+static bool s_liveGranularInit;
 
-static float GranularSand_Hash01(unsigned int x)
+static const VFX_GranularMotion kGranularMotion[VFX_GRANULAR_PRESET_COUNT] = {
+    VFX_GRANULAR_ERUPTION, VFX_GRANULAR_SURGE, VFX_GRANULAR_VORTEX, VFX_GRANULAR_JET,
+    VFX_GRANULAR_COLLAPSE, VFX_GRANULAR_PILLAR, VFX_GRANULAR_SWEEP, VFX_GRANULAR_SWEEP,
+    VFX_GRANULAR_SWEEP, VFX_GRANULAR_SWEEP, VFX_GRANULAR_CYCLONE, VFX_GRANULAR_CYCLONE,
+    VFX_GRANULAR_CYCLONE, VFX_GRANULAR_JET
+};
+
+static float Granular_Hash01(unsigned int x)
 {
     x ^= x >> 16;
     x *= 0x7feb352du;
@@ -36,46 +47,53 @@ static float GranularSand_Hash01(unsigned int x)
     return (float)(x & 0x00ffffffu) / 16777216.0f;
 }
 
-VFX_GranularSandConfig VFX_GranularSand_DefaultConfig(void)
+VFX_GranularConfig VFX_Granular_DefaultConfig(void)
 {
-    VFX_GranularSandConfig cfg = {0};
-    cfg.preset              = VFX_GRANULAR_PRESET_WUXIA_LEAF_PALM_STRIKE;
-    cfg.materialId          = GRANULAR_MAT_DRY_LEAF;
-    cfg.grainCount          = 2048;
-    cfg.grainRadius         = 0.036f;
-    cfg.spreadRadius        = 1.25f;
-    cfg.launchSpeed         = 10.5f;
-    cfg.swirlSpeed          = 6.8f;
-    cfg.lifetime            = 6.5f;
-    cfg.dustIntensity       = 0.45f;
-    cfg.source              = (Vector3){0.0f, 0.0f, 0.0f};
-    cfg.target              = (Vector3){7.5f, 0.0f, 2.2f};
-    cfg.secondaryMaterialId = GRANULAR_MAT_DRY_TWIG;
-    cfg.secondaryRatio      = 0.25f;
-    cfg.bedRadius           = 3.4f;
-    cfg.chargeDuration      = 0.75f;
-    cfg.waveSpeed           = 9.5f;
-    cfg.tertiaryMaterialId  = GRANULAR_MAT_LOESS_SOIL;
-    cfg.tertiaryRatio       = 0.0f;
-    cfg.airborneFree        = false;
-    cfg.ringDistribution    = false;
-    cfg.freeWindInfluence   = 1.0f;
+    return VFX_Granular_FromPreset(VFX_GRANULAR_PRESET_WUXIA_LEAF_PALM_STRIKE);
+}
+
+VFX_GranularConfig VFX_Granular_FromPreset(VFX_GranularPreset preset)
+{
+    VFX_GranularConfig cfg = { .target = {7.5f, 0.0f, 2.2f} };
+    VFX_Granular_ApplyPreset(&cfg, preset);
     return cfg;
 }
 
-VFX_GranularSandConfig *VFX_GranularSand_GetLiveConfig(void)
+VFX_GranularConfig VFX_Granular_Make(VFX_GranularMotion motion, GranularMaterialId material, int count)
 {
-    if (!s_liveGranularSandInit) {
-        s_liveGranularSandConfig = VFX_GranularSand_DefaultConfig();
-        s_liveGranularSandInit = true;
-    }
-    return &s_liveGranularSandConfig;
+    static const VFX_GranularPreset defaults[VFX_GRANULAR_MOTION_COUNT] = {
+        VFX_GRANULAR_PRESET_SAND_GEYSER, VFX_GRANULAR_PRESET_SAND_GEYSER,
+        VFX_GRANULAR_PRESET_DUNE_AVALANCHE, VFX_GRANULAR_PRESET_QUICKSAND_VORTEX,
+        VFX_GRANULAR_PRESET_SAND_BLAST_JET, VFX_GRANULAR_PRESET_BOULDER_CRUSH_TALUS,
+        VFX_GRANULAR_PRESET_HOURGLASS_PILLAR, VFX_GRANULAR_PRESET_WUXIA_LEAF_PALM_STRIKE,
+        VFX_GRANULAR_PRESET_DESERT_SAND_TEMPEST
+    };
+    if ((unsigned)motion >= VFX_GRANULAR_MOTION_COUNT) return (VFX_GranularConfig){0};
+    VFX_GranularConfig cfg = VFX_Granular_FromPreset(defaults[motion]);
+    cfg.motion = motion;
+    cfg.materialId = material;
+    cfg.grainCount = count;
+    cfg.secondaryRatio = cfg.tertiaryRatio = cfg.dustIntensity = 0.0f;
+    cfg.localOnly = true;
+    return cfg;
 }
 
-void VFX_GranularSand_ApplyPreset(VFX_GranularSandConfig *cfg, VFX_GranularPreset preset)
+VFX_GranularConfig *VFX_Granular_GetLiveConfig(void)
+{
+    if (!s_liveGranularInit) {
+        s_liveGranularConfig = VFX_Granular_DefaultConfig();
+        s_liveGranularInit = true;
+    }
+    return &s_liveGranularConfig;
+}
+
+void VFX_Granular_ApplyPreset(VFX_GranularConfig *cfg, VFX_GranularPreset preset)
 {
     if (!cfg) return;
+    if ((unsigned)preset >= VFX_GRANULAR_PRESET_COUNT) preset = VFX_GRANULAR_PRESET_SAND_GEYSER;
+    *cfg = (VFX_GranularConfig){ .source = cfg->source, .target = cfg->target };
     cfg->preset = preset;
+    cfg->motion = kGranularMotion[preset];
     cfg->secondaryRatio = 0.0f;
     cfg->tertiaryRatio = 0.0f;
     cfg->bedRadius = 2.5f;
@@ -150,6 +168,8 @@ void VFX_GranularSand_ApplyPreset(VFX_GranularSandConfig *cfg, VFX_GranularPrese
         cfg->materialId          = GRANULAR_MAT_DRY_LEAF;
         cfg->secondaryMaterialId = GRANULAR_MAT_DRY_TWIG;
         cfg->secondaryRatio      = 0.25f;
+        cfg->tertiaryMaterialId  = GRANULAR_MAT_FRESH_LEAF;
+        cfg->tertiaryRatio       = 0.14f;
         cfg->grainCount          = 2048;
         cfg->grainRadius         = 0.036f;
         cfg->spreadRadius        = 1.25f;
@@ -195,6 +215,8 @@ void VFX_GranularSand_ApplyPreset(VFX_GranularSandConfig *cfg, VFX_GranularPrese
         cfg->materialId          = GRANULAR_MAT_COARSE_GRAVEL;
         cfg->secondaryMaterialId = GRANULAR_MAT_LOESS_SOIL;
         cfg->secondaryRatio      = 0.45f;
+        cfg->tertiaryMaterialId  = GRANULAR_MAT_DRY_TWIG;
+        cfg->tertiaryRatio       = 0.15f;
         cfg->grainCount          = 1536;
         cfg->grainRadius         = 0.044f;
         cfg->spreadRadius        = 1.35f;
@@ -277,38 +299,25 @@ void VFX_GranularSand_ApplyPreset(VFX_GranularSandConfig *cfg, VFX_GranularPrese
     }
 }
 
-const char *VFX_GranularSandPreset_Name(VFX_GranularPreset preset)
+static const char *const kGranularNames[VFX_GRANULAR_PRESET_COUNT] = {
+    "Sand Geyser", "Dune Avalanche", "Quicksand Vortex", "Sand Blast Jet",
+    "Boulder Crush Talus", "Hourglass Pillar", "Wuxia Leaf Palm Strike",
+    "Blossom Qi Tempest", "Frost Shard Blizzard", "Earth Shatter Wave",
+    "Desert Sand Tempest", "Autumn Gale Whirlwind", "Crystal Metal Storm",
+    "Frost Snow Free Drift"
+};
+
+const char *VFX_GranularPreset_Name(VFX_GranularPreset preset)
 {
-    static const char *const names[VFX_GRANULAR_PRESET_COUNT] = {
-        "Sand Geyser",
-        "Dune Avalanche",
-        "Quicksand Vortex",
-        "Sand Blast Jet",
-        "Boulder Crush Talus",
-        "Hourglass Pillar",
-        "Wuxia Leaf Palm Strike",
-        "Blossom Qi Tempest",
-        "Frost Shard Blizzard",
-        "Earth Shatter Wave",
-        "Desert Sand Tempest",
-        "Autumn Gale Whirlwind",
-        "Crystal Metal Storm",
-        "Frost Snow Free Drift"
-    };
-    return (preset >= 0 && preset < VFX_GRANULAR_PRESET_COUNT) ? names[preset] : "Unknown";
+    return (unsigned)preset < VFX_GRANULAR_PRESET_COUNT ? kGranularNames[preset] : "Unknown";
 }
 
-int VFX_GranularSand_GetParams(VFX_GranularSandConfig *cfg, VFX_ParamDef *out, int max)
+int VFX_Granular_GetParams(VFX_GranularConfig *cfg, VFX_ParamDef *out, int max)
 {
     if (!cfg || !out || max <= 0) return 0;
     int n = 0;
-    static const char *const presetNames[] = {
-        "Sand Geyser", "Dune Avalanche", "Quicksand Vortex",
-        "Sand Blast Jet", "Boulder Crush Talus", "Hourglass Pillar",
-        "Wuxia Leaf Palm Strike", "Blossom Qi Tempest",
-        "Frost Shard Blizzard", "Earth Shatter Wave",
-        "Desert Sand Tempest", "Autumn Gale Whirlwind", "Crystal Metal Storm",
-        "Frost Snow Free Drift"
+    static const char *const motionNames[] = {
+        "Preset", "Eruption", "Surge", "Vortex", "Jet", "Collapse", "Pillar", "Sweep", "Cyclone"
     };
     static const char *const matNames[] = {
         "Desert Sand", "Coarse Gravel", "Loess Soil", "Gold Iron Sand", "Volcanic Ash",
@@ -319,7 +328,41 @@ int VFX_GranularSand_GetParams(VFX_GranularSandConfig *cfg, VFX_ParamDef *out, i
     if (n < max) out[n++] = (VFX_ParamDef){
         .name = "Preset", .group = "Preset", .type = VFX_PARAM_ENUM,
         .valPtr = &cfg->preset, .minInt = 0, .maxInt = VFX_GRANULAR_PRESET_COUNT - 1,
-        .stepFloat = 1.0f, .enumNames = presetNames, .enumCount = VFX_GRANULAR_PRESET_COUNT
+        .stepFloat = 1.0f, .enumNames = kGranularNames, .enumCount = VFX_GRANULAR_PRESET_COUNT
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Motion", .group = "Motion", .type = VFX_PARAM_ENUM, .valPtr = &cfg->motion,
+        .maxInt = VFX_GRANULAR_MOTION_COUNT - 1, .stepFloat = 1.0f,
+        .enumNames = motionNames, .enumCount = VFX_GRANULAR_MOTION_COUNT
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Free drift", .group = "Motion", .type = VFX_PARAM_BOOL, .valPtr = &cfg->airborneFree
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Ring", .group = "Free drift", .type = VFX_PARAM_BOOL, .valPtr = &cfg->ringDistribution
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Wind", .group = "Free drift", .type = VFX_PARAM_FLOAT, .valPtr = &cfg->freeWindInfluence,
+        .minFloat = 0.05f, .maxFloat = 1.0f, .stepFloat = 0.05f
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Local only", .group = "Motion", .type = VFX_PARAM_BOOL, .valPtr = &cfg->localOnly
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Lifetime s", .group = "Motion", .type = VFX_PARAM_FLOAT, .valPtr = &cfg->lifetime,
+        .minFloat = 0.1f, .maxFloat = 12.0f, .stepFloat = 0.1f
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Bed radius m", .group = "Sweep", .type = VFX_PARAM_FLOAT, .valPtr = &cfg->bedRadius,
+        .minFloat = 0.1f, .maxFloat = 8.0f, .stepFloat = 0.1f
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Charge s", .group = "Sweep", .type = VFX_PARAM_FLOAT, .valPtr = &cfg->chargeDuration,
+        .minFloat = 0.0f, .maxFloat = 3.0f, .stepFloat = 0.05f
+    };
+    if (n < max) out[n++] = (VFX_ParamDef){
+        .name = "Wave speed", .group = "Sweep", .type = VFX_PARAM_FLOAT, .valPtr = &cfg->waveSpeed,
+        .minFloat = 1.0f, .maxFloat = 24.0f, .stepFloat = 0.5f
     };
     if (n < max) out[n++] = (VFX_ParamDef){
         .name = "Material", .group = "Material", .type = VFX_PARAM_ENUM,
@@ -346,11 +389,11 @@ int VFX_GranularSand_GetParams(VFX_GranularSandConfig *cfg, VFX_ParamDef *out, i
     };
     if (n < max) out[n++] = (VFX_ParamDef){
         .name = "Grain count", .group = "DEM", .type = VFX_PARAM_INT,
-        .valPtr = &cfg->grainCount, .minInt = 128, .maxInt = GRANULAR_GPU_MAX_GRAINS, .stepFloat = 128.0f
+        .valPtr = &cfg->grainCount, .minInt = 1, .maxInt = GRANULAR_GPU_MAX_GRAINS, .stepFloat = 16.0f
     };
     if (n < max) out[n++] = (VFX_ParamDef){
         .name = "Grain radius m", .group = "DEM", .type = VFX_PARAM_FLOAT,
-        .valPtr = &cfg->grainRadius, .minFloat = 0.02f, .maxFloat = 0.09f, .stepFloat = 0.004f
+        .valPtr = &cfg->grainRadius, .minFloat = 0.005f, .maxFloat = 0.09f, .stepFloat = 0.001f
     };
     if (n < max) out[n++] = (VFX_ParamDef){
         .name = "Spread radius m", .group = "Shape", .type = VFX_PARAM_FLOAT,
@@ -362,7 +405,7 @@ int VFX_GranularSand_GetParams(VFX_GranularSandConfig *cfg, VFX_ParamDef *out, i
     };
     if (n < max) out[n++] = (VFX_ParamDef){
         .name = "Swirl rad/s", .group = "Motion", .type = VFX_PARAM_FLOAT,
-        .valPtr = &cfg->swirlSpeed, .minFloat = 0.0f, .maxFloat = 10.0f, .stepFloat = 0.25f
+        .valPtr = &cfg->swirlSpeed, .minFloat = 0.0f, .maxFloat = 16.0f, .stepFloat = 0.25f
     };
     if (n < max) out[n++] = (VFX_ParamDef){
         .name = "Dust coupling", .group = "Optics", .type = VFX_PARAM_FLOAT,
@@ -382,9 +425,15 @@ int VFX_GranularSand_GetParams(VFX_GranularSandConfig *cfg, VFX_ParamDef *out, i
  * tint (visible on bright snow), ICE_SHARD grains read as deeper streaks. */
 static ForceField s_granularFreeField;
 static bool s_granularFreeFieldReady = false;
-static unsigned int s_granularFreeCallSeed = 0u;
 
-static void GranularSandFree_EnsureField(void)
+static int Granular_PickMaterial(const VFX_GranularConfig *cfg, float roll)
+{
+    if (roll < cfg->secondaryRatio) return cfg->secondaryMaterialId;
+    if (roll < cfg->secondaryRatio + cfg->tertiaryRatio) return cfg->tertiaryMaterialId;
+    return cfg->materialId;
+}
+
+static void GranularFree_EnsureField(void)
 {
     if (s_granularFreeFieldReady) return;
     ForceField_Clear(&s_granularFreeField);
@@ -399,16 +448,16 @@ static void GranularSandFree_EnsureField(void)
     s_granularFreeFieldReady = true;
 }
 
-static const GranularMaterialProfile *GranularSandFree_Profile(int materialId)
+static const GranularMaterialProfile *GranularFree_Profile(int materialId)
 {
     if (materialId < 0 || materialId >= GRANULAR_MAT_COUNT) materialId = GRANULAR_MAT_SNOW_POWDER;
     return GranularSim_GetMaterialProfile((GranularMaterialId)materialId);
 }
 
-static int GranularSand_SpawnFree(Vector3 source, Vector3 target, const VFX_GranularSandConfig *cfg)
+static int Granular_SpawnFree(Vector3 source, Vector3 target, const VFX_GranularConfig *cfg)
 {
-    GranularSandFree_EnsureField();
-    s_granularFreeCallSeed += 7919u; /* decorrelate successive casts (DEM hash is fixed per index) */
+    GranularFree_EnsureField();
+    Texture2D sprite = ParticleSystem_ElementSparkSprite();
 
     int count = cfg->grainCount;
     if (count < 1) count = 1;
@@ -426,36 +475,37 @@ static int GranularSand_SpawnFree(Vector3 source, Vector3 target, const VFX_Gran
     /* Tracer sprites are far sparser than DEM instanced grains (<=512 vs 4096),
      * so scale the physical grain radius up to keep coverage readable at camera distance. */
     float baseRad   = fmaxf(cfg->grainRadius * 1.9f, 0.03f);
-    const GranularMaterialProfile *profPrimary = GranularSandFree_Profile(cfg->materialId);
+    const GranularMaterialProfile *profPrimary = GranularFree_Profile(cfg->materialId);
 
     for (int i = 0; i < count; i++)
     {
-        unsigned int seedBase = (unsigned int)i * 747796405u + 2891336453u + s_granularFreeCallSeed;
-        float u0 = GranularSand_Hash01(seedBase + 11u);
-        float u1 = GranularSand_Hash01(seedBase + 12u);
-        float u2 = GranularSand_Hash01(seedBase + 13u);
-        float u3 = GranularSand_Hash01(seedBase + 14u);
-        float u4 = GranularSand_Hash01(seedBase + 15u);
-        float u5 = GranularSand_Hash01(seedBase + 16u);
-        float u6 = GranularSand_Hash01(seedBase + 17u);
+        unsigned int seedBase = (unsigned int)i * 747796405u + 2891336453u + cfg->seed;
+        float u0 = Granular_Hash01(seedBase + 11u);
+        float u1 = Granular_Hash01(seedBase + 12u);
+        float u2 = Granular_Hash01(seedBase + 13u);
+        float u3 = Granular_Hash01(seedBase + 14u);
+        float u4 = Granular_Hash01(seedBase + 15u);
+        float u5 = Granular_Hash01(seedBase + 16u);
+        float u6 = Granular_Hash01(seedBase + 17u);
 
         float ang = u0 * 2.0f * PI;
         Vector3 radialDir = Vector3Add(Vector3Scale(rightV, cosf(ang)), Vector3Scale(tanV, sinf(ang)));
 
         Vector3 pos;
         Vector3 radialOff;
+        float radialLen;
         if (cfg->ringDistribution) {
             /* Curtain on the axis at spreadRadius: telegraph rings, ward halos, vortex walls. */
-            float rr = spread * (0.90f + 0.20f * u1);
-            radialOff = Vector3Scale(radialDir, rr);
+            radialLen = spread * (0.90f + 0.20f * u1);
+            radialOff = Vector3Scale(radialDir, radialLen);
             pos = Vector3Add(Vector3Add(source, radialOff), Vector3Scale(dir, axisLen * u2));
         } else {
             /* Volumetric cluster biased toward source along the segment (jet origin),
              * so speed — not pre-spread placement — carries grains to target.
              * Vertical axes use a UNIFORM column distribution: pow-biased clustering
              * at the source would lay a flat slab on the ground for ground sources. */
-            float rr = spread * sqrtf(u1);
-            radialOff = Vector3Scale(radialDir, rr);
+            radialLen = spread * sqrtf(u1);
+            radialOff = Vector3Scale(radialDir, radialLen);
             float alongFrac = (fabsf(dir.y) > 0.7f) ? u2 : powf(u2, 1.6f) * 0.45f;
             pos = Vector3Add(Vector3Add(source, radialOff), Vector3Scale(dir, axisLen * alongFrac));
             /* World-Y thickness so the spawn is a volume, never a 2D disc/carpet. */
@@ -473,25 +523,18 @@ static int GranularSand_SpawnFree(Vector3 source, Vector3 target, const VFX_Gran
         Vector3 vel = Vector3Scale(dir, cfg->launchSpeed * (0.45f + 0.55f * u3));
         vel = Vector3Add(vel, Vector3Scale(rightV, (u4 - 0.5f) * cfg->launchSpeed * 0.55f));
         vel = Vector3Add(vel, Vector3Scale(tanV,   (u5 - 0.5f) * cfg->launchSpeed * 0.55f));
-        float radialLen = Vector3Length(radialOff);
         if (radialLen > 0.01f && cfg->swirlSpeed > 0.0f) {
-            Vector3 tangent = Vector3Normalize(Vector3CrossProduct(dir, Vector3Scale(radialOff, 1.0f / radialLen)));
+            Vector3 tangent = Vector3CrossProduct(dir, radialDir);
             float swirlAmt = cfg->swirlSpeed * (0.40f + 0.60f * u1);
             if (!cfg->ringDistribution) swirlAmt *= Clamp(radialLen / spread, 0.0f, 1.0f);
             vel = Vector3Add(vel, Vector3Scale(tangent, swirlAmt));
         }
         if (cfg->ringDistribution && radialLen > 0.01f) {
-            vel = Vector3Add(vel, Vector3Scale(Vector3Scale(radialOff, 1.0f / radialLen), -0.30f)); /* gentle inward breath */
+            vel = Vector3Add(vel, Vector3Scale(radialDir, -0.30f)); /* gentle inward breath */
         }
 
-        int matId = cfg->materialId;
-        float matRoll = u4;
-        if (cfg->secondaryRatio > 0.01f && matRoll < cfg->secondaryRatio) {
-            matId = cfg->secondaryMaterialId;
-        } else if (cfg->tertiaryRatio > 0.01f && matRoll < cfg->secondaryRatio + cfg->tertiaryRatio) {
-            matId = cfg->tertiaryMaterialId;
-        }
-        const GranularMaterialProfile *prof = GranularSandFree_Profile(matId);
+        int matId = Granular_PickMaterial(cfg, Granular_Hash01(seedBase + 18u));
+        const GranularMaterialProfile *prof = GranularFree_Profile(matId);
         if (!prof) prof = profPrimary;
         bool isShard = (prof && prof->morphology == GRANULAR_MORPH_CRYSTAL_SHARD);
 
@@ -509,7 +552,7 @@ static int GranularSand_SpawnFree(Vector3 source, Vector3 target, const VFX_Gran
 
         ParticleConfig pc = (ParticleConfig){
             .position   = pos,
-            .velocity   = vel,
+            .velocity   = Vector3Add(vel, cfg->inheritedVelocity),
             .colorStart = colStart,
             .colorEnd   = colEnd,
             .radius     = baseRad * (0.75f + 0.6f * u3),
@@ -525,7 +568,7 @@ static int GranularSand_SpawnFree(Vector3 source, Vector3 target, const VFX_Gran
              * fire-orange gradient baked into its texels, so using it here
              * sprinkled ember-coloured grains through a frost skill. */
             .physics.collisionEnabled = false,
-            .render.texture = ParticleSystem_ElementSparkSprite(),
+            .render.texture = sprite,
             .render.blendMode = isShard ? VFX_BLEND_PREMULTIPLIED : VFX_BLEND_ALPHA,
             .render.unlit = 1,
             .render.emissiveBoost = isShard ? 1.6f : 1.0f,
@@ -539,20 +582,75 @@ static int GranularSand_SpawnFree(Vector3 source, Vector3 target, const VFX_Gran
     return count;
 }
 
-int VFX_ComposeGranularSandEx(Vector3 source, Vector3 target, const VFX_GranularSandConfig *cfg)
+static bool Granular_Prepare(VFX_GranularConfig *c)
 {
-    if (!cfg) cfg = VFX_GranularSand_GetLiveConfig();
-    /* Free airborne mode bypasses the DEM entirely: no bed, no waves, and no
-     * GranularSim_ClearWaves side-effect on other active DEM effects. */
-    if (cfg->airborneFree) {
-        return GranularSand_SpawnFree(source, target, cfg) > 0 ? 1 : 0;
-    }
-    GranularSim_Init();
+    if ((unsigned)c->motion >= VFX_GRANULAR_MOTION_COUNT ||
+        (unsigned)c->preset >= VFX_GRANULAR_PRESET_COUNT ||
+        (unsigned)c->materialId >= GRANULAR_MAT_COUNT || c->grainCount <= 0 ||
+        !Granular_IsFiniteVec(c->inheritedVelocity) ||
+        !isfinite(c->grainRadius) || c->grainRadius <= 0 ||
+        !isfinite(c->lifetime) || c->lifetime <= 0 ||
+        !isfinite(c->spreadRadius) || c->spreadRadius < 0 ||
+        !isfinite(c->launchSpeed) || !isfinite(c->swirlSpeed) ||
+        !isfinite(c->freeWindInfluence) || !isfinite(c->dustIntensity) ||
+        !isfinite(c->bedRadius) || !isfinite(c->chargeDuration) ||
+        !isfinite(c->waveSpeed) || !isfinite(c->secondaryRatio) ||
+        !isfinite(c->tertiaryRatio)) return false;
+    if (c->motion == VFX_GRANULAR_MOTION_PRESET) c->motion = kGranularMotion[c->preset];
+    c->secondaryRatio = Clamp(c->secondaryRatio, 0, 1);
+    c->tertiaryRatio = Clamp(c->tertiaryRatio, 0, 1 - c->secondaryRatio);
+    c->dustIntensity = Clamp(c->dustIntensity, 0, 1.5f);
+    if (c->secondaryRatio > 0 && (unsigned)c->secondaryMaterialId >= GRANULAR_MAT_COUNT) return false;
+    if (c->tertiaryRatio > 0 && (unsigned)c->tertiaryMaterialId >= GRANULAR_MAT_COUNT) return false;
+    if (!c->seed) c->seed = (s_granularSeed += 7919u);
+    return true;
+}
 
-    static GranularGrainState s_spawnBuf[GRANULAR_GPU_MAX_GRAINS];
-    int count = cfg->grainCount;
-    if (count < 64) count = 64;
+static void Granular_Dust(const VFX_GranularConfig *cfg, float scale, float intensity)
+{
+    VC_MaterialId tint = VC_MAT_EARTH;
+    switch (cfg->materialId) {
+        case GRANULAR_MAT_SNOW_POWDER: case GRANULAR_MAT_ICE_SHARD: tint = VC_MAT_ICE; break;
+        case GRANULAR_MAT_FLOWER_PETAL: case GRANULAR_MAT_DRY_LEAF:
+        case GRANULAR_MAT_FRESH_LEAF: case GRANULAR_MAT_DRY_TWIG: tint = VC_MAT_WOOD; break;
+        case GRANULAR_MAT_METAL_SHARD: case GRANULAR_MAT_CRYSTAL_SHARD:
+        case GRANULAR_MAT_GOLD_IRON_SAND: tint = VC_MAT_METAL; break;
+        default: break;
+    }
+    VFX_ComposeImpactDustVariant(cfg->source, tint, scale, intensity, VFX_IMPACT_DUST_VARIANT_DUST_PUFF);
+}
+
+static void Granular_Release(VC_GranularInstance *inst, unsigned int generation)
+{
+    if (inst->guide) MotionFields_Stop(inst->guide);
+    if (inst->generation == generation) GranularSim_RemoveOwner(inst->handle);
+    inst->handle = 0;
+}
+
+int VFX_ComposeGranularEx(Vector3 source, Vector3 target, const VFX_GranularConfig *input)
+{
+    VFX_GranularConfig params = input ? *input : VFX_Granular_DefaultConfig();
+    if (!Granular_IsFiniteVec(source) || !Granular_IsFiniteVec(target) ||
+        !isfinite(Vector3Length(Vector3Subtract(target, source))) || !Granular_Prepare(&params)) return 0;
+    const VFX_GranularConfig *cfg = &params;
+    if (cfg->airborneFree) return Granular_SpawnFree(source, target, cfg) > 0 ? -1 : 0;
+
+    if (!GranularSim_Init()) return 0;
+    int count = GranularSim_GetAvailableCount();
+    if (count <= 0) return 0;
+    if (count > cfg->grainCount) count = cfg->grainCount;
     if (count > GRANULAR_GPU_MAX_GRAINS) count = GRANULAR_GPU_MAX_GRAINS;
+    unsigned int generation = GranularSim_GetGeneration();
+    VC_GranularInstance *inst = NULL;
+    for (int i = 0; i < VC_GRANULAR_MAX_CASTS; ++i) {
+        VC_GranularInstance *slot = &s_granularCasts[i];
+        if (slot->handle && slot->generation != generation) Granular_Release(slot, generation);
+        if (!slot->handle && !inst) inst = slot;
+    }
+    if (!inst) return 0;
+    if (++s_granularSerial > 0x7fffffffu) s_granularSerial = 1;
+    int handle = (int)s_granularSerial;
+    static GranularGrainState s_spawnBuf[GRANULAR_GPU_MAX_GRAINS];
 
     Vector3 dir = Vector3Subtract(target, source);
     dir.y = 0.0f;
@@ -570,30 +668,74 @@ int VFX_ComposeGranularSandEx(Vector3 source, Vector3 target, const VFX_Granular
         groundPoint.y = MapManager_GetGroundHeightAt(source.x, source.z);
     }
 
-    bool isMultiPhaseWuxia = (cfg->preset >= VFX_GRANULAR_PRESET_WUXIA_LEAF_PALM_STRIKE &&
-                              cfg->preset <= VFX_GRANULAR_PRESET_EARTH_SHATTER_WAVE);
-    bool isCycloneTempest = (cfg->preset >= VFX_GRANULAR_PRESET_DESERT_SAND_TEMPEST &&
-                             cfg->preset <= VFX_GRANULAR_PRESET_CRYSTAL_METAL_STORM);
+    bool sweep = cfg->motion == VFX_GRANULAR_SWEEP;
+    bool cyclone = cfg->motion == VFX_GRANULAR_CYCLONE;
+    float bedR = cfg->bedRadius > 0.0f ? cfg->bedRadius : 3.2f;
+    // A dense random cylinder starts with coincident grains. The DEM spring
+    // then overwhelms launch velocity. Rotate successive sunflower discs and
+    // size their envelope to fit the accepted count at the authored radius.
+    bool jet = cfg->motion == VFX_GRANULAR_JET;
+    bool nozzle = jet || cfg->motion == VFX_GRANULAR_ERUPTION;
+    Vector3 aim = {0, 1, 0};
+    Vector3 origin = groundPoint;
+    if (jet) {
+        aim = Vector3Subtract(target, source);
+        aim = Vector3Length(aim) > 0.05f ? Vector3Normalize(aim) : fwd;
+        origin.y = fmaxf(source.y, groundPoint.y + 0.45f);
+    }
+    Vector3 lateral = Vector3Normalize(Vector3CrossProduct(right, aim));
+    float pitch = cfg->grainRadius * 2.55f;
+    float length = jet ? 0.82f : 1.05f;
+    int layers = (int)Clamp(floorf(length / fmaxf(pitch, 0.001f)), 1, (float)count);
+    int perLayer = (count + layers - 1) / layers;
+    float nozzleRadius = fmaxf(cfg->spreadRadius * 0.7f, pitch * sqrtf(perLayer / PI));
+    float rotation = Granular_Hash01(cfg->seed) * (2.0f * PI);
+    Vector3 bias = Vector3Add(Vector3Scale(right, cosf(rotation)), Vector3Scale(lateral, sinf(rotation)));
 
     for (int i = 0; i < count; i++) {
-        unsigned int seedBase = (unsigned int)i * 747796405u + 2891336453u;
-        float u0 = GranularSand_Hash01(seedBase + 1u);
-        float u1 = GranularSand_Hash01(seedBase + 2u);
-        float u2 = GranularSand_Hash01(seedBase + 3u);
-        float u3 = GranularSand_Hash01(seedBase + 4u);
+        unsigned int seedBase = (unsigned int)i * 747796405u + 2891336453u + cfg->seed;
+        float u0 = Granular_Hash01(seedBase + 1u);
+        float u1 = Granular_Hash01(seedBase + 2u);
+        float u2 = Granular_Hash01(seedBase + 3u);
+        float u3 = Granular_Hash01(seedBase + 4u);
 
         float angle = u0 * 2.0f * PI;
         float radial = sqrtf(u1) * cfg->spreadRadius;
         Vector3 pos = groundPoint;
         Vector3 vel = {0.0f, 0.0f, 0.0f};
-        uint32_t grainMat = (uint32_t)cfg->materialId;
+        int grainMat = Granular_PickMaterial(cfg, Granular_Hash01(seedBase + 5u));
         uint32_t grainFlags = 0u;
 
-        if (isMultiPhaseWuxia) {
+        if (nozzle) {
+            int layer = i % layers;
+            int diskIndex = i / layers;
+            float along = (layer + 0.45f + 0.10f * u2) / layers;
+            float fraction = sqrtf((diskIndex + 0.5f) / perLayer);
+            float phase = Granular_Hash01(cfg->seed + (unsigned int)layer * 4051u);
+            float theta = rotation + 2.39996323f * diskIndex + phase * (2.0f * PI);
+            Vector3 outward = Vector3Add(Vector3Scale(right, cosf(theta)), Vector3Scale(lateral, sinf(theta)));
+            Vector3 tangent = Vector3CrossProduct(aim, outward);
+            pos = Vector3Add(origin, Vector3Scale(aim, along * length));
+            pos = Vector3Add(pos, Vector3Scale(outward, fraction * nozzleRadius));
+            // The head leaves faster than the tail. Outer grains peel away
+            // while the compact core carries the motion along the cast axis.
+            float edge = fraction * fraction;
+            float side = cosf(theta - rotation);
+            float lobe = side * (4.0f * side * side - 3.0f);
+            float speed = jet ? 0.26f + 0.97f * along : 0.28f + 1.16f * along;
+            speed *= 1.0f - edge * (0.32f + 0.09f * lobe);
+            speed += (u3 - 0.5f) * 0.13f;
+            float flare = jet ? 1.6f * (1.0f - along) : 2.75f * along;
+            flare *= fraction * (0.65f + 0.67f * u1 + 0.28f * lobe);
+            vel = Vector3Scale(aim, cfg->launchSpeed * speed);
+            vel = Vector3Add(vel, Vector3Scale(outward, flare));
+            vel = Vector3Add(vel, Vector3Scale(tangent, cfg->swirlSpeed * fraction * (0.14f + 0.36f * along)));
+            vel = Vector3Add(vel, Vector3Scale(bias, (jet ? 0.38f : 0.85f) * along * along));
+            if (jet) vel.y += 1.0f + u0 * 0.8f;
+        } else if (sweep) {
             // Scatter a natural multi-material bed from around caster along the strike corridor
             float alongT = u2;
             float corridorLen = fmaxf(distXZ, 5.5f);
-            float bedR = cfg->bedRadius > 0.5f ? cfg->bedRadius : 3.2f;
             float lat = (u1 - 0.5f) * 2.0f * bedR * (0.65f + 0.55f * alongT);
             float forwardDist = -1.2f + alongT * (corridorLen + 1.8f);
             pos.x = groundPoint.x + fwd.x * forwardDist + right.x * lat;
@@ -601,16 +743,7 @@ int VFX_ComposeGranularSandEx(Vector3 source, Vector3 target, const VFX_Granular
             pos.y = MapManager_GetGroundHeightAt(pos.x, pos.z) + cfg->grainRadius * (1.0f + 0.3f * u3);
             grainFlags = 1u; // Resting ground bed ready for Shields entrainment
 
-            if (cfg->secondaryRatio > 0.01f && u3 < cfg->secondaryRatio) {
-                grainMat = (uint32_t)cfg->secondaryMaterialId;
-            } else if (cfg->tertiaryRatio > 0.01f && u3 < cfg->secondaryRatio + cfg->tertiaryRatio) {
-                grainMat = (uint32_t)cfg->tertiaryMaterialId;
-            } else if (cfg->preset == VFX_GRANULAR_PRESET_WUXIA_LEAF_PALM_STRIKE && u3 > 0.86f) {
-                grainMat = GRANULAR_MAT_FRESH_LEAF;
-            } else if (cfg->preset == VFX_GRANULAR_PRESET_EARTH_SHATTER_WAVE && u3 > 0.85f) {
-                grainMat = GRANULAR_MAT_DRY_TWIG;
-            }
-        } else if (isCycloneTempest) {
+        } else if (cyclone) {
             float baseR = 0.28f;
             float topR = cfg->spreadRadius > 0.5f ? cfg->spreadRadius : 1.40f;
             float height = 3.55f;
@@ -624,25 +757,9 @@ int VFX_ComposeGranularSandEx(Vector3 source, Vector3 target, const VFX_Granular
             vel.z =  cosf(angle) * cfg->swirlSpeed * 0.72f;
             vel.y = cfg->launchSpeed * (0.65f + 0.55f * u3);
 
-            if (cfg->secondaryRatio > 0.01f && u3 < cfg->secondaryRatio) {
-                grainMat = (uint32_t)cfg->secondaryMaterialId;
-            } else if (cfg->tertiaryRatio > 0.01f && u3 < cfg->secondaryRatio + cfg->tertiaryRatio) {
-                grainMat = (uint32_t)cfg->tertiaryMaterialId;
-            } else if (cfg->preset == VFX_GRANULAR_PRESET_DESERT_SAND_TEMPEST && u3 > 0.92f) {
-                grainMat = GRANULAR_MAT_DRY_TWIG;
-            }
         } else {
-            switch (cfg->preset) {
-            case VFX_GRANULAR_PRESET_SAND_GEYSER:
-                pos.x += cosf(angle) * radial * 0.45f;
-                pos.z += sinf(angle) * radial * 0.45f;
-                pos.y += 0.05f + u2 * 0.55f;
-                vel.x = cosf(angle) * (0.8f + 1.6f * u1) - sinf(angle) * cfg->swirlSpeed * 0.35f;
-                vel.z = sinf(angle) * (0.8f + 1.6f * u1) + cosf(angle) * cfg->swirlSpeed * 0.35f;
-                vel.y = cfg->launchSpeed * (0.65f + 0.55f * u3);
-                break;
-
-            case VFX_GRANULAR_PRESET_DUNE_AVALANCHE:
+            switch (cfg->motion) {
+            case VFX_GRANULAR_SURGE:
                 pos.x += fwd.x * (u2 * 0.8f - 0.3f) + right.x * ((u0 - 0.5f) * cfg->spreadRadius * 2.0f);
                 pos.z += fwd.z * (u2 * 0.8f - 0.3f) + right.z * ((u0 - 0.5f) * cfg->spreadRadius * 2.0f);
                 pos.y += 0.12f + u1 * 0.95f;
@@ -650,7 +767,7 @@ int VFX_ComposeGranularSandEx(Vector3 source, Vector3 target, const VFX_Granular
                                  (Vector3){0.0f, 2.2f + 1.8f * u2, 0.0f});
                 break;
 
-            case VFX_GRANULAR_PRESET_QUICKSAND_VORTEX:
+            case VFX_GRANULAR_VORTEX:
                 pos.x += cosf(angle) * (0.35f + radial);
                 pos.z += sinf(angle) * (0.35f + radial);
                 pos.y += 0.08f + u2 * 0.65f;
@@ -659,15 +776,7 @@ int VFX_ComposeGranularSandEx(Vector3 source, Vector3 target, const VFX_Granular
                 vel.y = cfg->launchSpeed * (0.35f + 0.5f * u3);
                 break;
 
-            case VFX_GRANULAR_PRESET_SAND_BLAST_JET:
-                pos.x += fwd.x * (u2 * 0.6f) + right.x * ((u0 - 0.5f) * cfg->spreadRadius);
-                pos.z += fwd.z * (u2 * 0.6f) + right.z * ((u0 - 0.5f) * cfg->spreadRadius);
-                pos.y += 0.45f + (u1 - 0.5f) * 0.35f;
-                vel = Vector3Add(Vector3Scale(fwd, cfg->launchSpeed * (0.78f + 0.35f * u3)),
-                                 (Vector3){(u0 - 0.5f) * 2.0f, 1.4f + (u1 - 0.5f) * 1.4f, (u2 - 0.5f) * 2.0f});
-                break;
-
-            case VFX_GRANULAR_PRESET_BOULDER_CRUSH_TALUS:
+            case VFX_GRANULAR_COLLAPSE:
                 pos.x += cosf(angle) * radial * 0.75f;
                 pos.z += sinf(angle) * radial * 0.75f;
                 pos.y += 1.4f + u2 * 1.6f;
@@ -676,7 +785,7 @@ int VFX_ComposeGranularSandEx(Vector3 source, Vector3 target, const VFX_Granular
                 vel.y = -2.0f - 2.5f * u3;
                 break;
 
-            case VFX_GRANULAR_PRESET_HOURGLASS_PILLAR:
+            case VFX_GRANULAR_PILLAR:
                 pos.x += cosf(angle) * radial * 0.55f;
                 pos.z += sinf(angle) * radial * 0.55f;
                 pos.y += 0.35f + u2 * 2.4f;
@@ -692,46 +801,44 @@ int VFX_ComposeGranularSandEx(Vector3 source, Vector3 target, const VFX_Granular
 
         s_spawnBuf[i] = (GranularGrainState){
             .position   = pos,
-            .velocity   = vel,
+            .velocity   = Vector3Add(vel, cfg->inheritedVelocity),
             .radius     = cfg->grainRadius * (0.78f + 0.44f * u3),
             .lifetime   = cfg->lifetime * (0.85f + 0.30f * u2),
             .seed       = u0,
-            .contactAO  = isMultiPhaseWuxia ? 0.25f : 0.0f,
+            .contactAO  = sweep ? 0.25f : 0.0f,
             .materialId = grainMat,
-            .flags      = grainFlags
+            .flags      = grainFlags,
+            .owner      = handle
         };
     }
 
-    GranularSim_ClearWaves();
-    int spawned = GranularSim_SpawnCluster(s_spawnBuf, count, groundPoint, groundNormal);
-    s_granularSandInst.active = (spawned > 0);
-    s_granularSandInst.config = *cfg;
-    s_granularSandInst.config.source = groundPoint;
-    s_granularSandInst.config.target = target;
-    s_granularSandInst.timer = 0.0f;
-    s_granularSandInst.dustAcc = 0.0f;
-    s_granularSandInst.dustOrigin = groundPoint;
-    s_granularSandInst.burstFired = false;
+    int spawned = GranularSim_AppendCluster(s_spawnBuf, count, groundPoint, groundNormal);
+    if (!spawned) return 0;
+    *inst = (VC_GranularInstance){ .handle = handle, .generation = generation, .config = *cfg };
+    inst->config.source = groundPoint;
+    inst->config.target = target;
+    inst->config.grainCount = spawned;
+    cfg = &inst->config;
 
-    if (isMultiPhaseWuxia) {
-        // Phase 1 (Anticipation / Tu Luc): inward spiral gather + tremor lift around caster
-        float chargeDur = cfg->chargeDuration > 0.1f ? cfg->chargeDuration : 0.65f;
+    if (sweep && cfg->chargeDuration > 0.0f) {
         GranularWaveDesc chargeWave = {
+            .owner        = handle,
             .kind         = GRANULAR_WAVE_SPIRAL_CONVERGE,
             .origin       = Vector3Add(groundPoint, (Vector3){0.0f, 0.25f, 0.0f}),
             .direction    = {0.0f, 1.0f, 0.0f},
-            .radius       = cfg->bedRadius > 0.5f ? cfg->bedRadius : 3.2f,
+            .radius       = bedR,
             .swirlSpeed   = cfg->swirlSpeed,
             .inwardPull   = 5.2f,
             .liftAccel    = 4.8f,
             .analyticLock = 0.78f,
-            .duration     = chargeDur + 0.15f,
+            .duration     = cfg->chargeDuration + 0.15f,
             .attackTime   = 0.12f,
             .fadeTime     = 0.15f
         };
-        GranularSim_SpawnWave(&chargeWave);
-    } else if (isCycloneTempest) {
+        if (GranularSim_SpawnWave(&chargeWave) < 0) goto reject;
+    } else if (cyclone) {
         GranularWaveDesc funnel = {
+            .owner      = handle,
             .kind       = GRANULAR_WAVE_CONICAL_FUNNEL,
             .origin     = groundPoint,
             .direction  = {0.0f, 1.0f, 0.0f},
@@ -745,12 +852,21 @@ int VFX_ComposeGranularSandEx(Vector3 source, Vector3 target, const VFX_Granular
             .fadeTime   = 0.65f,
             .loopTop    = true
         };
-        GranularSim_SpawnWave(&funnel);
-    } else if (cfg->preset == VFX_GRANULAR_PRESET_QUICKSAND_VORTEX) {
-        MotionFields_SpawnStaticVortex(groundPoint, (Vector3){0.0f, 1.0f, 0.0f},
+        if (GranularSim_SpawnWave(&funnel) < 0) goto reject;
+    } else if (cfg->motion == VFX_GRANULAR_VORTEX || cfg->motion == VFX_GRANULAR_PILLAR) {
+        bool pillar = cfg->motion == VFX_GRANULAR_PILLAR;
+        GranularWaveDesc lift = {
+            .owner = handle, .kind = GRANULAR_WAVE_RADIAL_IMPULSE,
+            .origin = groundPoint, .radius = cfg->spreadRadius * (pillar ? 2.2f : 1.6f),
+            .liftAccel = pillar ? 9.5f : 2.5f, .swirlSpeed = cfg->swirlSpeed,
+            .duration = pillar ? 0.75f : 1.8f, .fadeTime = 0.15f
+        };
+        if (pillar) lift.origin.y += 1.2f;
+        if (GranularSim_SpawnWave(&lift) < 0) goto reject;
+        if (!pillar && !cfg->localOnly) inst->guide = MotionFields_SpawnStaticVortex(groundPoint, (Vector3){0.0f, 1.0f, 0.0f},
                                        cfg->spreadRadius * 1.6f, cfg->swirlSpeed,
                                        2.5f, 1.8f, 0.1f, 0.4f);
-    } else if (cfg->preset == VFX_GRANULAR_PRESET_DUNE_AVALANCHE) {
+    } else if (!cfg->localOnly && cfg->motion == VFX_GRANULAR_SURGE) {
         Vector3 pts[5];
         for (int k = 0; k < 5; k++) {
             float t = (float)k / 4.0f;
@@ -759,49 +875,53 @@ int VFX_ComposeGranularSandEx(Vector3 source, Vector3 target, const VFX_Granular
         }
         MotionPath mp;
         if (MotionPath_Build(&mp, pts, 5)) {
-            MotionFields_SpawnMovingGuide(&mp, fmaxf(cfg->launchSpeed, 4.0f),
+            inst->guide = MotionFields_SpawnMovingGuide(&mp, fmaxf(cfg->launchSpeed, 4.0f),
                                           1.6f, 2.2f, 2.0f, 1.5f, 1.6f);
         }
     }
 
-    if (cfg->dustIntensity > 0.05f && !isMultiPhaseWuxia) {
-        VFX_ComposeImpactDustVariant(groundPoint, VC_MAT_EARTH,
-                                     fmaxf(1.0f, cfg->spreadRadius * 1.4f),
-                                     Clamp(cfg->dustIntensity, 0.1f, 1.0f),
-                                     VFX_IMPACT_DUST_VARIANT_DUST_PUFF);
+    if (cfg->dustIntensity > 0.05f && !sweep) {
+        Granular_Dust(cfg, fmaxf(1.0f, cfg->spreadRadius * 1.4f), Clamp(cfg->dustIntensity, 0.1f, 1.0f));
     }
-    return spawned > 0 ? 1 : 0;
+    return handle;
+
+reject:
+    Granular_Release(inst, generation);
+    return 0;
 }
 
-int VFX_ComposeGranularSand(Vector3 pos, VFX_GranularPreset preset)
+int VFX_ComposeGranular(Vector3 pos, VFX_GranularPreset preset)
 {
-    VFX_GranularSandConfig cfg = *VFX_GranularSand_GetLiveConfig();
-    if (preset >= 0 && preset < VFX_GRANULAR_PRESET_COUNT && preset != cfg.preset) {
-        VFX_GranularSand_ApplyPreset(&cfg, preset);
+    VFX_GranularConfig cfg = VFX_Granular_FromPreset(preset);
+    return VFX_ComposeGranularEx(pos, Vector3Add(pos, cfg.target), &cfg);
+}
+
+void VFX_KillGranular(int handle)
+{
+    if (handle <= 0) return;
+    for (int i = 0; i < VC_GRANULAR_MAX_CASTS; ++i) {
+        if (s_granularCasts[i].handle == handle) {
+            Granular_Release(&s_granularCasts[i], GranularSim_GetGeneration());
+            return;
+        }
     }
-    Vector3 target = Vector3Add(pos, (Vector3){7.5f, 0.0f, 2.2f});
-    return VFX_ComposeGranularSandEx(pos, target, &cfg);
 }
 
-void VFX_KillGranularSand(int handle)
+static void VC_Granular_Update(float dt)
 {
-    (void)handle;
-    s_granularSandInst.active = false;
-    GranularSim_Reset();
-}
-
-static void VC_GranularSand_Update(float dt)
-{
-    if (s_granularSandInst.active) {
-        s_granularSandInst.timer += dt;
-        const VFX_GranularSandConfig *cfg = &s_granularSandInst.config;
-        bool isMultiPhaseWuxia = (cfg->preset >= VFX_GRANULAR_PRESET_WUXIA_LEAF_PALM_STRIKE &&
-                                  cfg->preset <= VFX_GRANULAR_PRESET_EARTH_SHATTER_WAVE);
-
-        if (isMultiPhaseWuxia && !s_granularSandInst.burstFired &&
-            s_granularSandInst.timer >= cfg->chargeDuration) {
-            s_granularSandInst.burstFired = true;
-
+    dt = Granular_StepTime(dt);
+    unsigned int generation = GranularSim_GetGeneration();
+    for (int i = 0; i < VC_GRANULAR_MAX_CASTS; ++i) {
+        VC_GranularInstance *inst = &s_granularCasts[i];
+        if (!inst->handle) continue;
+        const VFX_GranularConfig *cfg = &inst->config;
+        inst->timer += dt;
+        if (inst->generation != generation || inst->timer >= cfg->lifetime * 1.15f) {
+            Granular_Release(inst, generation);
+            continue;
+        }
+        bool sweep = cfg->motion == VFX_GRANULAR_SWEEP;
+        if (sweep && !inst->burstFired && inst->timer >= cfg->chargeDuration) {
             Vector3 dir = Vector3Subtract(cfg->target, cfg->source);
             dir.y = 0.0f;
             float distXZ = Vector3Length(dir);
@@ -810,6 +930,7 @@ static void VC_GranularSand_Update(float dt)
 
             // Phase 2 (Burst / Chuong Luc): travelling shockfront + helical vortex jet
             GranularWaveDesc jetWave = {
+                .owner        = inst->handle,
                 .kind         = GRANULAR_WAVE_TRAVELLING_JET,
                 .origin       = Vector3Add(cfg->source, (Vector3){0.0f, 0.55f, 0.0f}),
                 .direction    = fwd,
@@ -825,59 +946,39 @@ static void VC_GranularSand_Update(float dt)
                 .attackTime   = 0.06f,
                 .fadeTime     = 0.45f
             };
-            GranularSim_SpawnWave(&jetWave);
+            // Retry if a previous charge is still occupying the last wave slot.
+            if (GranularSim_SpawnWave(&jetWave) < 0) continue;
+            inst->burstFired = true;
 
-            // Coupled spatial MotionFields MovingGuide along the strike path
-            Vector3 pts[5];
-            for (int k = 0; k < 5; k++) {
-                float t = (float)k / 4.0f;
-                pts[k] = Vector3Lerp(cfg->source, cfg->target, t);
-                pts[k].y = MapManager_GetGroundHeightAt(pts[k].x, pts[k].z) + 0.65f + 0.55f * sinf(t * PI);
-            }
-            MotionPath mp;
-            if (MotionPath_Build(&mp, pts, 5)) {
-                MotionFields_SpawnMovingGuide(&mp, fmaxf(cfg->launchSpeed, 6.0f),
-                                              2.0f, 2.8f, cfg->swirlSpeed, 2.2f, 1.6f);
-            }
+            if (!cfg->localOnly) {
+                // Coupled spatial MotionFields MovingGuide along the strike path
+                Vector3 pts[5];
+                for (int k = 0; k < 5; k++) {
+                    float t = (float)k / 4.0f;
+                    pts[k] = Vector3Lerp(cfg->source, cfg->target, t);
+                    pts[k].y = MapManager_GetGroundHeightAt(pts[k].x, pts[k].z) + 0.65f + 0.55f * sinf(t * PI);
+                }
+                MotionPath mp;
+                if (MotionPath_Build(&mp, pts, 5)) {
+                    inst->guide = MotionFields_SpawnMovingGuide(&mp, fmaxf(cfg->launchSpeed, 6.0f),
+                                                  2.0f, 2.8f, cfg->swirlSpeed, 2.2f, 1.6f);
+                }
 
+            }
             if (cfg->dustIntensity > 0.05f) {
-                VFX_ComposeImpactDustVariant(cfg->source, VC_MAT_EARTH,
-                                             fmaxf(1.2f, cfg->spreadRadius * 1.3f),
-                                             Clamp(cfg->dustIntensity, 0.1f, 1.0f),
-                                             VFX_IMPACT_DUST_VARIANT_DUST_PUFF);
+                Granular_Dust(cfg, fmaxf(1.2f, cfg->spreadRadius * 1.3f),
+                              Clamp(cfg->dustIntensity, 0.1f, 1.0f));
             }
         }
 
-        if (cfg->preset == VFX_GRANULAR_PRESET_QUICKSAND_VORTEX && s_granularSandInst.timer < 1.8f) {
-            GranularSim_ApplyForceImpulse(cfg->source, cfg->spreadRadius * 1.6f,
-                                          (Vector3){0.0f, 2.5f, 0.0f}, cfg->swirlSpeed);
-        } else if (cfg->preset == VFX_GRANULAR_PRESET_HOURGLASS_PILLAR && s_granularSandInst.timer < 0.75f) {
-            GranularSim_ApplyForceImpulse(Vector3Add(cfg->source, (Vector3){0.0f, 1.2f, 0.0f}),
-                                          cfg->spreadRadius * 2.2f,
-                                          (Vector3){0.0f, 9.5f, 0.0f}, cfg->swirlSpeed);
-        }
-
-        // Coupled fine-dust entrainment during active saltation & avalanche window
-        if (!isMultiPhaseWuxia && cfg->dustIntensity > 0.05f && s_granularSandInst.timer > 0.15f && s_granularSandInst.timer < 1.85f) {
-            s_granularSandInst.dustAcc += dt * 2.4f * cfg->dustIntensity;
-            if (s_granularSandInst.dustAcc >= 1.0f) {
-                s_granularSandInst.dustAcc -= 1.0f;
-                VFX_ComposeImpactDustVariant(s_granularSandInst.dustOrigin, VC_MAT_EARTH,
-                                             cfg->spreadRadius * 1.1f,
-                                             Clamp(cfg->dustIntensity * 0.55f, 0.15f, 0.85f),
-                                             VFX_IMPACT_DUST_VARIANT_DUST_PUFF);
+        if (!sweep && cfg->dustIntensity > 0.05f && inst->timer > 0.15f && inst->timer < 1.85f) {
+            inst->dustAcc += dt * 2.4f * cfg->dustIntensity;
+            if (inst->dustAcc >= 1.0f) {
+                inst->dustAcc -= 1.0f;
+                Granular_Dust(cfg, cfg->spreadRadius * 1.1f, Clamp(cfg->dustIntensity * 0.55f, 0.15f, 0.85f));
             }
         }
     }
-
-    if (GranularSim_GetActiveCount() <= 0) {
-        s_granularSandInst.active = false;
-    }
 }
 
-static void VC_GranularSand_Draw3D(Camera3D cam)
-{
-    (void)cam;
-}
-
-#endif // VC_GRANULAR_SAND_INL
+#endif // VC_GRANULAR_INL

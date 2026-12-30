@@ -574,8 +574,7 @@ void VFX_IceSwordArray_DetonateAll(int handle)
      * detonation must read as a burst of airborne snow, never a ring of
      * grains left resting on the ground (the DEM blizzard preset laid a
      * 3 m bed under every sword cage). */
-    VFX_GranularSandConfig gcfg = VFX_GranularSand_DefaultConfig();
-    VFX_GranularSand_ApplyPreset(&gcfg, VFX_GRANULAR_PRESET_FROST_SNOW_FREE_DRIFT);
+    VFX_GranularConfig gcfg = VFX_Granular_FromPreset(VFX_GRANULAR_PRESET_FROST_SNOW_FREE_DRIFT);
     gcfg.grainCount     = 480;
     gcfg.spreadRadius   = arr->cfg.canopyRadius * 0.90f;
     gcfg.bedRadius      = 0.0f;
@@ -583,7 +582,7 @@ void VFX_IceSwordArray_DetonateAll(int handle)
     gcfg.launchSpeed    = 7.8f;
     gcfg.swirlSpeed     = 7.2f;
     gcfg.lifetime       = 1.60f;
-    VFX_ComposeGranularSandEx(arr->cfg.targetCenter,
+    VFX_ComposeGranularEx(arr->cfg.targetCenter,
                               Vector3Add(arr->cfg.targetCenter, (Vector3){ 0.0f, 2.4f, 0.0f }),
                               &gcfg);
 

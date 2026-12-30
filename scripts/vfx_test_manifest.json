@@ -808,6 +808,18 @@
       "lifecycle": "event",
       "_auto": false,
       "type": "oneshot"
+    },
+    {
+      "source": "common/vc_granular.inl",
+      "fn": "VFX_ComposeGranular",
+      "label": "GRANULAR FLOW",
+      "category": "common",
+      "fixture": "burst",
+      "lifecycle": "event",
+      "_auto": true,
+      "type": "oneshot",
+      "trigger_call": "VFXTest_FireGranular($POS)",
+      "kill_fn": "VFX_KillGranular"
     }
   ],
   "schema": 2

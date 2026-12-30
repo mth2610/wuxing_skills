@@ -8,6 +8,9 @@
 #define GRANULAR_CPU_GRID_DIM 32
 #define GRANULAR_CPU_GRID_MASK (GRANULAR_CPU_GRID_DIM - 1)
 #define GRANULAR_CPU_GRID_CELLS (GRANULAR_CPU_GRID_DIM * GRANULAR_CPU_GRID_DIM * GRANULAR_CPU_GRID_DIM)
+#if GRANULAR_CPU_GRID_DIM != 32 || GRANULAR_CPU_MAX_GRAINS > INT16_MAX
+#error "Adjust the row occupancy mask and signed grid indices for the new CPU limits."
+#endif
 
 static const GranularMaterialProfile k_granularMaterials[GRANULAR_MAT_COUNT] = {
     [GRANULAR_MAT_DESERT_SAND] = {
@@ -342,6 +345,12 @@ static inline int GranularCpu_CellIndex(Vector3 p, Vector3 origin, float cellSiz
     return (gz * GRANULAR_CPU_GRID_DIM + gy) * GRANULAR_CPU_GRID_DIM + gx;
 }
 
+static inline float GranularCpu_FunnelCaptureSq(float baseRadius, float topRadius)
+{
+    float capture = fmaxf(2.5f, 2.2f * fmaxf(baseRadius, topRadius));
+    return capture * capture;
+}
+
 static inline float GranularCpu_WaveEnvelope(const GranularWaveDesc *w)
 {
     if (!w || w->kind == GRANULAR_WAVE_NONE || !(w->duration > 0.0f)) return 0.0f;
@@ -358,24 +367,27 @@ static inline float GranularCpu_WaveEnvelope(const GranularWaveDesc *w)
     return env;
 }
 
+/* Values shared across all receivers in a substep. Keep wave order unchanged:
+ * a funnel can reposition a grain seen by a following wave. */
+typedef struct {
+    const GranularWaveDesc *wave;
+    float envelope;
+    Vector3 jetDir;
+    float captureRadiusSq;
+} GranularCpuWave;
+
 static inline void GranularCpu_EvaluateWaves(GranularGrainState *g,
                                              const GranularMaterialProfile *mat,
-                                             const GranularWaveDesc *waves,
+                                             const GranularCpuWave *waves,
                                              int waveCount,
                                              float elapsedTime,
                                              Vector3 *ioAcc,
                                              float *outEffWindSpeed)
 {
     float maxEffWind = 0.0f;
-    if (!waves || waveCount <= 0) {
-        *outEffWindSpeed = 0.0f;
-        return;
-    }
-
     for (int wi = 0; wi < waveCount; wi++) {
-        const GranularWaveDesc *w = &waves[wi];
-        float env = GranularCpu_WaveEnvelope(w);
-        if (env <= 1e-4f) continue;
+        const GranularWaveDesc *w = waves[wi].wave;
+        float env = waves[wi].envelope;
 
         if (w->kind == GRANULAR_WAVE_RADIAL_IMPULSE) {
             Vector3 rel = {
@@ -410,6 +422,10 @@ static inline void GranularCpu_EvaluateWaves(GranularGrainState *g,
                 if (localWind > maxEffWind) maxEffWind = localWind;
             }
         } else if (w->kind == GRANULAR_WAVE_CONICAL_FUNNEL) {
+            /* Bound capture before recycling grains from a shared world. */
+            float dx = g->position.x - w->origin.x;
+            float dz = g->position.z - w->origin.z;
+            if (dx * dx + dz * dz > waves[wi].captureRadiusSq) continue;
             float spinDown = w->spinDown;
             if (spinDown <= 0.0f && w->fadeTime > 1e-4f && (w->duration - w->elapsed) < w->fadeTime) {
                 spinDown = 1.0f - (w->duration - w->elapsed) / w->fadeTime;
@@ -545,11 +561,7 @@ static inline void GranularCpu_EvaluateWaves(GranularGrainState *g,
                 if (localWind > maxEffWind) maxEffWind = localWind;
             }
         } else if (w->kind == GRANULAR_WAVE_TRAVELLING_JET) {
-            Vector3 dir = w->direction;
-            float dLen = sqrtf(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
-            if (dLen > 1e-4f) { dir.x /= dLen; dir.y /= dLen; dir.z /= dLen; }
-            else { dir = (Vector3){1.0f, 0.0f, 0.0f}; }
-
+            Vector3 dir = waves[wi].jetDir;
             Vector3 rel = {
                 g->position.x - w->origin.x,
                 g->position.y - w->origin.y,
@@ -651,13 +663,14 @@ float GranularSim_StepCpuDeterministicWithWaves(GranularGrainState *grains, int 
     float cellSize = maxRadius * 2.3f;
     if (cellSize < 0.04f) cellSize = 0.04f;
 
-    static int s_cpuHeads[GRANULAR_CPU_GRID_CELLS];
+    /* Each YZ row has exactly 32 cells. A bitset allows skipping empty
+     * stretches without changing X order at the toroidal boundary. */
+    static uint32_t s_occupied[GRANULAR_CPU_GRID_DIM * GRANULAR_CPU_GRID_DIM];
+    static int16_t s_cpuHeads[GRANULAR_CPU_GRID_CELLS];
     static int s_cpuNext[GRANULAR_CPU_MAX_GRAINS];
     static Vector3 s_forces[GRANULAR_CPU_MAX_GRAINS];
     static int s_coord[GRANULAR_CPU_MAX_GRAINS];
     static int s_cells[GRANULAR_CPU_MAX_GRAINS];
-    static Vector3 s_waveAcc[GRANULAR_CPU_MAX_GRAINS];
-    static float s_effWind[GRANULAR_CPU_MAX_GRAINS];
     static bool s_headsInitialized;
     if (!s_headsInitialized) {
         for (int c=0;c<GRANULAR_CPU_GRID_CELLS;c++) s_cpuHeads[c]=-1;
@@ -670,46 +683,51 @@ float GranularSim_StepCpuDeterministicWithWaves(GranularGrainState *grains, int 
 
     for (int step = 0; step < substeps; step++) {
         float simTime = elapsedTime + (float)step * subDt;
-        if (waves && waveCount > 0) {
-            for (int wi = 0; wi < waveCount; wi++) {
-                if (waves[wi].kind != GRANULAR_WAVE_NONE) waves[wi].elapsed += subDt;
+        GranularCpuWave active[GRANULAR_MAX_ACTIVE_WAVES];
+        int activeCount = 0;
+        for (int wi = 0; wi < waveCount; wi++) {
+            GranularWaveDesc *w = &waves[wi];
+            if (w->kind == GRANULAR_WAVE_NONE) continue;
+            w->elapsed += subDt;
+            float env = GranularCpu_WaveEnvelope(w);
+            if (env <= 1e-4f) continue;
+            GranularCpuWave *a = &active[activeCount++];
+            a->wave = w;
+            a->envelope = env;
+            if (w->kind == GRANULAR_WAVE_CONICAL_FUNNEL) {
+                a->captureRadiusSq = GranularCpu_FunnelCaptureSq(w->radius, w->topRadius);
+            } else if (w->kind == GRANULAR_WAVE_TRAVELLING_JET) {
+                Vector3 d = w->direction;
+                float len = sqrtf(d.x * d.x + d.y * d.y + d.z * d.z);
+                a->jetDir = len > 1e-4f ? (Vector3){d.x / len, d.y / len, d.z / len}
+                                       : (Vector3){1.0f, 0.0f, 0.0f};
             }
         }
 
-        /* Wave recycling may move grains. Resolve all such moves BEFORE
-         * inserting into the grid; neighbor queries see one consistent snapshot. */
-        for (int i=0;i<count;i++) {
-            s_waveAcc[i]=(Vector3){0}; s_effWind[i]=0.0f;
-            if (grains[i].lifetime<=0.0f || waveCount==0) continue;
-            const GranularMaterialProfile *mat=matOverride?matOverride:GranularSim_GetMaterialProfile((GranularMaterialId)grains[i].materialId);
-            GranularCpu_EvaluateWaves(&grains[i],mat,waves,waveCount,simTime,&s_waveAcc[i],&s_effWind[i]);
-            if (!Granular_IsValidGrain(&grains[i])) grains[i].lifetime=0.0f;
-        }
-
         for (int i = 0; i < count; i++) {
-            s_forces[i] = (Vector3){0.0f, 0.0f, 0.0f};
-            s_coord[i] = 0;
             s_cells[i] = -1;
-            if (grains[i].lifetime <= 0.0f) {
-                s_cpuNext[i] = -1;
-                continue;
+            if (grains[i].lifetime <= 0.0f) continue;
+            const GranularMaterialProfile *mat = matOverride
+                ? matOverride
+                : GranularSim_GetMaterialProfile((GranularMaterialId)grains[i].materialId);
+            /* A wave can recycle a grain. Insert its final position, and
+             * finish all insertions before the first contact query. */
+            float effWind = 0.0f;
+            Vector3 waveAcc = {0};
+            if (activeCount) {
+                GranularCpu_EvaluateWaves(&grains[i], mat, active, activeCount, simTime, &waveAcc, &effWind);
+                if (!Granular_IsValidGrain(&grains[i])) {
+                    grains[i].lifetime = 0.0f;
+                    continue;
+                }
             }
             int cell = GranularCpu_CellIndex(grains[i].position, receiverPoint, cellSize);
             s_cells[i]=cell;
             s_cpuNext[i] = s_cpuHeads[cell];
-            s_cpuHeads[cell] = i;
-        }
+            s_cpuHeads[cell] = (int16_t)i;
+            s_occupied[cell / GRANULAR_CPU_GRID_DIM] |= 1u << (cell & GRANULAR_CPU_GRID_MASK);
 
-        for (int i = 0; i < count; i++) {
-            if (grains[i].lifetime <= 0.0f) continue;
-
-            const GranularMaterialProfile *mat = matOverride
-                ? matOverride
-                : GranularSim_GetMaterialProfile((GranularMaterialId)grains[i].materialId);
-
-            Vector3 posI = grains[i].position;
             Vector3 velI = grains[i].velocity;
-            float radI = grains[i].radius;
 
             // Gravity + aerodynamic drag
             Vector3 acc = {
@@ -730,8 +748,6 @@ float GranularSim_StepCpuDeterministicWithWaves(GranularGrainState *grains, int 
             }
 
             // Unified Kinodynamic Wave evaluation + Shields entrainment gate
-            float effWind=s_effWind[i];
-            Vector3 waveAcc=s_waveAcc[i];
             if (grains[i].flags == 1u) {
                 if (effWind >= mat->criticalEntrainmentMps) {
                     grains[i].flags = 0u; // Break static repose lock!
@@ -745,21 +761,37 @@ float GranularSim_StepCpuDeterministicWithWaves(GranularGrainState *grains, int 
                 acc.z += waveAcc.z;
             }
 
+            s_forces[i] = acc;
+        }
+
+        for (int i = 0; i < count; i++) {
             int cell = s_cells[i];
+            if (cell < 0) continue;
+            const GranularMaterialProfile *mat = matOverride
+                ? matOverride
+                : GranularSim_GetMaterialProfile((GranularMaterialId)grains[i].materialId);
+            Vector3 posI = grains[i].position;
+            Vector3 velI = grains[i].velocity;
+            float radI = grains[i].radius;
+            Vector3 acc = s_forces[i];
             int cz = cell / (GRANULAR_CPU_GRID_DIM * GRANULAR_CPU_GRID_DIM);
             int cy = (cell / GRANULAR_CPU_GRID_DIM) % GRANULAR_CPU_GRID_DIM;
             int cx = cell % GRANULAR_CPU_GRID_DIM;
 
+            uint32_t xMask = (1u << ((cx - 1) & GRANULAR_CPU_GRID_MASK)) |
+                             (1u << cx) | (1u << ((cx + 1) & GRANULAR_CPU_GRID_MASK));
             int contacts = 0;
             for (int dz = -1; dz <= 1; dz++) {
                 int nz = (cz + dz) & GRANULAR_CPU_GRID_MASK;
                 for (int dy = -1; dy <= 1; dy++) {
                     int ny = (cy + dy) & GRANULAR_CPU_GRID_MASK;
+                    int row = nz * GRANULAR_CPU_GRID_DIM + ny;
+                    if (!(s_occupied[row] & xMask)) continue;
                     for (int dx = -1; dx <= 1; dx++) {
                         int nx = (cx + dx) & GRANULAR_CPU_GRID_MASK;
-                        int j = s_cpuHeads[(nz * GRANULAR_CPU_GRID_DIM + ny) * GRANULAR_CPU_GRID_DIM + nx];
+                        int j = s_cpuHeads[row * GRANULAR_CPU_GRID_DIM + nx];
                         while (j >= 0) {
-                            if (j != i && grains[j].lifetime > 0.0f) {
+                            if (j != i) {
                                 float rx = grains[j].position.x - posI.x;
                                 float ry = grains[j].position.y - posI.y;
                                 float rz = grains[j].position.z - posI.z;
@@ -925,6 +957,7 @@ float GranularSim_StepCpuDeterministicWithWaves(GranularGrainState *grains, int 
             }
         }
         /* Clear only cells that were inserted, not all 32768 cells. */
+        memset(s_occupied, 0, sizeof(s_occupied));
         for (int i=0;i<count;i++) if (s_cells[i]>=0) s_cpuHeads[s_cells[i]]=-1;
     }
     return isfinite(totalShearWork)?totalShearWork:0.0f;

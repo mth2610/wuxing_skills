@@ -966,9 +966,9 @@ static void VFXTest_RefreshInspectorParams(bool force)
     {
         s_inspectorParamCount = VFX_GuidedEarth_GetParams(VFX_GuidedEarth_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
-    else if (VFXTest_IsNewFxNamed("GRANULAR SAND"))
+    else if (VFXTest_IsNewFxNamed("GRANULAR FLOW"))
     {
-        s_inspectorParamCount = VFX_GranularSand_GetParams(VFX_GranularSand_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+        s_inspectorParamCount = VFX_Granular_GetParams(VFX_Granular_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
     else if (VFXTest_IsNewFxNamed("TALISMAN"))
     {
@@ -981,6 +981,14 @@ static void VFXTest_RefreshInspectorParams(bool force)
     else if (VFXTest_IsNewFxNamed("WATER DRAGON"))
     {
         s_inspectorParamCount = VFX_WaterDragon_GetParams(VFX_WaterDragon_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("WATER SPLASH"))
+    {
+        s_inspectorParamCount = VFX_WaterSplash_GetParams(VFX_WaterSplash_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
+    }
+    else if (VFXTest_IsNewFxNamed("WATER DROPLETS"))
+    {
+        s_inspectorParamCount = VFX_WaterDroplets_GetParams(VFX_WaterDroplets_GetLiveConfig(), s_inspectorParams, VFX_TEST_MAX_INSPECTOR_PARAMS);
     }
     else if (VFXTest_IsNewFxNamed("TSUNAMI SWE"))
     {
@@ -1762,6 +1770,10 @@ static void VFXTest_StopFixtures(void)
         VFX_Slash_Kill(s_vfxFixtureHandle[70]);
     s_vfxFixtureHandle[70] = -1;
     s_vfxFixtureLastTime[70] = -1.0f;
+    if (s_vfxFixtureHandle[46] >= 0)
+        VFX_KillGranular(s_vfxFixtureHandle[46]);
+    s_vfxFixtureHandle[46] = -1;
+    s_vfxFixtureLastTime[46] = -1.0f;
     VFX_SurfaceFreeze_KillAll();
     VFX_VolumetricQiCharge_KillAll();
     VFX_VolumetricEnergyBurst_KillAll();
@@ -1975,6 +1987,13 @@ static void VFXTest_ReplayArcaneNode(Vector3 pos)
     }
 }
 
+static int VFXTest_FireGranular(Vector3 pos)
+{
+    Vector3 target = Vector3Add(pos, (Vector3){5.0f, 0.0f, 1.8f});
+    target.y = MapManager_GetGroundHeightAt(target.x, target.z);
+    return VFX_ComposeGranularEx(pos, target, VFX_Granular_GetLiveConfig());
+}
+
 // All burst fixtures live here. UI clicks and automated render warm-up both
 // call this single dispatcher, so each source .inl owns one compose call.
 static bool VFXTest_FireNewFx(int newfxIndex, Vector3 pos)
@@ -1994,6 +2013,23 @@ static bool VFXTest_FireNewFx(int newfxIndex, Vector3 pos)
     }
     if (VFXTest_IsNewFxNamed("VOLUMETRIC ARCANE NODE")) {
         VFXTest_ReplayArcaneNode(pos);
+        return true;
+    }
+    if (VFXTest_IsNewFxNamed("WATER SPLASH")) {
+        VFX_WaterSplashConfig *wsc = VFX_WaterSplash_GetLiveConfig();
+        Vector3 dir = (Vector3){1.0f, 0.0f, 0.15f};
+        VFX_ComposeWaterSplashOriented(pos, dir, wsc->surfaceNormal, wsc);
+        return true;
+    }
+    if (VFXTest_IsNewFxNamed("WATER DROPLETS")) {
+        VFX_WaterDropletsConfig *wdc = VFX_WaterDroplets_GetLiveConfig();
+        Vector3 spawnPos = pos;
+        if (wdc->preset == VFX_WATER_DROPLETS_SLASH_WHIP ||
+            wdc->preset == VFX_WATER_DROPLETS_DIRECTIONAL_SPRAY ||
+            wdc->preset == VFX_WATER_DROPLETS_RICOCHET) {
+            spawnPos.y += 0.95f;
+        }
+        VFX_ComposeWaterDropletsEx(spawnPos, wdc->direction, wdc->planeNormal, wdc);
         return true;
     }
     // @gen:newfx_fire begin
@@ -2098,12 +2134,10 @@ static bool VFXTest_FireNewFx(int newfxIndex, Vector3 pos)
         VFX_ComposeTsunamiEx(pos, target, VFX_Tsunami_GetLiveConfig());
         return true;
     }
-    case 46: {
-        Vector3 target = Vector3Add(pos, (Vector3){5.0f, 0.0f, 1.8f});
-        target.y = MapManager_GetGroundHeightAt(target.x, target.z);
-        VFX_ComposeGranularSandEx(pos, target, VFX_GranularSand_GetLiveConfig());
+    case 46:
+        if (s_vfxFixtureHandle[46] >= 0) VFX_KillGranular(s_vfxFixtureHandle[46]);
+        s_vfxFixtureHandle[46] = VFXTest_FireGranular(pos);
         return false;
-    }
     case 51:
         if (s_vfxFixtureHandle[51] >= 0) VFX_KillPalmQiImpact(s_vfxFixtureHandle[51]);
         s_vfxFixtureHandle[51] = VFXTest_FirePalmQiImpact(pos);
@@ -2165,7 +2199,7 @@ static const char* s_newFxNames[] = {
     "SWEEP SLASH", "MOTION RIBBON TRAIL", "[TRAIL/FLOW] VOLUME TRAIL", "FISSURE STREAK", "STONE PILLAR",
     "GUIDED FIRE", "FIREBALL BURST", "BLACK HOLE", "ICE CRYSTAL", "WATER STREAM", "WOOD FLOWER",
     "WOOD LEAVES", "WOOD PETALS", "WOOD VINE", "GUIDED EARTH", "SEISMIC WAVE", "GUIDED LIQUID",
-    "WATER DRAGON", "TSUNAMI SWE", "METAL BLADES", "GRANULAR SAND", "TALISMAN", "DRAGON QI", "MARTIAL ENV BURST",
+    "WATER DRAGON", "TSUNAMI SWE", "METAL BLADES", "GRANULAR FLOW", "TALISMAN", "DRAGON QI", "MARTIAL ENV BURST",
     "MARTIAL SHOCK CONE", "PALM QI IMPACT", "INK SPREAD", "QI STRAND VEIL", "STRIKE BEAM",
     "TAIJI MOTES", "PALM SEAL", "VENOM MIASMA", "VENOM SPORE CLOUD", "VENOM SKULL", "VENOM BUBBLES", "POLLEN BURST",
     "METEOR DIVE CONE", "FIRE RING BLADE", "SOLAR ORBIT FLARES", "FROST ECHO", "ICE SWORD ARRAY",
@@ -2174,6 +2208,8 @@ static const char* s_newFxNames[] = {
     "COLD AIRFLOW",
     "VOLUMETRIC QI TRANSFER",
     "VOLUMETRIC ARCANE NODE",
+    "WATER SPLASH",
+    "WATER DROPLETS",
 };
 // @gen:newfx_names end
 
@@ -2233,11 +2269,11 @@ static const int s_newFxCategories[] = {
     6, 6, 6, 6, 6, 6, 6, 1, 6, 6,
     6, 6, 6, 6, 6, 6, 6, 6, 6, 4,
     4, 0, 0, 5, 1, 1, 2, 2, 2, 2,
-    4, 4, 1, 1, 1, 3, 4, 5, 6, 6,
+    4, 4, 1, 1, 1, 3, 6, 5, 6, 6,
     6, 6, 6, 6, 6, 6, 6, 2, 2, 2,
     2, 2, 0, 0, 0, 1, 1, 4, 4, 4,
     6, 6, 6, 6, 3, 1, 6, 6, 6, 0,
-    1, 6, 6,
+    1, 6, 6, 1, 1,
 };
 // @gen:newfx_categories end
 
@@ -2628,6 +2664,21 @@ static void VFXTest_VolumeTrailParameterEdited(const VFX_ParamDef *param, int pr
         VFX_VolumeTrail_UpdateConfig(s_vfxFixtureHandle[s_testIndex], &s_liveVolumeTrailConfig);
 }
 
+static void VFXTest_ReplayGranular(bool presetChanged)
+{
+    if (presetChanged) {
+        VFX_GranularConfig *cfg = VFX_Granular_GetLiveConfig();
+        VFX_Granular_ApplyPreset(cfg, cfg->preset);
+    }
+    int selected = s_inspectorSelectedParam;
+    VFXTest_RefreshInspectorParams(true);
+    if (!presetChanged && selected < s_inspectorParamCount)
+        s_inspectorSelectedParam = selected;
+    VFXTest_UIRevealSelectedParameter();
+    VFXTest_FireNewFx(s_testIndex, s_prefabStartPos);
+    s_meshTime = 0.0f;
+}
+
 static void VFXTest_UIEditParameter(int index, int direction)
 {
     VFX_ParamDef *param = &s_inspectorParams[index];
@@ -2656,6 +2707,10 @@ static void VFXTest_UIEditParameter(int index, int direction)
     if (VFXTest_IsNewFxNamed("MOTION RIBBON TRAIL")) {
         VFXTest_MotionRibbonParameterEdited(param);
     }
+    if (VFXTest_IsNewFxNamed("GRANULAR FLOW")) {
+        VFXTest_ReplayGranular(param->valPtr == &VFX_Granular_GetLiveConfig()->preset);
+        return;
+    }
 
     if (param->type == VFX_PARAM_ENUM && strcmp(param->name, "Preset") == 0) {
         if (VFXTest_IsNewFxNamed("SEISMIC WAVE")) {
@@ -2672,10 +2727,6 @@ static void VFXTest_UIEditParameter(int index, int direction)
         } else if (VFXTest_IsNewFxNamed("GUIDED EARTH")) {
             VFX_GuidedEarthConfig *ecfg = VFX_GuidedEarth_GetLiveConfig();
             VFX_GuidedEarth_ApplyPreset(ecfg, ecfg->preset);
-            VFXTest_RefreshInspectorParams(true);
-        } else if (VFXTest_IsNewFxNamed("GRANULAR SAND")) {
-            VFX_GranularSandConfig *gcfg = VFX_GranularSand_GetLiveConfig();
-            VFX_GranularSand_ApplyPreset(gcfg, gcfg->preset);
             VFXTest_RefreshInspectorParams(true);
         } else if (VFXTest_IsNewFxNamed("GUIDED LIQUID")) {
             VFX_GuidedLiquidConfig *lcfg = VFX_GuidedLiquid_GetLiveConfig();
@@ -3034,6 +3085,10 @@ static bool VFXTest_UIHandleInput(Vector3 playerPos)
     if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
         s_vfxButtonArmed = false;
         s_vfxPointerCaptured = false;
+        // Commit one cast on release instead of rebuilding thousands of grains per drag frame.
+        if (s_vfxDraggingSlider >= 0 && s_vfxDraggingSlider < s_inspectorParamCount &&
+            VFXTest_IsNewFxNamed("GRANULAR FLOW"))
+            VFXTest_ReplayGranular(s_inspectorParams[s_vfxDraggingSlider].valPtr == &VFX_Granular_GetLiveConfig()->preset);
         s_vfxDraggingSlider = -1;
     }
     return back;
@@ -3154,6 +3209,7 @@ static bool VFXTest_UIVariantUsesShift(void)
            VFXTest_IsNewFxNamed("[TRAIL/FLOW] VOLUME TRAIL") ||
            VFXTest_IsNewFxNamed("GUIDED FIRE") ||
            VFXTest_IsNewFxNamed("GUIDED EARTH") ||
+           VFXTest_IsNewFxNamed("GRANULAR FLOW") ||
            VFXTest_IsNewFxNamed("SEISMIC WAVE") ||
            VFXTest_IsNewFxNamed("GUIDED LIQUID") ||
            VFXTest_IsNewFxNamed("GAS SHOCKWAVE") ||
@@ -3178,6 +3234,7 @@ static const char *VFXTest_UIActiveVariant(void)
         return TextFormat("%s | %s", VFX_ParticleRingOrientation_Name(rc->orientation), VFX_ParticleRingVariant_Name(rc->variant));
     }
     if (VFXTest_IsNewFxNamed("IMPACT DUST")) return VFX_ImpactDustVariant_Name(s_impactDustFixtureVariant);
+    if (VFXTest_IsNewFxNamed("GRANULAR FLOW")) return VFX_GranularPreset_Name(VFX_Granular_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("GUIDED FIRE")) return VFX_FirePreset_Name(VFX_Fire_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("GAS SHOCKWAVE")) return VFX_GasShockwavePreset_Name(VFX_GasShockwave_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("SHOCKWAVE")) {
@@ -3228,8 +3285,13 @@ static const char *VFXTest_UIActiveVariant(void)
     if (VFXTest_IsNewFxNamed("RUNE CIRCLE")) return VFX_RuneCircleVariant_Name(VFX_RuneCircle_GetLiveConfig()->variant);
     if (VFXTest_IsNewFxNamed("SHIELD SHELL")) return VFX_ShieldPreset_Name(VFXTest_GetShieldDesc()->preset);
     if (VFXTest_IsNewFxNamed("GUIDED EARTH")) return VFX_GuidedEarthPreset_Name(VFX_GuidedEarth_GetLiveConfig()->preset);
-    if (VFXTest_IsNewFxNamed("GRANULAR SAND")) return VFX_GranularSandPreset_Name(VFX_GranularSand_GetLiveConfig()->preset);
-    if (VFXTest_IsNewFxNamed("GUIDED LIQUID")) return VFX_GuidedLiquidPreset_Name(VFX_GuidedLiquid_GetLiveConfig()->preset);
+    if (VFXTest_IsNewFxNamed("GUIDED LIQUID")) {
+        const VFX_GuidedLiquidConfig *gl = VFX_GuidedLiquid_GetLiveConfig();
+        return TextFormat("%s | %s", VFX_GuidedLiquidPreset_Name(gl->preset), VFX_LiquidBackend_Name(gl->renderBackend));
+    }
+    if (VFXTest_IsNewFxNamed("WATER DRAGON")) return VFX_WaterDragonPreset_Name(VFX_WaterDragon_GetLiveConfig()->preset);
+    if (VFXTest_IsNewFxNamed("WATER SPLASH")) return VFX_WaterSplashPreset_Name(VFX_WaterSplash_GetLiveConfig()->preset);
+    if (VFXTest_IsNewFxNamed("WATER DROPLETS")) return VFX_WaterDropletsPreset_Name(VFX_WaterDroplets_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("TSUNAMI SWE")) return VFX_TsunamiPreset_Name(VFX_Tsunami_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("MIST VEIL")) return VFX_MistVeilPreset_Name(VFX_MistVeil_GetLiveConfig()->preset);
     if (VFXTest_IsNewFxNamed("ICE CRYSTAL")) return VFX_IceCrystalPreset_Name(VFX_IceCrystal_GetLiveConfig()->preset);
@@ -3864,6 +3926,27 @@ bool VFXTest_UpdateAndHandleInput(Vector3 playerPos, Vector3 mouseTarget3D, Text
             VFX_ComposeWaterDragonEx(castSocket, guidedTarget, VFX_WaterDragon_GetLiveConfig());
             return false;
         }
+        if (s_testCategory == TEST_CAT_NEWFX && VFXTest_IsNewFxNamed("WATER SPLASH")) {
+            Vector3 splashPos = s_clickedOnUI ? s_prefabStartPos : mouseTarget3D;
+            Vector3 dir = Vector3Subtract(splashPos, playerPos);
+            if (Vector3LengthSqr(dir) < 0.01f) dir = (Vector3){1.0f, 0.0f, 0.15f};
+            VFX_WaterSplashConfig *wsc = VFX_WaterSplash_GetLiveConfig();
+            VFX_ComposeWaterSplashOriented(splashPos, dir, wsc->surfaceNormal, wsc);
+            return false;
+        }
+        if (s_testCategory == TEST_CAT_NEWFX && VFXTest_IsNewFxNamed("WATER DROPLETS")) {
+            Vector3 dropPos = s_clickedOnUI ? s_prefabStartPos : mouseTarget3D;
+            Vector3 dir = Vector3Subtract(dropPos, playerPos);
+            VFX_WaterDropletsConfig *wdc = VFX_WaterDroplets_GetLiveConfig();
+            if (Vector3LengthSqr(dir) < 0.01f) dir = wdc->direction;
+            if (wdc->preset == VFX_WATER_DROPLETS_SLASH_WHIP ||
+                wdc->preset == VFX_WATER_DROPLETS_DIRECTIONAL_SPRAY ||
+                wdc->preset == VFX_WATER_DROPLETS_RICOCHET) {
+                dropPos.y += 0.95f;
+            }
+            VFX_ComposeWaterDropletsEx(dropPos, dir, wdc->planeNormal, wdc);
+            return false;
+        }
         if (s_testCategory == TEST_CAT_NEWFX && VFXTest_IsNewFxNamed("TSUNAMI SWE")) {
             Vector3 guidedTarget = mouseTarget3D;
             if (s_clickedOnUI) {
@@ -4125,6 +4208,9 @@ void VFXTest_Draw3D(void)
                              VFXTest_IsNewFxNamed("COLD AIRFLOW") ||
                              VFXTest_IsNewFxNamed("VOLUMETRIC QI TRANSFER") ||
                              VFXTest_IsNewFxNamed("VOLUMETRIC ARCANE NODE") ||
+                             VFXTest_IsNewFxNamed("WATER DRAGON") ||
+                             VFXTest_IsNewFxNamed("WATER SPLASH") ||
+                             VFXTest_IsNewFxNamed("WATER DROPLETS") ||
                              (shiftHeld && VFXTest_UIVariantUsesShift()) ||
                              VFXTest_IsNewFxNamed("MARTIAL ENV BURST") ||
                              VFXTest_IsNewFxNamed("MARTIAL SHOCK CONE");
@@ -4508,17 +4594,17 @@ void VFXTest_Draw3D(void)
                 }
             }
         }
-        else if (VFXTest_IsNewFxNamed("GRANULAR SAND"))
+        else if (VFXTest_IsNewFxNamed("GRANULAR FLOW") &&
+                 (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)))
         {
             int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
             if (direction != 0)
             {
-                VFX_GranularSandConfig *gcfg = VFX_GranularSand_GetLiveConfig();
+                VFX_GranularConfig *gcfg = VFX_Granular_GetLiveConfig();
                 VFX_GranularPreset nextPreset = (VFX_GranularPreset)(((int)gcfg->preset + direction + VFX_GRANULAR_PRESET_COUNT) % VFX_GRANULAR_PRESET_COUNT);
-                VFX_GranularSand_ApplyPreset(gcfg, nextPreset);
-                VFXTest_RefreshInspectorParams(true);
-                VFX_ComposeGranularSand(s_prefabStartPos, gcfg->preset);
-                TraceLog(LOG_INFO, "GRANULAR SAND preset: %s (> next; , previous)", VFX_GranularSandPreset_Name(gcfg->preset));
+                gcfg->preset = nextPreset;
+                VFXTest_ReplayGranular(true);
+                TraceLog(LOG_INFO, "GRANULAR FLOW preset: %s", VFX_GranularPreset_Name(gcfg->preset));
             }
         }
         else if (VFXTest_IsNewFxNamed("SEISMIC WAVE"))
@@ -4784,6 +4870,42 @@ void VFXTest_Draw3D(void)
                 }
             }
         }
+        else if (VFXTest_IsNewFxNamed("WATER DRAGON"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_WaterDragonConfig *wdc = VFX_WaterDragon_GetLiveConfig();
+                VFX_WaterDragonPreset nextPreset = (VFX_WaterDragonPreset)(((int)wdc->preset + direction + VFX_WATER_DRAGON_PRESET_COUNT) % VFX_WATER_DRAGON_PRESET_COUNT);
+                VFX_WaterDragon_ApplyPreset(wdc, nextPreset);
+                VFXTest_RefreshInspectorParams(true);
+                TraceLog(LOG_INFO, "WATER DRAGON preset: %s (> next; < previous)", VFX_WaterDragonPreset_Name(wdc->preset));
+            }
+        }
+        else if (VFXTest_IsNewFxNamed("WATER SPLASH"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_WaterSplashConfig *wsc = VFX_WaterSplash_GetLiveConfig();
+                VFX_WaterSplashPreset nextPreset = (VFX_WaterSplashPreset)(((int)wsc->preset + direction + VFX_WATER_SPLASH_PRESET_COUNT) % VFX_WATER_SPLASH_PRESET_COUNT);
+                VFX_WaterSplash_ApplyPreset(wsc, nextPreset);
+                VFXTest_RefreshInspectorParams(true);
+                TraceLog(LOG_INFO, "WATER SPLASH preset: %s (> next; < previous)", VFX_WaterSplashPreset_Name(wsc->preset));
+            }
+        }
+        else if (VFXTest_IsNewFxNamed("WATER DROPLETS"))
+        {
+            int direction = IsKeyPressed(KEY_PERIOD) ? 1 : (IsKeyPressed(KEY_COMMA) ? -1 : 0);
+            if (direction != 0)
+            {
+                VFX_WaterDropletsConfig *wdc = VFX_WaterDroplets_GetLiveConfig();
+                VFX_WaterDropletsPreset nextPreset = (VFX_WaterDropletsPreset)(((int)wdc->preset + direction + VFX_WATER_DROPLETS_PRESET_COUNT) % VFX_WATER_DROPLETS_PRESET_COUNT);
+                VFX_WaterDroplets_ApplyPreset(wdc, nextPreset);
+                VFXTest_RefreshInspectorParams(true);
+                TraceLog(LOG_INFO, "WATER DROPLETS preset: %s (> next; < previous)", VFX_WaterDropletsPreset_Name(wdc->preset));
+            }
+        }
         else if (VFXTest_IsNewFxNamed("TSUNAMI SWE"))
         {
             if (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT))
@@ -4951,6 +5073,40 @@ void VFXTest_Draw3D(void)
         else if (VFXTest_IsNewFxNamed("VOLUMETRIC ARCANE NODE"))
         {
             if (VC_ArcaneNode_GetActiveCount() <= 0) VFXTest_ReplayArcaneNode(s_prefabStartPos);
+        }
+        else if (VFXTest_IsNewFxNamed("WATER SPLASH"))
+        {
+            static float s_waterSplashAutoTimer = 0.0f;
+            if (!VFX_WaterSplash_IsAnyActive()) {
+                s_waterSplashAutoTimer += dt;
+                if (s_waterSplashAutoTimer >= 0.40f) {
+                    s_waterSplashAutoTimer = 0.0f;
+                    VFX_WaterSplashConfig *wsc = VFX_WaterSplash_GetLiveConfig();
+                    VFX_ComposeWaterSplashOriented(s_prefabStartPos, (Vector3){1.0f, 0.0f, 0.15f}, wsc->surfaceNormal, wsc);
+                }
+            } else {
+                s_waterSplashAutoTimer = 0.0f;
+            }
+        }
+        else if (VFXTest_IsNewFxNamed("WATER DROPLETS"))
+        {
+            static float s_waterDropletsAutoTimer = 0.0f;
+            if (!VFX_WaterDroplets_IsAnyActive()) {
+                s_waterDropletsAutoTimer += dt;
+                if (s_waterDropletsAutoTimer >= 0.40f) {
+                    s_waterDropletsAutoTimer = 0.0f;
+                    VFX_WaterDropletsConfig *wdc = VFX_WaterDroplets_GetLiveConfig();
+                    Vector3 spawnPos = s_prefabStartPos;
+                    if (wdc->preset == VFX_WATER_DROPLETS_SLASH_WHIP ||
+                        wdc->preset == VFX_WATER_DROPLETS_DIRECTIONAL_SPRAY ||
+                        wdc->preset == VFX_WATER_DROPLETS_RICOCHET) {
+                        spawnPos.y += 0.95f;
+                    }
+                    VFX_ComposeWaterDropletsEx(spawnPos, wdc->direction, wdc->planeNormal, wdc);
+                }
+            } else {
+                s_waterDropletsAutoTimer = 0.0f;
+            }
         }
         else if (VFXTest_IsNewFxNamed("COLD AIRFLOW"))
         {
@@ -5435,6 +5591,7 @@ void VFXTest_DrawShadowPass(void)
     }
     VFX_FoliageSystem_DrawShadowPass();
     VC_GuidedLiquid_DrawShadowPass();
+    VC_WaterSplash_DrawShadowPass();
     VC_Tsunami_DrawShadowPass();
     VC_Crystal_DrawShadowPass();
     VC_IceCrystal_DrawShadowPass();
@@ -5586,6 +5743,14 @@ void VFXTest_SetRenderTarget(int newfxIndex, Vector3 spawnPos)
         }
         VFXTest_SetVolumeTrailPreset(selected);
         TraceLog(LOG_INFO, "VOLUME TRAIL capture: %s", VFX_VolumeTrailPreset_Name(selected));
+    }
+
+    if (VFXTest_IsNewFxNamed("GRANULAR FLOW")) {
+        VFX_GranularConfig *cfg = VFX_Granular_GetLiveConfig();
+        int preset = VFXTest_GuidedCaptureInt("WUXING_GRANULAR_PRESET", cfg->preset,
+                                               0, VFX_GRANULAR_PRESET_COUNT - 1);
+        VFX_Granular_ApplyPreset(cfg, (VFX_GranularPreset)preset);
+        TraceLog(LOG_INFO, "GRANULAR FLOW capture: %s", VFX_GranularPreset_Name(cfg->preset));
     }
 
     const char *gasShockwavePreset = getenv("WUXING_GAS_SHOCKWAVE_PRESET");

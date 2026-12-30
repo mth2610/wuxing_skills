@@ -220,8 +220,7 @@ static void Tvkp_SpawnAfterimage(Vector3 pos, float yawRad, unsigned char alpha,
 static void Tvkp_SpawnSnowDrift(Vector3 from, Vector3 to, int grains, float spread,
                                 float launchSpeed, float swirlSpeed, float life, bool ring)
 {
-    VFX_GranularSandConfig gcfg = VFX_GranularSand_DefaultConfig();
-    VFX_GranularSand_ApplyPreset(&gcfg, VFX_GRANULAR_PRESET_FROST_SNOW_FREE_DRIFT);
+    VFX_GranularConfig gcfg = VFX_Granular_FromPreset(VFX_GRANULAR_PRESET_FROST_SNOW_FREE_DRIFT);
     gcfg.grainCount        = grains;
     gcfg.spreadRadius      = spread;
     gcfg.bedRadius         = 0.0f;
@@ -244,7 +243,7 @@ static void Tvkp_SpawnSnowDrift(Vector3 from, Vector3 to, int grains, float spre
     gcfg.grainRadius       = 0.033f;
     gcfg.ringDistribution  = ring;
     gcfg.freeWindInfluence = 1.0f;
-    VFX_ComposeGranularSandEx(from, to, &gcfg);
+    VFX_ComposeGranularEx(from, to, &gcfg);
 }
 
 /* Cold vapor: katabatic frost mist around a beat where the sword qi touches

@@ -6,6 +6,8 @@
 #include "core/particles/particle_manager.h"
 #include "core/liquid/liquid_surface.h"
 #include "core/liquid/liquid_metaball3d.h"
+#include "core/liquid/liquid_mesh.h"
+#include "core/liquid/liquid_droplets.h"
 #include "core/motion/analytic_flow.h"
 #include "environment/env_shadow.h"
 #include "core/vfx_light.h"
@@ -94,6 +96,7 @@
 #include "common/vc_trail.inl"
 #include "common/vc_volume_trail.inl"
 #include "common/vc_debris_shards.inl"
+#include "common/vc_granular.inl"
 #include "common/vc_shield_shell.inl"
 #include "common/vc_gas_plume.inl"
 #include "common/vc_gas_vortex.inl"
@@ -293,10 +296,13 @@ void VFX_Compose_UpdateProducers(float dt)
     VC_StoneArmor_Update(dt);
     VC_StoneFormationZone_Update(dt);
     VC_EarthCrack_Update(dt);
-    VC_GranularSand_Update(dt);
+    VC_Granular_Update(dt);
     VC_SandFunnel_Update(dt);
     VC_GuidedLiquid_Update(dt);
     VC_WaterDragon_Update(dt);
+    VC_WaterSplash_Update(dt);
+    VC_WaterDroplets_Update(dt);
+    LiquidDroplets_Update(dt);
     VC_Tsunami_Update(dt);
     VC_FreezePatch_Update(dt);
     VC_SurfaceFreeze_Update(dt);
@@ -393,10 +399,14 @@ void VFX_Compose_Draw3D(Camera3D cam)
     VC_StoneArmor_Draw3D(cam);
     VC_StoneFormationZone_Draw3D(cam);
     VC_EarthCrack_Draw3D(cam);
-    VC_GranularSand_Draw3D(cam);
     VC_SandFunnel_Draw3D(cam);
     VC_GuidedLiquid_Draw3D(cam);
     VC_WaterDragon_Draw3D(cam);
+    VC_WaterSplash_Draw3D(cam);
+    VC_WaterDroplets_Draw3D(cam);
+    if (VFXModel_HasLiquidInstances()) {
+        SceneTargets_RequestSceneSnapshot();
+    }
     if (VFX_Tsunami_IsAnyActive()) {
         SceneTargets_RequestDepth();
         SceneTargets_RequestSceneSnapshot();
@@ -454,11 +464,16 @@ bool VFX_Compose_HasPreparedRefraction(void)
     return VC_VolumetricEnergyBurst_HasPrepared() ||
            VC_RaymarchShockwave_HasPrepared() ||
            VC_VolumetricQiTransfer_HasPrepared() ||
-           VC_ArcaneNode_HasPrepared();
+           VC_ArcaneNode_HasPrepared() ||
+           LiquidDroplets_HasActive();
 }
 
 void VFX_Compose_DrawRefraction(Camera3D cam)
 {
+    VFXModel_DrawRefraction();
+    VC_GuidedLiquid_DrawRefraction(cam);
+    VC_WaterDragon_DrawRefraction(cam);
+    VC_WaterSplash_DrawRefraction(cam);
     if (VFX_Tsunami_IsAnyActive()) VC_Tsunami_Draw3D(cam);
     VC_SurfaceFreeze_DrawRefraction(cam);
     VC_SurfaceBurn_DrawRefraction(cam);
@@ -471,6 +486,7 @@ void VFX_Compose_DrawRefraction(Camera3D cam)
     VC_FrostEcho_DrawRefraction(cam);
     VC_IceSwordArray_DrawRefraction(cam);
     VC_Slash_DrawRefraction(cam);
+    LiquidDroplets_Draw(cam);
 }
 
 void VFX_Compose_UnloadRefraction(void)

@@ -235,8 +235,7 @@ static VFX_ColdAirflowConfig ColdAir(VFX_ColdAirflowPreset preset, Vector3 sourc
 static void GranularSnowCurtain(Vector3 center, Vector3 to, float radius,
                                 float speed, float swirl, float life, int count)
 {
-    VFX_GranularSandConfig g = VFX_GranularSand_DefaultConfig();
-    VFX_GranularSand_ApplyPreset(&g, VFX_GRANULAR_PRESET_FROST_SNOW_FREE_DRIFT);
+    VFX_GranularConfig g = VFX_Granular_FromPreset(VFX_GRANULAR_PRESET_FROST_SNOW_FREE_DRIFT);
     g.materialId = GRANULAR_MAT_SNOW_POWDER;
     g.secondaryMaterialId = GRANULAR_MAT_SNOW_POWDER;
     g.secondaryRatio = 0.0f;
@@ -253,7 +252,7 @@ static void GranularSnowCurtain(Vector3 center, Vector3 to, float radius,
     g.launchSpeed = speed;
     g.swirlSpeed = swirl;
     g.lifetime = life;
-    VFX_ComposeGranularSandEx(center, to, &g);
+    VFX_ComposeGranularEx(center, to, &g);
 }
 
 static void Powder(Vector3 p, Vector3 axis, VFX_ImpactDustShape shape, float scale)

@@ -93,6 +93,23 @@ void MapManager_SetWaterInteractor(Vector3 position, Vector3 velocity, float rad
 // Adds an expanding circular ripple impulse (e.g. footstep, landing, jump splash) to the active map.
 void MapManager_AddWaterRipple(Vector3 position, float radius, float intensity);
 
+// Schedules a physical Mexican-hat wavelet impulse into the active map's water surfaces.
+void MapManager_AddWaterImpulse(Vector3 position, float radius, float ringRadius,
+                                float velocity, float height, float foam, float delaySec);
+
+// Schedules a 5-pulse Worthington impact sequence (cavity, rim ring, rebound, outer crest, trough).
+void MapManager_AddWaterImpact(Vector3 position, float radius, float power);
+
+// Schedules a progressive swept cutting trench + delayed rebound along a straight or curved 3D slash path.
+void MapManager_AddWaterSlashWake(Vector3 startPos, Vector3 forward, float length,
+                                  float turnRad, float duration, float power);
+
+// Schedules a 3-point V-wake impulse (central depression + paired lateral crests) for wading/gliding.
+void MapManager_AddWaterWake(Vector3 position, Vector3 velocity, float power);
+
+// Registers a transient soft contact shadow spot on map water surfaces (e.g. hovering water dragon).
+void MapManager_SetWaterShadowSpot(int slot, Vector3 worldPos, float radius, float opacity);
+
 int MapManager_GetCount(void);
 const char* MapManager_GetName(int index);
 int MapManager_GetActiveIndex(void);

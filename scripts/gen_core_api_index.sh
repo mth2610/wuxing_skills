@@ -12,12 +12,15 @@ cd "$(dirname "$0")/.."
 # only the signature index for those symbols is included here.
 HEADERS=(
   core/resource_manager.h core/vfx_surface_registry.h core/tuning.h
+  core/granular/granular_sim.h
   core/liquid/liquid_motion.h
   core/liquid/liquid_external_field.h
   core/liquid/liquid_body_recipe.h
   core/liquid/liquid_impact.h
   core/liquid/liquid_surface.h
   core/liquid/liquid_swe.h
+  core/liquid/liquid_mesh.h
+  core/liquid/liquid_droplets.h
   core/liquid/liquid_orb.h
   core/liquid/liquid_medium.h
   core/liquid/liquid_ballistic.h
@@ -45,7 +48,7 @@ HEADERS=(
 )
 
 protos() {
-  if [[ "$1" = core/wind/wind_system.h || "$1" = core/liquid/liquid_swe.h || "$1" = core/liquid/liquid_surface.h ]]; then
+  if [[ "$1" = core/wind/wind_system.h || "$1" = core/liquid/liquid_swe.h || "$1" = core/liquid/liquid_surface.h || "$1" = core/liquid/liquid_mesh.h || "$1" = core/liquid/liquid_droplets.h ]]; then
     perl -0777 -pe 's{/\*.*?\*/}{}gs; s{//[^\n]*}{}g; s{^[ \t]*#[^\n]*}{}mg; s/extern\s+"C"\s*\{//g; s/^\s*\}\s*$//mg; 1 while s/\{[^{}]*\}//gs; s/\bstatic\s+inline\b[^;()]*\([^()]*\)//gs;' "$1"
   else
     perl -0777 -pe 's{/\*.*?\*/}{}gs; s{//[^\n]*}{}g; s{^[ \t]*#[^\n]*}{}mg; 1 while s/\{[^{}]*\}//gs; s/\bstatic\s+inline\b[^;()]*\([^()]*\)//gs;' "$1"
@@ -74,7 +77,9 @@ cat <<'PREAMBLE'
 - **A system's `*_Init`/`*_Update`/`*_Draw`/`*_Unload` are the engine-loop lifecycle** — skill code does not call them; it calls the spawn/add entry points only. Exceptions are called out below.
 - **Trails:** `SpawnTrailEntity` returns an id. `TRAIL_TYPE_PROJECTILE` self-terminates; manually-driven trails use `KillTrail` when their lifecycle ends. Curved lightning uses `LightningStroke_SpawnPath` so it retains the stroke shader's continuous field and HDR profile.
 - **`VFXLight_Spawn` requires a `VFXPriority`** — a full pool evicts the lowest priority. Use `VFX_PRIORITY_HIGH_ULTIMATE` for casts that must not drop.
-- **Water** uses `LiquidSurface_ProfileDesc(LIQUID_MOTION_WATER)` for SSF and `LiquidSWE_DefaultDesc()` for SWE. Override body, crest and foam together. `LiquidSWESample.columnMetres` is local thickness before view-angle correction in `core/shaders/common/liquid_water.glsl`.
+- **Granular Flow** supports a local secondary effect with `VFX_GranularConfig flow = VFX_Granular_Make(VFX_GRANULAR_JET, GRANULAR_MAT_ICE_SHARD, 96);` and `int handle = VFX_ComposeGranularEx(hand, target, &flow);`. Set `flow.inheritedVelocity` in m/s before casting to inherit motion. For an authored mix start with `VFX_Granular_FromPreset(...)`. A nonzero seed reproduces birth samples. The tester owns the live config.
+- **Granular lifetime** returns 0 on rejection, a positive handle for a ground simulation or -1 for airborne tracers. Stop a ground cast with `VFX_KillGranular(handle)`. Dust and free tracers expire naturally. Up to 32 ground casts share the available grain budget, the first active cluster's receiver plane, physical contacts and four spatial waves. `localOnly` suppresses publication to Motion. Use `airborneFree` for wind-driven particles without ground contacts. For custom emitter schedules use `EmissionSink_Granular` and flush its batch.
+- **Water** uses `LiquidSurface_ProfileDesc(LIQUID_MOTION_WATER)` for SSF, `LiquidSWE_DefaultDesc()` for SWE, `LiquidMesh_*` for sculpted refractive 3D tubes/strokes/jets/torn splash crowns (drawn inside `VFX_Compose_DrawRefraction`), and `LiquidDroplets_*` for zero-allocation ballistic refracting water beads/mist/glints (auto-rippling map water on impact). Override body, crest and foam together. `LiquidSWESample.columnMetres` is local thickness before view-angle correction in `core/shaders/common/liquid_water.glsl`.
 - **Metaballs:** call `MetaballFX_RegisterBlob` every frame per blob (1-frame lifetime); never call `MetaballFX_Prepare`, `MetaballFX_Composite`, or `MetaballFX_DrawRegistered` from skill code.
 - **ScreenDistort:** skills only call `ScreenDistort_Add` (auto-expires after `lifetime`); the rest is engine lifecycle.
 - **VFX rendering:** manager batches enter `VFXRender_BeginPass(BODY/EMISSION)` once per frame-wide pass. Standalone particle/ribbon/mesh draws use `VFXRender_BeginAppearance` or `VFXRender_BeginDraw`; the scope owns target, blend, depth-write and mandatory flushes. Never call `ScreenDistort_BeginVFX*` or hand-roll blend/depth state in feature code.

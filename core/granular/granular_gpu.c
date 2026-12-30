@@ -21,7 +21,7 @@ typedef struct {
     float px, py, pz, radius;
     float vx, vy, vz, life;
     float seed, materialId, contactAO, flags;
-    float shearWork, pad0, pad1, pad2;
+    float shearWork, rotPhase, angularSpeed, aspect;
 } GranularGpuGrain;
 
 typedef struct {
@@ -51,7 +51,20 @@ static Shader s_renderShader = {0};
 static Shader s_shadowShader = {0};
 static bool s_available = false;
 static bool s_initAttempted = false;
-static int s_grainCount = 0;
+// Each upload owns one or more contiguous spans. Only the first slot in
+// each span holds metadata. Reuse holes in place to preserve Motion body
+// indices without readback, GPU copies or a scan of all grains per step.
+typedef struct {
+    int count, owner, vertices;
+    float life, cellSize;
+} GranularGpuSpan;
+static GranularGpuSpan s_spans[GRANULAR_GPU_MAX_GRAINS];
+static int s_grainCount = 0; // dispatch high water mark, includes holes
+static int s_occupied = 0;
+static int s_grainVertices = 0;
+static int s_bedVertices = 0;
+static unsigned char s_sceneHeader[offsetof(MotionGpuScene, fields)];
+static bool s_sceneHeaderValid = false;
 static int s_bedCount = 0;
 static int s_gridStamp = 1;
 static bool s_gridReady=false;
@@ -59,7 +72,6 @@ static float s_cellSize = 0.06f;
 static Vector3 s_receiverPoint = {0.0f, 0.0f, 0.0f};
 static Vector3 s_receiverNormal = {0.0f, 1.0f, 0.0f};
 static GranularMaterialProfile s_activeMat = {0};
-static float s_maxLifeRemaining = 0.0f;
 
 static Vector3 s_impulseCenter = {0};
 static float s_impulseRadius = 0.0f;
@@ -91,11 +103,11 @@ static struct {
     int funnelBaseRadius, funnelTopRadius;
     int funnelHeight, funnelSwirlSpeed, funnelUpdraftSpeed;
     int funnelSwayAmp, funnelImplosion;
-    int waveCount;
+    int waveCount, waveTimeOffset;
 } s_compUni;
 
 static struct {
-    int view, projection, lightVP, aspectRatio, time, maxDrawDist;
+    int view, projection, lightVP, time, maxDrawDist;
     int baseColor, shadowColor, highlightColor;
     int glintIntensity, glintSharpness, lightDir, camPos;
     int shadowMap, shadowEnabled, shadowTexel;
@@ -223,10 +235,11 @@ bool GranularGpu_Init(void)
     s_compUni.funnelImplosion    = rlGetLocationUniform(s_program, "u_funnelImplosion");
     s_compUni.waveCount          = rlGetLocationUniform(s_program, "u_waveCount");
 
+    s_compUni.waveTimeOffset     = rlGetLocationUniform(s_program, "u_waveTimeOffset");
+
     s_drawUni.view           = GetShaderLocation(s_renderShader, "u_view");
     s_drawUni.projection     = GetShaderLocation(s_renderShader, "u_projection");
     s_drawUni.lightVP        = GetShaderLocation(s_renderShader, "u_lightVP");
-    s_drawUni.aspectRatio    = GetShaderLocation(s_renderShader, "u_aspectRatio");
     s_drawUni.time           = GetShaderLocation(s_renderShader, "u_time");
     s_drawUni.maxDrawDist    = GetShaderLocation(s_renderShader, "u_maxDrawDist");
     s_drawUni.baseColor      = GetShaderLocation(s_renderShader, "u_baseColor");
@@ -268,6 +281,7 @@ void GranularGpu_Unload(void)
     s_stateA = s_stateB = s_heads = s_next = s_waveSsbo = s_motionSceneSsbo = s_motionBodySsbo = s_bedSsbo = s_program = s_vbo = s_vao = 0;
     s_available = false;
     s_gridReady=false;
+    s_sceneHeaderValid=false;
     s_initAttempted = false;
     s_grainCount = 0;
     s_bedCount = 0;
@@ -276,9 +290,9 @@ void GranularGpu_Unload(void)
 }
 
 bool GranularGpu_IsAvailable(void) { return s_available; }
-int GranularGpu_GetGrainCount(void) { return s_grainCount; }
+int GranularGpu_GetGrainCount(void) { return s_occupied; }
 void GranularGpu_Clear(void) {
-    s_grainCount=0; s_maxLifeRemaining=0; s_waveCount=0;
+    s_grainCount=s_occupied=s_grainVertices=0; s_waveCount=0;
     s_elapsedTime=0.0f; s_lastStepDt=1.0f/60.0f;
     s_impulseRadius=0; s_funnelActive=0; s_funnelHasPrevBase=false;
     s_funnelSpinDown=s_funnelSpinDownTimer=s_funnelImplosion=0;
@@ -286,10 +300,8 @@ void GranularGpu_Clear(void) {
 }
 
 static MotionGpuBody GranularGpu_PackBodyForGrain(const GranularGrainState *g,
-                                                  const GranularMaterialProfile *fallbackMat)
+                                                  const GranularMaterialProfile *gm)
 {
-    const GranularMaterialProfile *gm = GranularSim_GetMaterialProfile((GranularMaterialId)g->materialId);
-    if (!gm) gm = fallbackMat;
     float massKg = (gm && gm->referenceMassKg > 1e-5f) ? gm->referenceMassKg : 0.012f;
     float r = g->radius > 0.005f ? g->radius : 0.02f;
     bool isLamina = gm && (gm->morphology == GRANULAR_MORPH_PLANAR_LAMINA ||
@@ -313,6 +325,96 @@ static MotionGpuBody GranularGpu_PackBodyForGrain(const GranularGrainState *g,
                                          bodyProf.windSusceptibility, recvMask);
 }
 
+// Must match the template prefixes in granular_grain.vs and granular_shadow.vs.
+// Mixed batches keep the maximum prefix, preserving the shader's per-grain cull.
+static int GranularGpu_VertexCount(unsigned int materialId)
+{
+    switch (materialId) {
+        case GRANULAR_MAT_DESERT_SAND:
+        case GRANULAR_MAT_GOLD_IRON_SAND:
+        case GRANULAR_MAT_VOLCANIC_ASH:
+        case GRANULAR_MAT_SNOW_POWDER: return 6;
+        case GRANULAR_MAT_ICE_SHARD:
+        case GRANULAR_MAT_CRYSTAL_SHARD: return 36;
+        default: return 24;
+    }
+}
+
+static void GranularGpu_AgeSpans(float subDt, int removeOwner)
+{
+    int end = 0, occupied = 0, vertices = 0;
+    float cellSize = 0.04f;
+    for (int i = 0; i < s_grainCount; i += s_spans[i].count) {
+        GranularGpuSpan *span = &s_spans[i];
+        if (span->life <= 0.0f) continue;
+        if (removeOwner && span->owner == removeOwner) {
+            // Cancel before the next draw. Only state A is read at frame
+            // boundaries and phase 1 overwrites the entire destination.
+            unsigned int bytes = (unsigned int)(sizeof(*s_uploadBuf) * span->count);
+            memset(s_uploadBuf, 0, bytes);
+            rlUpdateShaderBuffer(s_stateA, s_uploadBuf, bytes, (unsigned int)(sizeof(*s_uploadBuf) * i));
+            span->life = 0.0f;
+            continue;
+        }
+        // Mirror both GPU decrements, including float rounding at expiry.
+        span->life = (span->life - subDt) - subDt;
+        if (span->life <= 0.0f) continue;
+        if (i > end) s_spans[end] = (GranularGpuSpan){ .count = i - end };
+        end = i + span->count;
+        occupied += span->count;
+        if (span->vertices > vertices) vertices = span->vertices;
+        cellSize = fmaxf(cellSize, span->cellSize);
+    }
+    s_grainCount = end;
+    s_occupied = occupied;
+    s_grainVertices = vertices;
+    s_cellSize = cellSize;
+}
+
+void GranularGpu_RemoveOwner(int owner)
+{
+    if (s_available && owner != 0) GranularGpu_AgeSpans(0.0f, owner);
+}
+
+static void GranularGpu_Insert(const GranularGrainState *grains, int count, float cellSize)
+{
+    int first = s_occupied == s_grainCount ? s_grainCount : 0;
+    while (count > 0) {
+        while (first < s_grainCount && s_spans[first].life > 0.0f) first += s_spans[first].count;
+        int space = first < s_grainCount ? s_spans[first].count : GRANULAR_GPU_MAX_GRAINS - first;
+        int n = count < space ? count : space;
+        GranularGpuSpan span = { .count = n, .owner = grains[0].owner, .cellSize = fmaxf(cellSize, 0.04f) };
+        for (int i = 0; i < n; i++) {
+            const GranularGrainState *g = &grains[i];
+            span.life = fmaxf(span.life, g->lifetime);
+            span.cellSize = fmaxf(span.cellSize, g->radius * 2.3f);
+            int vertices = GranularGpu_VertexCount(g->materialId);
+            if (vertices > span.vertices) span.vertices = vertices;
+            const GranularMaterialProfile *profile = GranularSim_GetMaterialProfile((GranularMaterialId)g->materialId);
+            s_uploadBuf[i] = (GranularGpuGrain){
+                g->position.x, g->position.y, g->position.z, g->radius,
+                g->velocity.x, g->velocity.y, g->velocity.z, g->lifetime,
+                g->seed, (float)g->materialId, g->contactAO, (float)g->flags,
+                0.0f, g->seed * 6.2831853f, 2.0f + g->seed * 3.0f, profile->grainAspect
+            };
+            s_bodyUploadBuf[i] = GranularGpu_PackBodyForGrain(g, profile);
+        }
+        rlUpdateShaderBuffer(s_stateA, s_uploadBuf, (unsigned int)(sizeof(*s_uploadBuf) * n),
+                             (unsigned int)(sizeof(*s_uploadBuf) * first));
+        rlUpdateShaderBuffer(s_motionBodySsbo, s_bodyUploadBuf, (unsigned int)(sizeof(*s_bodyUploadBuf) * n),
+                             (unsigned int)(sizeof(*s_bodyUploadBuf) * first));
+        s_spans[first] = span;
+        if (first == s_grainCount) s_grainCount += n;
+        else if (space > n) s_spans[first + n] = (GranularGpuSpan){ .count = space - n };
+        s_occupied += n;
+        if (span.vertices > s_grainVertices) s_grainVertices = span.vertices;
+        s_cellSize = fmaxf(s_cellSize, span.cellSize);
+        first += n;
+        grains += n;
+        count -= n;
+    }
+}
+
 void GranularGpu_UploadGrains(const GranularGrainState *grains, int count,
                               Vector3 receiverPoint, Vector3 receiverNormal,
                               float cellSize, const GranularMaterialProfile *mat)
@@ -322,39 +424,13 @@ void GranularGpu_UploadGrains(const GranularGrainState *grains, int count,
     if (!Granular_IsFiniteVec(receiverPoint) || !isfinite(cellSize)) return;
     for (int i=0;i<count;i++) if (!Granular_IsValidGrain(&grains[i])) return;
 
-    float maxLife = 0.0f;
-    for (int i = 0; i < count; i++) {
-        if (grains[i].lifetime > maxLife) maxLife = grains[i].lifetime;
-        s_uploadBuf[i] = (GranularGpuGrain){
-            .px = grains[i].position.x,
-            .py = grains[i].position.y,
-            .pz = grains[i].position.z,
-            .radius = grains[i].radius,
-            .vx = grains[i].velocity.x,
-            .vy = grains[i].velocity.y,
-            .vz = grains[i].velocity.z,
-            .life = grains[i].lifetime,
-            .seed = grains[i].seed,
-            .materialId = (float)grains[i].materialId,
-            .contactAO = grains[i].contactAO,
-            .flags = (float)grains[i].flags,
-            .shearWork = 0.0f,
-            .pad0 = grains[i].seed * 6.2831853f, .pad1 = 2.0f + grains[i].seed * 3.0f, .pad2 = 0.0f
-        };
-        s_bodyUploadBuf[i] = GranularGpu_PackBodyForGrain(&grains[i], mat);
-    }
-
-    s_grainCount = count;
-    s_maxLifeRemaining = maxLife;
+    s_grainCount = s_occupied = s_grainVertices = 0;
     s_receiverPoint = receiverPoint;
     s_receiverNormal = isfinite(Vector3LengthSqr(receiverNormal)) && Vector3LengthSqr(receiverNormal) > 1e-5f
         ? Vector3Normalize(receiverNormal) : (Vector3){0.0f, 1.0f, 0.0f};
-    s_cellSize = fmaxf(cellSize, 0.04f);
-    for (int i=0;i<count;i++) s_cellSize=fmaxf(s_cellSize,grains[i].radius*2.3f);
+    s_cellSize = 0.04f;
     if (mat) s_activeMat = *mat;
-
-    rlUpdateShaderBuffer(s_stateA, s_uploadBuf, (unsigned int)(sizeof(GranularGpuGrain) * count), 0);
-    rlUpdateShaderBuffer(s_motionBodySsbo, s_bodyUploadBuf, (unsigned int)(sizeof(MotionGpuBody) * count), 0);
+    GranularGpu_Insert(grains, count, cellSize);
     if (!s_gridReady) GranularGpu_ClearGrid();
 }
 
@@ -366,50 +442,17 @@ int GranularGpu_AppendGrains(const GranularGrainState *grains, int count,
     const int quality=GfxQuality_Get();
     int cap = quality <= GFX_LOW ? 1024 : (quality >= GFX_HIGH ? GRANULAR_GPU_MAX_GRAINS : 2048);
     if (!Granular_IsFiniteVec(receiverPoint) || !isfinite(cellSize)) return 0;
-    int available=cap-s_grainCount;
-    if(available<=0) return 0;
-    int checkN=count<available?count:available;
-    for (int i=0;i<checkN;i++) if (!Granular_IsValidGrain(&grains[i])) return 0;
-    if (s_grainCount <= 0) {
-        int spawnN = count > cap ? cap : count;
+    int available=cap-s_occupied;
+    if (available <= 0) return 0;
+    if (count > available) count = available;
+    for (int i=0;i<count;i++) if (!Granular_IsValidGrain(&grains[i])) return 0;
+    if (s_occupied <= 0) {
         const GranularMaterialProfile *mat = GranularSim_GetMaterialProfile((GranularMaterialId)grains[0].materialId);
-        GranularGpu_UploadGrains(grains, spawnN, receiverPoint, receiverNormal, cellSize, mat);
-        return spawnN;
+        GranularGpu_UploadGrains(grains, count, receiverPoint, receiverNormal, cellSize, mat);
+    } else {
+        GranularGpu_Insert(grains, count, cellSize);
     }
-
-    int avail = cap - s_grainCount;
-    if (avail <= 0) return 0;
-    int addN = count > avail ? avail : count;
-
-    for (int i = 0; i < addN; i++) {
-        if (grains[i].lifetime > s_maxLifeRemaining) s_maxLifeRemaining = grains[i].lifetime;
-        s_uploadBuf[i] = (GranularGpuGrain){
-            .px = grains[i].position.x,
-            .py = grains[i].position.y,
-            .pz = grains[i].position.z,
-            .radius = grains[i].radius,
-            .vx = grains[i].velocity.x,
-            .vy = grains[i].velocity.y,
-            .vz = grains[i].velocity.z,
-            .life = grains[i].lifetime,
-            .seed = grains[i].seed,
-            .materialId = (float)grains[i].materialId,
-            .contactAO = grains[i].contactAO,
-            .flags = (float)grains[i].flags,
-            .shearWork = 0.0f,
-            .pad0 = grains[i].seed * 6.2831853f, .pad1 = 2.0f + grains[i].seed * 3.0f, .pad2 = 0.0f
-        };
-        s_bodyUploadBuf[i] = GranularGpu_PackBodyForGrain(&grains[i], &s_activeMat);
-    }
-
-    unsigned int byteOff = (unsigned int)(sizeof(GranularGpuGrain) * s_grainCount);
-    unsigned int bodyOff = (unsigned int)(sizeof(MotionGpuBody) * s_grainCount);
-    rlUpdateShaderBuffer(s_stateA, s_uploadBuf, (unsigned int)(sizeof(GranularGpuGrain) * addN), byteOff);
-    rlUpdateShaderBuffer(s_motionBodySsbo, s_bodyUploadBuf, (unsigned int)(sizeof(MotionGpuBody) * addN), bodyOff);
-    s_grainCount += addN;
-    if (cellSize > s_cellSize) s_cellSize = cellSize;
-    for (int i=0;i<addN;i++) s_cellSize=fmaxf(s_cellSize,grains[i].radius*2.3f);
-    return addN;
+    return count;
 }
 
 void GranularGpu_SetWaves(const GranularWaveDesc *waves, int waveCount)
@@ -503,7 +546,6 @@ void GranularGpu_Update(float dt)
     dt=Granular_StepTime(dt);
     if (!s_available || dt<=0.0f) return;
     s_lastStepDt=dt;
-    s_maxLifeRemaining=fmaxf(0.0f,s_maxLifeRemaining-dt);
 
     if (s_funnelSpinDownTimer > 0.0f) {
         s_funnelSpinDownTimer -= dt;
@@ -519,7 +561,6 @@ void GranularGpu_Update(float dt)
 
     float startTime=s_elapsedTime;
     s_elapsedTime += dt;
-    if (s_maxLifeRemaining<=0.0f) s_grainCount=0;
     if (s_grainCount<=0) {s_impulseRadius=0.0f; return;}
     float subDt = dt * 0.5f;
     unsigned int groups = (unsigned int)((s_grainCount + 255) / 256);
@@ -528,7 +569,16 @@ void GranularGpu_Update(float dt)
     MotionFields_PackGpu(&s_motionScene);
     unsigned int sceneBytes = (unsigned int)(offsetof(MotionGpuScene, fields) +
                                              (s_motionScene.meta[0] > MOTION_GPU_MAX_FIELDS ? MOTION_GPU_MAX_FIELDS : s_motionScene.meta[0]) * sizeof(MotionGpuField));
-    rlUpdateShaderBuffer(s_motionSceneSsbo, &s_motionScene, sceneBytes, 0);
+    // Empty registries often keep identical zone wind for many frames.
+    if (sceneBytes > sizeof(s_sceneHeader) || !s_sceneHeaderValid ||
+        memcmp(s_sceneHeader, &s_motionScene, sizeof(s_sceneHeader)) != 0) {
+        rlUpdateShaderBuffer(s_motionSceneSsbo, &s_motionScene, sceneBytes, 0);
+        memcpy(s_sceneHeader, &s_motionScene, sizeof(s_sceneHeader));
+        s_sceneHeaderValid = true;
+    }
+    if (s_waveCount > 0) {
+        rlUpdateShaderBuffer(s_waveSsbo, s_waveUpload, (unsigned int)(sizeof(GranularGpuWave) * s_waveCount), 0);
+    }
 
     if (!s_gridReady || s_gridStamp > GRANULAR_STAMP_WRAP) GranularGpu_ClearGrid();
 
@@ -582,8 +632,9 @@ void GranularGpu_Update(float dt)
         /* Apply one-shot impulse on substep 0 only so it is never double-integrated. */
         float subImpRadius = (sub == 0) ? s_impulseRadius : 0.0f;
         rlSetUniform(s_compUni.impulseRadius, &subImpRadius, RL_SHADER_UNIFORM_FLOAT, 1);
-        if (s_waveCount>0) {
-            rlUpdateShaderBuffer(s_waveSsbo,s_waveUpload,(unsigned int)(sizeof(GranularGpuWave)*s_waveCount),0);
+        if (s_waveCount > 0) {
+            float waveOffset = (float)sub * subDt;
+            rlSetUniform(s_compUni.waveTimeOffset, &waveOffset, RL_SHADER_UNIFORM_FLOAT, 1);
         }
         // Phase 1: integrate + insert into grid
         s_gridStamp++;
@@ -612,6 +663,9 @@ void GranularGpu_Update(float dt)
     }
 
     rlDisableShader();
+    // A grain expiring during substep 2 can still collide in substep 1.
+    // Retire its span and shrink the broad phase only after both dispatches.
+    GranularGpu_AgeSpans(subDt, 0);
     s_impulseRadius = 0.0f;
 }
 
@@ -645,7 +699,6 @@ void GranularGpu_DrawBody(Camera3D camera, const GranularMaterialProfile *mat)
     if (s_drawUni.view >= 0) SetShaderValueMatrix(s_renderShader, s_drawUni.view, view);
     if (s_drawUni.projection >= 0) SetShaderValueMatrix(s_renderShader, s_drawUni.projection, projection);
     if (s_drawUni.lightVP >= 0) SetShaderValueMatrix(s_renderShader, s_drawUni.lightVP, lightVP);
-    if (s_drawUni.aspectRatio >= 0) SetShaderValue(s_renderShader, s_drawUni.aspectRatio, &m->grainAspect, SHADER_UNIFORM_FLOAT);
     if (s_drawUni.time >= 0) SetShaderValue(s_renderShader, s_drawUni.time, &s_elapsedTime, SHADER_UNIFORM_FLOAT);
     if (s_drawUni.baseColor >= 0) SetShaderValue(s_renderShader, s_drawUni.baseColor, baseCol, SHADER_UNIFORM_VEC3);
     if (s_drawUni.shadowColor >= 0) SetShaderValue(s_renderShader, s_drawUni.shadowColor, shadCol, SHADER_UNIFORM_VEC3);
@@ -666,13 +719,13 @@ void GranularGpu_DrawBody(Camera3D camera, const GranularMaterialProfile *mat)
         float noCull = 0.0f;
         if (s_drawUni.maxDrawDist >= 0) SetShaderValue(s_renderShader, s_drawUni.maxDrawDist, &noCull, SHADER_UNIFORM_FLOAT);
         rlBindShaderBuffer(s_stateA, 0);
-        rlDrawVertexArrayInstanced(0, 36, s_grainCount);
+        rlDrawVertexArrayInstanced(0, s_grainVertices, s_grainCount);
     }
     if (s_bedCount > 0 && s_bedSsbo > 0) {
         float bedCull = 30.0f;
         if (s_drawUni.maxDrawDist >= 0) SetShaderValue(s_renderShader, s_drawUni.maxDrawDist, &bedCull, SHADER_UNIFORM_FLOAT);
         rlBindShaderBuffer(s_bedSsbo, 0);
-        rlDrawVertexArrayInstanced(0, 36, s_bedCount);
+        rlDrawVertexArrayInstanced(0, s_bedVertices, s_bedCount);
     }
     rlDisableVertexArray();
     rlDisableShader();
@@ -692,13 +745,17 @@ void GranularGpu_UploadBed(const GranularGrainState *grains, int count)
     }
 
     static GranularGpuGrain s_bedUpload[GRANULAR_MAP_BED_MAX];
+    s_bedVertices = 0;
     for (int i = 0; i < count; i++) {
         const GranularGrainState *g = &grains[i];
+        int vertices = GranularGpu_VertexCount(g->materialId);
+        if (vertices > s_bedVertices) s_bedVertices = vertices;
         s_bedUpload[i] = (GranularGpuGrain){
             g->position.x, g->position.y, g->position.z, g->radius,
             0.0f, 0.0f, 0.0f, g->lifetime,
             g->seed, (float)g->materialId, 0.25f, 1.0f,
-            0.0f, g->seed * 6.2831853f, 0.0f, 0.0f
+            0.0f, g->seed * 6.2831853f, 0.0f,
+            GranularSim_GetMaterialProfile((GranularMaterialId)g->materialId)->grainAspect
         };
     }
     rlUpdateShaderBuffer(s_bedSsbo, s_bedUpload, (unsigned int)(sizeof(GranularGpuGrain) * count), 0);
@@ -727,7 +784,10 @@ void GranularGpu_DrawShadowPass(void)
 {
     if (!s_available || !EnvShadow_IsEnabled() || GfxQuality_Get() < GFX_MED) return;
     if (s_shadowShader.id == 0 || s_shadowShader.id == rlGetShaderIdDefault()) return;
-    if (s_grainCount <= 0 && s_bedCount <= 0) return;
+    // Fine continuum grains already return before projection in the shadow VS.
+    bool dynamicShadow = s_grainCount > 0 && s_grainVertices > 6;
+    bool bedShadow = s_bedCount > 0 && s_bedSsbo > 0 && s_bedVertices > 6;
+    if (!dynamicShadow && !bedShadow) return;
 
     Matrix lightVP = EnvShadow_GetLightVP();
     Vector3 focus = EnvShadow_GetFocus();
@@ -738,17 +798,17 @@ void GranularGpu_DrawShadowPass(void)
 
     rlEnableShader(s_shadowShader.id);
     rlEnableVertexArray(s_vao);
-    if (s_grainCount > 0) {
+    if (dynamicShadow) {
         float noCull = 0.0f;
         if (s_shadowUni.maxDrawDist >= 0) SetShaderValue(s_shadowShader, s_shadowUni.maxDrawDist, &noCull, SHADER_UNIFORM_FLOAT);
         rlBindShaderBuffer(s_stateA, 0);
-        rlDrawVertexArrayInstanced(0, 36, s_grainCount);
+        rlDrawVertexArrayInstanced(0, s_grainVertices, s_grainCount);
     }
-    if (s_bedCount > 0 && s_bedSsbo > 0) {
+    if (bedShadow) {
         float bedShadowCull = 20.0f;
         if (s_shadowUni.maxDrawDist >= 0) SetShaderValue(s_shadowShader, s_shadowUni.maxDrawDist, &bedShadowCull, SHADER_UNIFORM_FLOAT);
         rlBindShaderBuffer(s_bedSsbo, 0);
-        rlDrawVertexArrayInstanced(0, 36, s_bedCount);
+        rlDrawVertexArrayInstanced(0, s_bedVertices, s_bedCount);
     }
     rlDisableVertexArray();
     rlDisableShader();

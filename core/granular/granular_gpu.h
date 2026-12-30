@@ -30,7 +30,10 @@ void GranularGpu_DrawShadowPass(void);
 void GranularGpu_UploadBed(const GranularGrainState *grains, int count);
 void GranularGpu_HideBedIndices(const int *indices, int count);
 void GranularGpu_ClearBed(void);
+/* Occupied slots, excluding cancelled and fully expired upload spans.
+ * One owner per upload/append batch. Owner zero is unmanaged. */
 int  GranularGpu_GetGrainCount(void);
+void GranularGpu_RemoveOwner(int owner);
 void GranularGpu_Clear(void);
 
 #endif // CORE_GRANULAR_GPU_H

@@ -7,6 +7,8 @@
 #include "core/liquid/liquid_surface.h"
 #include "core/liquid/liquid_metaball3d.h"
 #include "core/liquid/liquid_flow.h"
+#include "core/liquid/liquid_mesh.h"
+#include "core/liquid/liquid_droplets.h"
 #include "core/metaball_fx.h"
 #include "core/particles/particle_manager.h"
 #include "core/granular/granular_sim.h"
@@ -1002,6 +1004,8 @@ int main(int argc, char **argv) {
   ScreenDistort_Init();
   LiquidSurface_Init(screenWidth, screenHeight);
   LiquidMetaball3D_Init();
+  LiquidMesh_Init();
+  LiquidDroplets_Init();
   PostFX_Init(SceneTargets_GetWidth() > 0 ? SceneTargets_GetWidth() : RenderScale_GetWidth(),
               SceneTargets_GetHeight() > 0 ? SceneTargets_GetHeight() : RenderScale_GetHeight());
   HiZ_Init(SceneTargets_GetWidth() > 0 ? SceneTargets_GetWidth() : RenderScale_GetWidth(),
@@ -2497,19 +2501,6 @@ int main(int argc, char **argv) {
             player.position.z += moveDir.z * moveSpeed * dt;
 
             s_vfxPlayerYaw = atan2f(moveDir.x, moveDir.z);
-
-            // Bắn hạt sóng loang khi bước chân lội nước
-            if (inWater && !s_vfxPlayerJumping && player.position.y < waterSurfaceY + 0.05f) {
-                s_wadingStepTimer += dt;
-                if (s_wadingStepTimer >= 0.28f) {
-                    s_wadingStepTimer = 0.0f;
-                    MapManager_AddWaterRipple(player.position, 2.0f, 0.45f);
-                }
-            } else {
-                s_wadingStepTimer = 0.20f;
-            }
-        } else {
-            s_wadingStepTimer = 0.20f;
         }
 
         if (renderVFXMode) {
@@ -2528,18 +2519,11 @@ int main(int argc, char **argv) {
                 player.position.x += moveDir.x * moveSpeed * dt;
                 player.position.z += moveDir.z * moveSpeed * dt;
                 s_vfxPlayerYaw = atan2f(moveDir.x, moveDir.z);
-                if (inWater && !s_vfxPlayerJumping && player.position.y < waterSurfaceY + 0.05f) {
-                    s_wadingStepTimer += dt;
-                    if (s_wadingStepTimer >= 0.28f) {
-                        s_wadingStepTimer = 0.0f;
-                        MapManager_AddWaterRipple(player.position, 2.0f, 0.45f);
-                    }
-                }
             } else if (s_simMode == 2) {
                 if (s_simFrame == 10 && !s_vfxPlayerJumping) {
                     s_vfxPlayerVelY = 5.8f;
                     s_vfxPlayerJumping = true;
-                    if (inWater) MapManager_AddWaterRipple(player.position, 3.2f, 0.85f);
+                    if (inWater) MapManager_AddWaterImpact(player.position, 0.32f, 0.95f);
                 }
             }
         }
@@ -2549,17 +2533,8 @@ int main(int argc, char **argv) {
         MapManager_ResolveCollision(&player.position, 0.35f, 0.45f, &groundY);
         inWater = MapManager_GetWaterInfoAt(player.position.x, player.position.z, &waterSurfaceY, &waterDepth);
         if (s_vfxPlayerJumping) {
-            float previousY = player.position.y;
             s_vfxPlayerVelY -= 15.0f * dt;
             player.position.y += s_vfxPlayerVelY * dt;
-
-            if (inWater && groundY < waterSurfaceY && previousY > waterSurfaceY &&
-                player.position.y <= waterSurfaceY && s_vfxPlayerVelY < -2.0f) {
-                Vector3 contact = {player.position.x, waterSurfaceY, player.position.z};
-                MapManager_AddWaterRipple(contact, 3.0f,
-                                          fminf(1.1f, fabsf(s_vfxPlayerVelY) * 0.16f));
-            }
-
             if (player.position.y <= groundY) {
                 player.position.y = groundY;
                 s_vfxPlayerVelY = 0.0f;
@@ -2568,6 +2543,71 @@ int main(int argc, char **argv) {
         } else {
             player.position.y = groundY;
         }
+
+        // Thuy-Anh WaterContact swept-segment probe: exact surface crossing + spatially-spaced (0.24m) V-wake
+        {
+            static bool s_wcReady = false;
+            static bool s_wcArmed = false;
+            static float s_wcTravel = 0.0f;
+            static Vector3 s_wcPrev = {0};
+            if (!s_wcReady || dt <= 0.0f || dt > 0.18f) {
+                s_wcReady = true;
+                s_wcArmed = (!inWater || player.position.y > waterSurfaceY);
+                s_wcTravel = 0.0f;
+                s_wcPrev = player.position;
+            } else {
+                Vector3 a = s_wcPrev;
+                Vector3 b = player.position;
+                s_wcPrev = b;
+                if (inWater && waterDepth > 0.02f) {
+                    float ay = a.y - waterSurfaceY;
+                    float by = b.y - waterSurfaceY;
+                    float dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+                    float vy = dy / dt;
+                    float hSpd = hypotf(dx, dz) / dt;
+                    if (s_wcArmed && ay > 0.0f && by <= 0.0f && vy < -0.35f) {
+                        s_wcArmed = false;
+                        float u = ay / fmaxf(ay - by, 1e-5f);
+                        Vector3 hit = {a.x + dx * u, waterSurfaceY, a.z + dz * u};
+                        float power = fmaxf(0.45f, fminf(1.25f, fabsf(vy) * 0.16f));
+                        MapManager_AddWaterImpact(hit, 0.34f, power);
+                        VFX_WaterSplashConfig pCfg = VFX_WaterSplash_DefaultConfig();
+                        VFX_WaterSplash_ApplyPreset(&pCfg, VFX_WATER_SPLASH_PLUNGE);
+                        pCfg.intensity = power;
+                        pCfg.rippleOnWater = false; /* Already fired 5-pulse MapManager_AddWaterImpact */
+                        VFX_ComposeWaterSplashOriented(hit, (Vector3){dx, 0.0f, dz}, (Vector3){0.0f, 1.0f, 0.0f}, &pCfg);
+                    }
+                    if (by > 0.024f) s_wcArmed = true;
+
+                    /* Spatially-spaced V-wake (0.24m interval, capped at 4 steps/frame) */
+                    const float bandLo = -0.95f, bandHi = 0.20f, spacing = 0.24f;
+                    if (hSpd > 0.28f && fmaxf(ay, by) >= bandLo && fminf(ay, by) <= bandHi) {
+                        float segLen = hypotf(dx, dz);
+                        int steps = (int)floorf((s_wcTravel + segLen) / spacing);
+                        if (steps > 4) steps = 4;
+                        Vector3 wakeVel = {dx / dt, 0.0f, dz / dt};
+                        for (int j = 0; j < steps; j++) {
+                            float tSeg = ((float)(j + 1) * spacing - s_wcTravel) / fmaxf(segLen, 1e-5f);
+                            tSeg = fmaxf(0.0f, fminf(1.0f, tSeg));
+                            Vector3 wp = {a.x + dx * tSeg, waterSurfaceY, a.z + dz * tSeg};
+                            MapManager_AddWaterWake(wp, wakeVel, 1.0f);
+                            if ((j & 1) == 0) {
+                                LiquidDroplets_SpawnBurst((Vector3){wp.x, waterSurfaceY + 0.04f, wp.z},
+                                                          (Vector3){-wakeVel.x * 0.25f, 1.0f, -wakeVel.z * 0.25f},
+                                                          10, 0.95f, 2.35f, 0.88f, 0.68f, false);
+                            }
+                        }
+                        s_wcTravel = fmodf(s_wcTravel + segLen, spacing);
+                    } else {
+                        s_wcTravel = 0.0f;
+                    }
+                } else {
+                    s_wcArmed = true;
+                    s_wcTravel = 0.0f;
+                }
+            }
+        }
+        (void)s_wadingStepTimer;
         { static int dbg = 0; if (getenv("WUXING_DBG_Y") && (dbg++ % 20) == 0) TraceLog(LOG_INFO, "DBGY pos=%.2f,%.3f,%.2f ground=%.3f water=%d surf=%.3f", player.position.x, player.position.y, player.position.z, groundY, inWater, waterSurfaceY); }
 
         // Truyền thông tin interactor liên tục tới mặt nước để tính vệt sóng chữ V (Kelvin wake)
@@ -3150,12 +3190,14 @@ int main(int argc, char **argv) {
             BeginShaderMode(EnvShadow_GetDepthShader());
             VFXTest_DrawShadowPass();
             EndShaderMode();
+            VFXModel_DrawShadowPass();
         } else {
             BeginShaderMode(EnvShadow_GetDepthShader());
             VC_GuidedEarth_DrawShadowPass();
             VC_EarthSpike_DrawShadowPass();
             VC_MetalBlades_DrawShadowPass();
             LiquidFlow_DrawShadowPass();
+            VC_WaterSplash_DrawShadowPass();
             VC_Tsunami_DrawShadowPass();
             VC_Crystal_DrawShadowPass();
             VC_IceCrystal_DrawShadowPass();
@@ -3165,6 +3207,7 @@ int main(int argc, char **argv) {
             VC_Talisman_DrawShadowPass();
             VFX_FoliageSystem_DrawShadowPass();
             EndShaderMode();
+            VFXModel_DrawShadowPass();
         }
         if (CharacterModel_IsLoaded()) {
             SurfaceMaterial_EndShadowCast(charModel);
@@ -3977,6 +4020,8 @@ int main(int argc, char **argv) {
   SceneTargets_Unload();
   LiquidSurface_Unload();
   LiquidMetaball3D_Unload();
+  LiquidMesh_Unload();
+  LiquidDroplets_Unload();
   LiquidFlow_Unload();
   Atmosphere_Unload();
   Wind_Unload();

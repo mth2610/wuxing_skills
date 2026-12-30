@@ -156,7 +156,7 @@ LIFECYCLE_SPECS = {
     "VFX_ComposeSweepSlash":         ("draw",    "timed",      "continuous"),
     "VFX_ComposeVolumeTrail":        ("trail",   "follower",   "continuous"),
     "VFX_ComposeFissureStreak":      ("draw",    "timed",      "continuous"),
-    "VFX_ComposeGranularSand":       ("event",   "burst",      "oneshot"),
+    "VFX_ComposeGranular":           ("event",   "burst",      "oneshot"),
     "VFX_ComposeStonePillar":        ("draw",    "timed",      "continuous"),
     "VFX_StoneArmor_Spawn":         ("emitter", "persistent", "persistent"),
     "VFX_StoneFormationZone_Spawn": ("emitter", "persistent", "persistent"),
@@ -266,14 +266,15 @@ FIXTURE_EVENT_OVERRIDES = {
         "VFX_ComposeLightningGroundRicochet($POS, VC_MAT_LIGHTNING, 1.0f, $SEED)",
     "VFX_ComposeMistVeil":
         "VFX_ComposeMistVeil($POS, 5.5f, 4.5f)",
-    "VFX_ComposeGranularSand":
-        "VFX_ComposeGranularSand($POS, VFX_GranularSand_GetLiveConfig()->preset)",
+    "VFX_ComposeGranular":
+        "VFXTest_FireGranular($POS)",
 }
 
 # A few compositions deliberately combine a physical-surface word with an
 # elemental visual. Inference remains useful for the broad registry, while
 # these authored names keep the tester panel describing the actual effect.
 FIXTURE_METADATA_OVERRIDES = {
+    "VFX_ComposeGranular": {"label": "GRANULAR FLOW", "category": "common"},
     "VFX_StoneArmor_Spawn": {"label": "STONE ARMOR"},
     "VFX_StoneFormationZone_Spawn": {"label": "STONE FORMATION ZONE"},
     "VFX_ComposePalmQiImpact": {"category": "common", "modules": ["volumetric"]},
@@ -1354,7 +1355,7 @@ def gen_fire_function(entries):
             lines += [f"    case {idx}:",
                       f"        if (s_vfxFixtureHandle[{idx}] >= 0) {e['kill_fn']}(s_vfxFixtureHandle[{idx}]);",
                       f"        s_vfxFixtureHandle[{idx}] = {rexpand(e['trigger_call'])};",
-                      "        return true;"]
+                      "        return false;" if e["fn"] == "VFX_ComposeGranular" else "        return true;"]
         else:
             # Selector-driven burst fixtures must remain active after their
             # first emission so UpdateAndHandleInput can receive > / , keys.

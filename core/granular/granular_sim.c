@@ -14,6 +14,7 @@
 
 static GranularGrainState s_cpuGrains[GRANULAR_CPU_MAX_GRAINS];
 static int s_cpuGrainCount = 0;
+static unsigned int s_generation;
 static bool s_granularInit = false;
 static bool s_usingGpu = false;
 static GranularMaterialId s_activeMatId = GRANULAR_MAT_DESERT_SAND;
@@ -49,7 +50,6 @@ static float s_cpuFunnelImplosion = 0.0f;
 
 #define GRANULAR_BED_GRID_DIM 32
 static GranularGrainState s_mapBed[GRANULAR_MAP_BED_MAX];
-static unsigned char s_bedAwake[GRANULAR_MAP_BED_MAX];
 static int s_bedNext[GRANULAR_MAP_BED_MAX];
 static int s_bedCellHead[GRANULAR_BED_GRID_DIM * GRANULAR_BED_GRID_DIM];
 static int s_mapBedCount = 0;
@@ -88,6 +88,7 @@ void GranularSim_Unload(void)
 
 void GranularSim_Reset(void)
 {
+    s_generation++;
     s_cpuGrainCount = 0;
     s_totalShearWork = 0.0f;
     s_simElapsedTime = 0.0f;
@@ -101,76 +102,105 @@ void GranularSim_Reset(void)
     GranularGpu_Clear();
 }
 
-int GranularSim_SpawnCluster(const GranularGrainState *grains, int count,
-                             Vector3 receiverPoint, Vector3 receiverNormal)
+unsigned int GranularSim_GetGeneration(void)
+{
+    return s_generation;
+}
+
+static int GranularSim_Capacity(bool gpu)
+{
+    if (!gpu) return GRANULAR_CPU_MAX_GRAINS;
+    int quality = GfxQuality_Get();
+    return quality <= GFX_LOW ? 1024 : quality >= GFX_HIGH ? GRANULAR_GPU_MAX_GRAINS : 2048;
+}
+
+int GranularSim_GetAvailableCount(void)
+{
+    bool gpu = s_usingGpu && GranularGpu_IsAvailable();
+    int available = GranularSim_Capacity(gpu) - (gpu ? GranularGpu_GetGrainCount() : s_cpuGrainCount);
+    return available > 0 ? available : 0;
+}
+
+/* Keep live wave indices stable. An empty tail need not be uploaded or scanned. */
+static void GranularSim_TrimWaves(void)
+{
+    while (s_waveCount && s_waves[s_waveCount - 1].kind == GRANULAR_WAVE_NONE) s_waveCount--;
+}
+
+void GranularSim_RemoveOwner(int owner)
+{
+    if (owner <= 0) return;
+    for (int i = 0; i < s_waveCount; i++) {
+        if (s_waves[i].owner == owner) s_waves[i].kind = GRANULAR_WAVE_NONE;
+    }
+    GranularSim_TrimWaves();
+    if (s_usingGpu && GranularGpu_IsAvailable()) {
+        GranularGpu_RemoveOwner(owner);
+    } else {
+        int alive = 0;
+        for (int i = 0; i < s_cpuGrainCount; i++) {
+            if (s_cpuGrains[i].owner == owner) continue;
+            if (i != alive) s_cpuGrains[alive] = s_cpuGrains[i];
+            alive++;
+        }
+        s_cpuGrainCount = alive;
+    }
+}
+
+static int GranularSim_SubmitCluster(const GranularGrainState *grains, int count,
+                                     Vector3 receiverPoint, Vector3 receiverNormal, bool replace)
 {
     if (!grains || count <= 0 || !Granular_IsFiniteVec(receiverPoint)) return 0;
     if (!s_granularInit) GranularSim_Init();
 
-    int quality=GfxQuality_Get();
-    int cap=s_usingGpu && GranularGpu_IsAvailable() ?
-        (quality<=GFX_LOW?1024:quality>=GFX_HIGH?GRANULAR_GPU_MAX_GRAINS:2048) : GRANULAR_CPU_MAX_GRAINS;
-    if (count>cap) count=cap;
-    for(int i=0;i<count;i++) if(!Granular_IsValidGrain(&grains[i])) return 0;
-    GranularMaterialId matId = (GranularMaterialId)grains[0].materialId;
-    if (matId < 0 || matId >= GRANULAR_MAT_COUNT) matId = GRANULAR_MAT_DESERT_SAND;
-    s_activeMatId = matId;
-    const GranularMaterialProfile *mat = GranularSim_GetMaterialProfile(matId);
-
-    s_receiverPoint = receiverPoint;
-    s_receiverNormal = isfinite(Vector3LengthSqr(receiverNormal)) && Vector3LengthSqr(receiverNormal) > 1e-5f
-        ? Vector3Normalize(receiverNormal) : (Vector3){0.0f, 1.0f, 0.0f};
-
+    bool gpu = s_usingGpu && GranularGpu_IsAvailable();
+    int active = replace ? 0 : (gpu ? GranularGpu_GetGrainCount() : s_cpuGrainCount);
+    int available = GranularSim_Capacity(gpu) - active;
+    if (available <= 0) return 0;
+    if (count > available) count = available;
     float maxR = 0.03f;
     for (int i = 0; i < count; i++) {
+        if (!Granular_IsValidGrain(&grains[i]) || grains[i].owner != grains[0].owner) return 0;
         if (grains[i].radius > maxR) maxR = grains[i].radius;
     }
 
-    if (s_usingGpu && GranularGpu_IsAvailable()) {
-        int spawnN = count > cap ? cap : count;
-        GranularGpu_UploadGrains(grains, spawnN, s_receiverPoint, s_receiverNormal, maxR * 2.3f, mat);
-        s_cpuGrainCount = 0;
-        return spawnN;
+    if (replace) {
+        s_generation++;
+        for (int i = 0; i < s_waveCount; i++) {
+            if (s_waves[i].owner > 0) s_waves[i].kind = GRANULAR_WAVE_NONE;
+        }
+        GranularSim_TrimWaves();
     }
+    if (!active) {
+        s_activeMatId = grains[0].materialId < GRANULAR_MAT_COUNT
+            ? (GranularMaterialId)grains[0].materialId : GRANULAR_MAT_DESERT_SAND;
+        s_receiverPoint = receiverPoint;
+        float lenSq = Vector3LengthSqr(receiverNormal);
+        s_receiverNormal = isfinite(lenSq) && lenSq > 1e-5f
+            ? Vector3Normalize(receiverNormal) : (Vector3){0.0f, 1.0f, 0.0f};
+    }
+    if (gpu) {
+        if (active) return GranularGpu_AppendGrains(grains, count, receiverPoint, receiverNormal, maxR * 2.3f);
+        GranularGpu_UploadGrains(grains, count, s_receiverPoint, s_receiverNormal, maxR * 2.3f,
+                                 GranularSim_GetMaterialProfile(s_activeMatId));
+        s_cpuGrainCount = 0;
+    } else {
+        memcpy(&s_cpuGrains[active], grains, (size_t)count * sizeof(GranularGrainState));
+        s_cpuGrainCount = active + count;
+    }
+    return count;
+}
 
-    int spawnN = count > GRANULAR_CPU_MAX_GRAINS ? GRANULAR_CPU_MAX_GRAINS : count;
-    memcpy(s_cpuGrains, grains, (size_t)spawnN * sizeof(GranularGrainState));
-    s_cpuGrainCount = spawnN;
-    return spawnN;
+int GranularSim_SpawnCluster(const GranularGrainState *grains, int count,
+                             Vector3 receiverPoint, Vector3 receiverNormal)
+{
+    return GranularSim_SubmitCluster(grains, count, receiverPoint, receiverNormal, true);
 }
 
 int GranularSim_AppendCluster(const GranularGrainState *grains, int count,
                               Vector3 receiverPoint, Vector3 receiverNormal)
 {
-    if (!grains || count <= 0 || !Granular_IsFiniteVec(receiverPoint)) return 0;
-    if (!s_granularInit) GranularSim_Init();
-
-    if (GranularSim_GetActiveCount() <= 0) {
-        return GranularSim_SpawnCluster(grains, count, receiverPoint, receiverNormal);
-    }
-
-    int quality=GfxQuality_Get();
-    int cap=s_usingGpu && GranularGpu_IsAvailable() ?
-        (quality<=GFX_LOW?1024:quality>=GFX_HIGH?GRANULAR_GPU_MAX_GRAINS:2048) : GRANULAR_CPU_MAX_GRAINS;
-    int available=cap-GranularSim_GetActiveCount();
-    if(available<=0) return 0;
-    if(count>available) count=available;
-    float maxR = 0.03f;
-    for (int i = 0; i < count; i++) {
-        if(!Granular_IsValidGrain(&grains[i])) return 0;
-        if (grains[i].radius > maxR) maxR = grains[i].radius;
-    }
-
-    if (s_usingGpu && GranularGpu_IsAvailable()) {
-        return GranularGpu_AppendGrains(grains, count, receiverPoint, receiverNormal, maxR * 2.3f);
-    }
-
-    int avail = GRANULAR_CPU_MAX_GRAINS - s_cpuGrainCount;
-    if (avail <= 0) return 0;
-    int addN = count > avail ? avail : count;
-    memcpy(&s_cpuGrains[s_cpuGrainCount], grains, (size_t)addN * sizeof(GranularGrainState));
-    s_cpuGrainCount += addN;
-    return addN;
+    return GranularSim_SubmitCluster(grains, count, receiverPoint, receiverNormal, false);
 }
 
 int GranularSim_ScatterBed(Vector3 center, float radius, int count,
@@ -183,7 +213,10 @@ int GranularSim_ScatterBed(Vector3 center, float radius, int count,
         palette = k_defaultPal;
         paletteCount = 1;
     }
-    if (count > GRANULAR_GPU_MAX_GRAINS) count = GRANULAR_GPU_MAX_GRAINS;
+    if (!s_granularInit) GranularSim_Init();
+    int available = GranularSim_GetAvailableCount();
+    if (!available) return 0;
+    if (count > available) count = available;
 
     static GranularGrainState s_bedBuf[GRANULAR_GPU_MAX_GRAINS];
     float rBase = grainRadius > 0.004f ? grainRadius : 0.032f;
@@ -233,7 +266,9 @@ int GranularSim_SpawnWave(const GranularWaveDesc *wave)
         s_waves[idx].elapsed = 0.0f;
         return idx;
     }
-    // Recycle oldest slot
+    // Composer waves may fail without disrupting another effect's field.
+    if (wave->owner > 0) return -1;
+    // Independent legacy sources still recycle the oldest slot.
     int oldest = 0;
     for (int i = 1; i < GRANULAR_MAX_ACTIVE_WAVES; i++) {
         if (s_waves[i].elapsed > s_waves[oldest].elapsed) oldest = i;
@@ -383,6 +418,7 @@ void GranularSim_Update(float dt)
             s_waves[i].kind=GRANULAR_WAVE_NONE;
     }
 
+    GranularSim_TrimWaves();
     if (s_mapBedCount > 0) {
         if (s_cpuFunnelActive) {
             GranularSim_WakeMapBedNear(s_cpuFunnelBase, fmaxf(s_cpuFunnelTopR * 1.1f, 1.8f),
@@ -407,12 +443,6 @@ void GranularSim_Update(float dt)
                                                (Vector3){0.0f, fmaxf(s_waves[i].liftAccel * 0.15f, 1.4f), 0.0f});
                 }
             }
-        }
-    }
-
-    for (int i = 0; i < s_waveCount; i++) {
-        if (s_waves[i].kind != GRANULAR_WAVE_NONE && s_waves[i].elapsed >= s_waves[i].duration) {
-            s_waves[i].kind = GRANULAR_WAVE_NONE;
         }
     }
 
@@ -470,6 +500,7 @@ void GranularSim_Update(float dt)
     }
 
     if (s_cpuFunnelActive) {
+        const float captureSq = GranularCpu_FunnelCaptureSq(s_cpuFunnelBaseR, s_cpuFunnelTopR);
         const float s_cpuFunnelTime=s_simElapsedTime;
         const float sd = s_cpuFunnelSpinDown;
         const float conf = sd > 0.0f ? (1.0f - 0.25f * sd) : 1.0f;
@@ -478,6 +509,9 @@ void GranularSim_Update(float dt)
             Vector3 pos = s_cpuGrains[i].position;
             Vector3 vel = s_cpuGrains[i].velocity;
             float seed = s_cpuGrains[i].seed;
+            float offsetX = pos.x - s_cpuFunnelBase.x;
+            float offsetZ = pos.z - s_cpuFunnelBase.z;
+            if (offsetX * offsetX + offsetZ * offsetZ > captureSq) continue;
             float h = pos.y - s_cpuFunnelBase.y;
             if (h > s_cpuFunnelH && sd < 0.25f) {
                 float f1 = fmodf(seed * 13.7f + s_cpuFunnelTime * 3.1f, 1.0f);
@@ -867,7 +901,7 @@ int GranularSim_SeedExternalMapBed(const GranularGrainState *grains, int count,
     for (int i = 0; i < count; i++) {
         s_mapBed[i] = grains[i];
         if (s_mapBed[i].lifetime <= 0.0f) s_mapBed[i].lifetime = 999.0f;
-        s_bedAwake[i] = 0;
+        s_mapBed[i].owner = 0;
 
         int cx = (int)floorf((s_mapBed[i].position.x - s_bedMinX) / s_bedCellSpan);
         int cz = (int)floorf((s_mapBed[i].position.z - s_bedMinZ) / s_bedCellSpan);
@@ -955,38 +989,36 @@ int GranularSim_WakeMapBedNear(Vector3 center, float radius, Vector3 impulse)
     int minCz=(int)fmax(0.0,z0), maxCz=(int)fmin(GRANULAR_BED_GRID_DIM-1,z1);
 
     enum { MAX_WAKE_BATCH = 64 };
-    int quality=GfxQuality_Get();
-    int capacity=s_usingGpu && GranularGpu_IsAvailable() ?
-        (quality<=GFX_LOW?1024:quality>=GFX_HIGH?GRANULAR_GPU_MAX_GRAINS:2048) : GRANULAR_CPU_MAX_GRAINS;
-    int budget=capacity-GranularSim_GetActiveCount();
+    int budget = GranularSim_GetAvailableCount();
     if(budget<=0) return 0;
     if(budget>MAX_WAKE_BATCH) budget=MAX_WAKE_BATCH;
     GranularGrainState woken[MAX_WAKE_BATCH];
     int wokenIdx[MAX_WAKE_BATCH];
+    int *links[MAX_WAKE_BATCH];
     int wokenCount = 0;
     double r2 = (double)radius * radius;
 
     for (int cz = minCz; cz <= maxCz && wokenCount < budget; cz++) {
         for (int cx = minCx; cx <= maxCx && wokenCount < budget; cx++) {
-            int idx = s_bedCellHead[cz * GRANULAR_BED_GRID_DIM + cx];
-            while (idx >= 0 && wokenCount < budget) {
-                if (!s_bedAwake[idx]) {
-                    double dx = (double)s_mapBed[idx].position.x - center.x;
-                    double dz = (double)s_mapBed[idx].position.z - center.z;
-                    if (dx * dx + dz * dz <= r2) {
-                        woken[wokenCount] = s_mapBed[idx];
-                        woken[wokenCount].velocity = (Vector3){
-                            impulse.x + (s_mapBed[idx].seed - 0.5f) * 1.4f,
-                            fmaxf(impulse.y, 1.4f) + s_mapBed[idx].seed * 1.2f,
-                            impulse.z + (0.5f - s_mapBed[idx].seed) * 1.4f
-                        };
-                        woken[wokenCount].lifetime = 5.0f;
-                        woken[wokenCount].flags=0u;
-                        wokenIdx[wokenCount] = idx;
-                        wokenCount++;
-                    }
+            int *link = &s_bedCellHead[cz * GRANULAR_BED_GRID_DIM + cx];
+            while (*link >= 0 && wokenCount < budget) {
+                int idx = *link;
+                double dx = (double)s_mapBed[idx].position.x - center.x;
+                double dz = (double)s_mapBed[idx].position.z - center.z;
+                if (dx * dx + dz * dz <= r2) {
+                    woken[wokenCount] = s_mapBed[idx];
+                    woken[wokenCount].velocity = (Vector3){
+                        impulse.x + (s_mapBed[idx].seed - 0.5f) * 1.4f,
+                        fmaxf(impulse.y, 1.4f) + s_mapBed[idx].seed * 1.2f,
+                        impulse.z + (0.5f - s_mapBed[idx].seed) * 1.4f
+                    };
+                    woken[wokenCount].lifetime = 5.0f;
+                    woken[wokenCount].flags=0u;
+                    links[wokenCount] = link;
+                    wokenIdx[wokenCount] = idx;
+                    wokenCount++;
                 }
-                idx = s_bedNext[idx];
+                link = &s_bedNext[idx];
             }
         }
     }
@@ -995,7 +1027,10 @@ int GranularSim_WakeMapBedNear(Vector3 center, float radius, Vector3 impulse)
     int accepted=GranularSim_AppendCluster(woken,wokenCount,center,(Vector3){0,1,0});
     if(accepted<0) accepted=0;
     if(accepted>wokenCount) accepted=wokenCount;
-    for(int i=0;i<accepted;i++) s_bedAwake[wokenIdx[i]]=1;
+    /* Remove only accepted sleepers from the spatial index. Walk backwards
+     * so adjacent removals splice through one another. Original indices stay
+     * valid for renderer ownership and callbacks. */
+    for (int i = accepted - 1; i >= 0; i--) *links[i] = s_bedNext[wokenIdx[i]];
     if (accepted > 0) {
         if (s_bedWake) s_bedWake(s_bedWakeCtx, wokenIdx, accepted);
         else if (s_usingGpu && GranularGpu_IsAvailable()) GranularGpu_HideBedIndices(wokenIdx, accepted);

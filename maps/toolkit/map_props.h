@@ -1365,7 +1365,8 @@ typedef struct
     bool disableSceneDepth;   // true skips scene-depth snapshot & NDC linearization
 } MapWaterConfig;
 
-#define MAX_WATER_RIPPLES 4
+#define MAX_WATER_RIPPLES 8
+#define MAX_WATER_SHADOW_SPOTS 4
 #define MAX_WATER_OBSTACLES 12
 #define WATER_FIELD_SIZE 128
 
@@ -1462,6 +1463,16 @@ bool MapProp_SampleWaterBed(const MapWaterSurface *water, float x, float z,
 void MapProp_SetWaterInteractor(MapWaterSurface *water, Vector3 position, Vector3 velocity,
                                 float radius, float submerged);
 void MapProp_AddWaterRipple(MapWaterSurface *water, Vector3 position, float radius, float intensity);
+// Schedules a volume-conserving Mexican-hat wavelet water impulse (Thuy-Anh solver).
+// Routed automatically inside MapProp_UpdateWaterSurface() to any water surface whose
+// bounds contain position once TimeFX_Elapsed() reaches now + delaySec.
+void MapProp_ScheduleWaterImpulse(Vector3 position, float radius, float ringRadius,
+                                  float velocity, float height, float foam, float delaySec);
+void MapProp_ClearWaterImpulses(void);
+// Registers a transient soft contact shadow spot on water surfaces (e.g. hovering dragon/actor).
+// Automatically expires after 0.15s if not refreshed so killed VFX never leave stuck shadows.
+void MapProp_SetWaterShadowSpot(int slot, Vector3 worldPos, float radius, float opacity);
+void MapProp_ClearWaterShadowSpots(void);
 void MapProp_AddWaterObstacle(MapWaterSurface *water, Vector3 position, float radius, float strength);
 // Replace the ordered list of {world X, world Z, radius, strength} obstacles.
 // Pass zero count to clear the list. Identical lists keep the cached SWE mask.

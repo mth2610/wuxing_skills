@@ -12,8 +12,7 @@ STUBS = r'''
 
 static bool s_granularInit = true, s_usingGpu;
 static int gpuCount, gpuHides, accepted;
-enum { GFX_LOW = 1, GFX_HIGH = 3 };
-static int GfxQuality_Get(void) { return GFX_HIGH; }
+int GranularSim_GetAvailableCount(void) { return GRANULAR_CPU_MAX_GRAINS; }
 bool GranularSim_Init(void) { return true; }
 int GranularSim_GetActiveCount(void) { return 0; }
 bool GranularGpu_IsAvailable(void) { return s_usingGpu; }
@@ -28,6 +27,7 @@ void GranularGpu_HideBedIndices(const int *indices, int n) {
 }
 int GranularSim_AppendCluster(const GranularGrainState *g, int n, Vector3 p, Vector3 up) {
     assert(g && n > 0 && p.y == 0 && up.y == 1);
+    for (int i = 0; i < n; i++) assert(g[i].owner == 0);
     return n < accepted ? n : accepted;
 }
 '''
@@ -65,6 +65,16 @@ int main(void) {
         assert(GranularSim_SeedMapBedFromGrains(g, 3) == 3 && gpuCount == 3 * gpu);
         assert(GranularSim_WakeMapBedNear(origin, 3, origin) == 2 && gpuHides == 2 * gpu);
         assert(GranularSim_SeedExternalMapBed(g, 3, onWake, &mask) == 3);
+        // Adjacent sleepers share one cell. A partial append must leave
+        // the tail linked and preserve the original callback indices.
+        GranularGrainState same[3] = {g[0], g[0], g[0]};
+        same[1].owner = 33;
+        mask = 0;
+        assert(GranularSim_SeedExternalMapBed(same, 3, onWake, &mask) == 3);
+        assert(GranularSim_WakeMapBedNear(origin, 3, origin) == 2 && mask == 6);
+        assert(GranularSim_WakeMapBedNear(origin, 3, origin) == 1 && mask == 7);
+        for (int i = 0; i < GRANULAR_BED_GRID_DIM * GRANULAR_BED_GRID_DIM; i++)
+            assert(s_bedCellHead[i] == -1);
         GranularSim_ClearMapBed();
         assert(!s_bedWake && !s_bedWakeCtx && !GranularSim_GetMapBedCount());
     }

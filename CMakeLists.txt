@@ -219,6 +219,8 @@ add_executable(wuxing
     core/liquid/liquid_metaball3d.c
     core/liquid/liquid_flow.c
     core/liquid/liquid_swe.c
+    core/liquid/liquid_mesh.c
+    core/liquid/liquid_droplets.c
     core/granular/granular_sim.c
     core/granular/granular_gpu.c
     core/path_spline.c
@@ -591,6 +593,10 @@ configure_file(core/liquid/shaders/liquid_depth_narrow_range.fs ${CMAKE_CURRENT_
 configure_file(core/liquid/shaders/liquid_surface.fs ${CMAKE_CURRENT_BINARY_DIR}/core/liquid/shaders/liquid_surface.fs COPYONLY)
 configure_file(core/liquid/shaders/liquid_metaball3d.vs ${CMAKE_CURRENT_BINARY_DIR}/core/liquid/shaders/liquid_metaball3d.vs COPYONLY)
 configure_file(core/liquid/shaders/liquid_metaball3d.fs ${CMAKE_CURRENT_BINARY_DIR}/core/liquid/shaders/liquid_metaball3d.fs COPYONLY)
+configure_file(core/liquid/shaders/liquid_mesh.vs ${CMAKE_CURRENT_BINARY_DIR}/core/liquid/shaders/liquid_mesh.vs COPYONLY)
+configure_file(core/liquid/shaders/liquid_mesh.fs ${CMAKE_CURRENT_BINARY_DIR}/core/liquid/shaders/liquid_mesh.fs COPYONLY)
+configure_file(core/liquid/shaders/liquid_droplets.vs ${CMAKE_CURRENT_BINARY_DIR}/core/liquid/shaders/liquid_droplets.vs COPYONLY)
+configure_file(core/liquid/shaders/liquid_droplets.fs ${CMAKE_CURRENT_BINARY_DIR}/core/liquid/shaders/liquid_droplets.fs COPYONLY)
 
 configure_file(core/shaders/common/vs_header.glsl ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/common/vs_header.glsl COPYONLY)
 configure_file(core/shaders/common/fs_header.glsl ${CMAKE_CURRENT_BINARY_DIR}/core/shaders/common/fs_header.glsl COPYONLY)

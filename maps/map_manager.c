@@ -185,6 +185,77 @@ void MapManager_AddWaterRipple(Vector3 position, float radius, float intensity) 
     if (fn) fn(position, radius, intensity);
 }
 
+void MapManager_AddWaterImpulse(Vector3 position, float radius, float ringRadius,
+                                float velocity, float height, float foam, float delaySec) {
+    if (s_mapCount == 0 || !MapManager_Finite3(position) || !isfinite(radius)) return;
+    MapProp_ScheduleWaterImpulse(position, radius, ringRadius, velocity, height, foam, delaySec);
+}
+
+void MapManager_AddWaterImpact(Vector3 position, float radius, float power) {
+    if (s_mapCount == 0 || !MapManager_Finite3(position) || !isfinite(radius) || !isfinite(power)) return;
+    float k = fmaxf(0.15f, fminf(2.0f, power));
+    float L = sqrtf(k);
+    float r = fmaxf(0.12f, radius * sqrtf(k));
+    /* Thuy-Anh 5-pulse Worthington impact sequence */
+    MapProp_ScheduleWaterImpulse(position, r,         0.0f,     -1.98f * L, -0.091f * L, 0.52f * L, 0.0f);
+    MapProp_ScheduleWaterImpulse(position, r * 0.49f, r * 1.24f, 1.34f * L,  0.042f * L, 0.78f * L, 0.0f);
+    MapProp_ScheduleWaterImpulse(position, r * 0.74f, 0.0f,      1.58f * L,  0.053f * L, 0.67f * L, 0.14f * L);
+    MapProp_ScheduleWaterImpulse(position, r * 0.48f, r * 1.83f, 0.78f * L,  0.024f * L, 0.56f,     0.115f * L);
+    MapProp_ScheduleWaterImpulse(position, r * 0.43f, r * 1.62f,-0.64f * L, -0.023f * L, 0.20f,     0.35f * L);
+}
+
+void MapManager_AddWaterSlashWake(Vector3 startPos, Vector3 forward, float length,
+                                  float turnRad, float duration, float power) {
+    if (s_mapCount == 0 || !MapManager_Finite3(startPos) || !MapManager_Finite3(forward)) return;
+    float L = fmaxf(0.28f, fminf(12.0f, length));
+    float T = fmaxf(0.065f, fminf(1.2f, duration));
+    float k = sqrtf(fmaxf(0.12f, fminf(1.85f, power)));
+    float fl = hypotf(forward.x, forward.z);
+    float fx = (fl > 1e-4f) ? (forward.x / fl) : 1.0f;
+    float fz = (fl > 1e-4f) ? (forward.z / fl) : 0.0f;
+    float rx = -fz;
+    float rz =  fx;
+    int n = (int)ceilf(L / 0.18f);
+    if (n < 4) n = 4;
+    if (n > 22) n = 22;
+
+    for (int i = 0; i <= n; i++) {
+        float u = (float)i / (float)n;
+        /* Exact half-angle chord along straight or circular cut path */
+        float halfQ = 0.5f * turnRad * u;
+        float q2 = halfQ * halfQ;
+        float sinc = 1.0f + q2 * (-1.0f / 6.0f + q2 * (1.0f / 120.0f - q2 / 5040.0f));
+        float mid = -0.5f * turnRad + halfQ;
+        float lx = cosf(mid) * (L * u * sinc);
+        float lz = sinf(mid) * (L * u * sinc);
+        Vector3 p = {startPos.x + fx * lx + rx * lz, startPos.y, startPos.z + fz * lx + rz * lz};
+        float q = k * (0.48f + 0.52f * sinf(PI * u));
+        MapProp_ScheduleWaterImpulse(p, 0.18f, 0.0f, -1.37f * q, -0.058f * q, 0.69f * q, T * u);
+        if ((i & 1) == 0) {
+            MapProp_ScheduleWaterImpulse(p, 0.15f, 0.0f,  1.10f * q,  0.031f * q, 0.18f,     T * u + 0.111f);
+        }
+    }
+}
+
+void MapManager_AddWaterWake(Vector3 position, Vector3 velocity, float power) {
+    if (s_mapCount == 0 || !MapManager_Finite3(position) || !MapManager_Finite3(velocity)) return;
+    float spd = hypotf(velocity.x, velocity.z);
+    if (spd < 0.04f) return;
+    float ang = atan2f(velocity.z, velocity.x);
+    float k = fmaxf(0.14f, fminf(1.6f, power * spd * 0.22f));
+    MapProp_ScheduleWaterImpulse(position, 0.21f, 0.0f, -1.06f * k, -0.051f * k, 0.47f, 0.0f);
+    for (int s = -1; s <= 1; s += 2) {
+        float dir = ang + (float)s * 1.85f;
+        Vector3 sideP = {position.x + cosf(dir) * 0.20f, position.y, position.z + sinf(dir) * 0.20f};
+        MapProp_ScheduleWaterImpulse(sideP, 0.14f, 0.0f, 0.68f * k, 0.022f * k, 0.42f, 0.0f);
+    }
+}
+
+void MapManager_SetWaterShadowSpot(int slot, Vector3 worldPos, float radius, float opacity) {
+    if (!MapManager_Finite3(worldPos) || !isfinite(radius) || !isfinite(opacity)) return;
+    MapProp_SetWaterShadowSpot(slot, worldPos, radius, opacity);
+}
+
 void MapManager_RegisterCollisionHooks(const char *name,
                                        void (*resolveCollision)(Vector3 *pos, float agentRadius, float stepHeight, float *inOutGroundY)) {
     if (!name) return;
@@ -487,6 +558,8 @@ void MapManager_SetActiveIndex(int index) {
         MapProp_SetCliffAlpineMode(0.0f);
         MapProp_SetCliffMetallicMode(0.0f);
         MapProp_SetSnow(0.0f);
+        MapProp_ClearWaterShadowSpots();
+        MapProp_ClearWaterImpulses();
         MapManager_ResetVegetationInteraction();
         if (s_maps[s_activeMapIndex].Init) {
 #ifdef __ANDROID__

@@ -3,7 +3,7 @@ struct GranularGrain {
     vec4 position_radius;
     vec4 velocity_life;
     vec4 meta_ao;
-    vec4 aux_pad; // x=shearWork, y=rotPhase, z=angSpeed, w=reserved
+    vec4 aux_pad; // x=shearWork, y=rotPhase, z=angSpeed, w=material aspect
 };
 
 layout(std430, binding = 0) readonly buffer GranularState { GranularGrain grains[]; };
@@ -14,7 +14,6 @@ uniform mat4 u_view;
 uniform mat4 u_projection;
 uniform mat4 u_lightVP;
 uniform vec3 u_camPos;
-uniform float u_aspectRatio;
 uniform float u_time;
 uniform float u_maxDrawDist;
 
@@ -86,7 +85,7 @@ void main()
         vec3 velView = mat3(u_view) * g.velocity_life.xyz;
         float speedXY = length(velView.xy);
         float stretch = clamp(1.0 + speedXY * 0.24, 1.0, 2.2);
-        float crossScale = inversesqrt(stretch) * mix(0.76, 1.0, u_aspectRatio);
+        float crossScale = inversesqrt(stretch) * mix(0.76, 1.0, g.aux_pad.w);
 
         float rotAngle = v_seed * 6.2831853;
         vec2 axis = speedXY > 0.2 ? velView.xy / speedXY : vec2(cos(rotAngle), sin(rotAngle));

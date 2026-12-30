@@ -80,6 +80,13 @@ typedef struct { int mode, preset; } VFXTest_DummyFireConfig;
 static VFXTest_DummyFireConfig s_dummyFireConfig = {0};
 #define VFX_Fire_GetLiveConfig() (&s_dummyFireConfig)
 #define VFX_FirePreset_Name(x) "Variant"
+typedef struct { int preset; } VFX_GranularConfig;
+static VFX_GranularConfig s_granular;
+static int s_granularPresetChanges;
+static VFX_GranularConfig *VFX_Granular_GetLiveConfig(void) { return &s_granular; }
+static void VFX_Granular_ApplyPreset(VFX_GranularConfig *cfg, int preset)
+{ assert(cfg == &s_granular && cfg->preset == preset); ++s_granularPresetChanges; }
+#define VFX_GranularPreset_Name(x) "Granular preset"
 #define VFX_GasShockwave_GetLiveConfig() (&s_dummyFireConfig)
 #define VFX_GasShockwavePreset_Name(x) "Variant"
 #define VFXTest_SurfaceImpactReceiverName(x) "Variant"
@@ -193,6 +200,26 @@ int main(void)
     s_hideDebugOverlays = false; s_testMouse = (Vector2){100,172}; assert(VFXTest_IsPointerOverUI());
     s_hideDebugOverlays = true; assert(!VFXTest_IsPointerOverUI());
     assert(s_testCasts == 0);
-    puts("VFX UI layout, release capture and float/int/enum/bool edits: PASS");
+    s_newFxNames[0] = "GRANULAR FLOW";
+    assert(VFXTest_UIVariantUsesShift());
+    assert(strcmp(VFXTest_UIActiveVariant(), "Granular preset") == 0);
+    s_vfxInspectorScroll = 0;
+    s_inspectorParamCount = 4;
+    s_inspectorParams[2].valPtr = &s_granular.preset;
+    VFXTest_UIEditParameter(2, 1);
+    assert(s_granular.preset == 1 && s_granularPresetChanges == 1 && s_testCasts == 1);
+    s_inspectorSelectedParam = 1;
+    VFXTest_UIEditParameter(1, -1);
+    assert(s_inspectorSelectedParam == 1 && s_granularPresetChanges == 1 && s_testCasts == 2);
+    s_testMouse = (Vector2){track0.x + track0.width * 0.25f, track0.y + track0.height * 0.5f};
+    s_testDown = true;
+    VFXTest_UIHandleInput((Vector3){0});
+    s_testMouse.x += track0.width * 0.5f;
+    VFXTest_UIHandleInput((Vector3){0});
+    assert(s_vfxDraggingSlider == 0 && s_testCasts == 2);
+    s_testDown = false; s_testReleased = true;
+    VFXTest_UIHandleInput((Vector3){0});
+    assert(s_vfxDraggingSlider == -1 && s_testCasts == 3 && s_granularPresetChanges == 1);
+    puts("VFX UI layout, release capture, parameter edits and granular replay: PASS");
     return 0;
 }

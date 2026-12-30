@@ -13,7 +13,7 @@ struct GranularGrain {
     vec4 position_radius; // xyz = pos, w = radius (m)
     vec4 velocity_life;   // xyz = vel, w = remaining life (s)
     vec4 meta_ao;         // x = seed, y = materialId, z = contactAO, w = flags
-    vec4 aux_pad;         // x = shearWork, yzw = reserved
+    vec4 aux_pad;         // x = shearWork, y = phase, z = spin speed, w = material aspect
 };
 
 struct GranularWave {
@@ -45,6 +45,7 @@ uniform vec3 u_receiverNormal;
 uniform vec3 u_gridOrigin;
 uniform vec3 u_bgWindVel;
 uniform int u_waveCount;
+uniform float u_waveTimeOffset; // wave snapshot is uploaded once for both DEM substeps
 
 // Material DEM parameters
 uniform float u_springStiffness;
@@ -185,12 +186,20 @@ float waveEnvelope(GranularWave w) {
     return env;
 }
 
+// Shared simulation space. A distant grain must never recycle through
+// another caster's funnel, including the directly controlled tornado.
+bool inFunnelRange(vec2 delta, float baseRadius, float topRadius) {
+    float capture = max(2.5, 2.2 * max(baseRadius, topRadius));
+    return dot(delta, delta) <= capture * capture;
+}
+
 void evaluateWaves(inout GranularGrain g, GrainPhys gp, out vec3 waveAcc, out float effWind) {
     waveAcc = vec3(0.0);
     effWind = 0.0;
     int count = clamp(u_waveCount,0,min(4,waves.length()));
     for (int wi = 0; wi < count; wi++) {
         GranularWave w = waves[wi];
+        w.env_kind.z += u_waveTimeOffset;
         float env = waveEnvelope(w);
         if (env <= 1e-4) continue;
         int kind = int(w.env_kind.w + 0.5);
@@ -228,6 +237,8 @@ void evaluateWaves(inout GranularGrain g, GrainPhys gp, out vec3 waveAcc, out fl
                 effWind = max(effWind, (abs(swirlSpd) + abs(liftAcc) * 0.45) * f);
             }
         } else if (kind == 2) {
+            // Same XZ capture region as the CPU, before recycling at the top.
+            if (!inFunnelRange(g.position_radius.xz - origin.xz, radius, topR)) continue;
             float dur = w.pull_lift_lock_dur.w;
             float fadeT = w.env_kind.y;
             float sd = w.spinDown_pad.x;
@@ -438,7 +449,8 @@ void main() {
         vec3 pos = g.position_radius.xyz;
         vec3 vel = g.velocity_life.xyz;
 
-        if (u_funnelActive != 0) {
+        if (u_funnelActive != 0 && inFunnelRange(pos.xz - u_funnelBase.xz,
+                                                u_funnelBaseRadius, u_funnelTopRadius)) {
             float sd = clamp(u_funnelSpinDown, 0.0, 1.0);
             float conf = sd > 0.0 ? (1.0 - 0.25 * sd) : 1.0;
             float h = pos.y - u_funnelBase.y;
@@ -547,7 +559,9 @@ void main() {
         motionAdvanceStep(pos, vel, mBody, u_bgWindVel, extAcc, 0.0, u_time, u_dt, u_motionTimeOffset);
         g.position_radius.xyz = pos;
         g.velocity_life.xyz = vel;
-        motionBodies[id] = mBody;
+        // Ordinary grains have no persistent lane captures. Only a receiver
+        // with captureOffsets enabled can mutate the shared Motion body.
+        if (mBody.meta.y != 0u) motionBodies[id] = mBody;
 
         bool onGround = false;
         collideReceiver(g, gp, onGround);

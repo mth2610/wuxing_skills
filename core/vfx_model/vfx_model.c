@@ -1,6 +1,9 @@
 #include "core/vfx_model/vfx_model.h"
 #include "core/resource_manager.h"
+#include "core/liquid/liquid_mesh.h"
+#include "core/scene_targets.h"
 #include "environment/environment_system.h"
+#include "environment/env_shadow.h"
 #include "raymath.h"
 #include "rlgl.h"
 #include <ctype.h>
@@ -27,6 +30,7 @@ typedef struct VFXModelAsset {
     float           bindArcDist[VFX_MODEL_MAX_BONES];
     Matrix          invBind[VFX_MODEL_MAX_BONES];
     Matrix          localBind[VFX_MODEL_MAX_BONES];
+    int             meshLiquidKinds[32];
 } VFXModelAsset;
 
 typedef struct VFXModelInstance {
@@ -102,6 +106,12 @@ static int s_locSunColor             = -1;
 static int s_locSkyColor             = -1;
 static int s_locGroundColor          = -1;
 static int s_locViewPos              = -1;
+static int s_locWaveTex              = -1;
+static int s_locSceneSnap            = -1;
+static int s_locInvRes               = -1;
+static int s_locHasSceneSnap         = -1;
+static int s_locLiquidKind           = -1;
+static int s_locNightFactor          = -1;
 
 // Cached per-frame camera/environment uniforms uploaded inside BeginShaderMode
 static Matrix  s_frameWorldFromShaderSpace;
@@ -110,7 +120,27 @@ static Vector3 s_frameSunColor   = { 1.0f, 0.96f, 0.90f };
 static Vector3 s_frameSkyColor   = { 0.35f, 0.45f, 0.65f };
 static Vector3 s_frameGroundColor = { 0.16f, 0.18f, 0.22f };
 static Vector3 s_frameViewPos    = { 0.0f, 5.0f, 10.0f };
+static float   s_frameNightFactor = 0.0f;
 static bool    s_frameUpdated    = false;
+
+static int ClassifyMeshLiquidKind(Color c) {
+    // Raylib stores glTF baseColorFactor as sRGB bytes; check saturation & value in sRGB.
+    float r = c.r / 255.0f;
+    float g = c.g / 255.0f;
+    float b = c.b / 255.0f;
+    // Incandescent golden eye iris: saturated high-R, warm-G, low-B
+    if (r > 0.92f && g > 0.55f && (r - b) > 0.72f) return 3;
+    // Bright white/ivory crystalline glint, fangs, claws
+    if (r > 0.84f && g > 0.78f && b > 0.64f) return 4;
+    // Deep recessed dark anatomy (mouth, tongue, pupil, nostril, eye socket)
+    if (r < 0.52f && g < 0.22f && b < 0.22f) {
+        return (r > g * 2.2f || r < 0.12f) ? 5 : 2;
+    }
+    // Foamy flowing fins, mane, antlers
+    if (r > 0.88f && g > 0.72f && b > 0.36f) return 1;
+    // Default sculpted liquid water body / scales / belly
+    return 0;
+}
 
 static inline Vector3 ColorToLinearVec3(Color c) {
     return (Vector3){ c.r / 255.0f, c.g / 255.0f, c.b / 255.0f };
@@ -407,6 +437,19 @@ void VFXModel_Init(void) {
     s_locSkyColor      = GetShaderLocation(s_shader, "u_skyColor");
     s_locGroundColor   = GetShaderLocation(s_shader, "u_groundColor");
     s_locViewPos       = GetShaderLocation(s_shader, "u_viewPos");
+    s_locWaveTex       = GetShaderLocation(s_shader, "u_waveTex");
+    s_locSceneSnap     = GetShaderLocation(s_shader, "u_sceneSnap");
+    s_locInvRes        = GetShaderLocation(s_shader, "u_invRes");
+    s_locHasSceneSnap  = GetShaderLocation(s_shader, "u_hasSceneSnap");
+    s_locLiquidKind    = GetShaderLocation(s_shader, "u_liquidKind");
+    s_locNightFactor   = GetShaderLocation(s_shader, "u_nightFactor");
+
+    BeginShaderMode(s_shader);
+    int waveSlot = 1;
+    if (s_locWaveTex >= 0) SetShaderValue(s_shader, s_locWaveTex, &waveSlot, SHADER_UNIFORM_INT);
+    int snapSlot = 2;
+    if (s_locSceneSnap >= 0) SetShaderValue(s_shader, s_locSceneSnap, &snapSlot, SHADER_UNIFORM_INT);
+    EndShaderMode();
 }
 
 void VFXModel_Unload(void) {
@@ -448,6 +491,24 @@ int VFXModel_RegisterAsset(const char *glbPath) {
     a->model = model;
     a->anims = anims;
     a->animCount = animCount;
+    static const int kDragonV12Kinds[16] = {
+        0, /* 0: skin */       0, /* 1: scale */      0, /* 2: belly */     1, /* 3: fin */
+        5, /* 4: mouth */      2, /* 5: nose */       5, /* 6: tongue */    2, /* 7: deep */
+        3, /* 8: eye */        2, /* 9: pupil */      4, /* 10: glint */    1, /* 11: mane */
+        4, /* 12: tooth */     0, /* 13: hornDetail */1, /* 14: horn */     4  /* 15: claw */
+    };
+    const bool isDragonV12 = ContainsCaseInsensitive(glbPath, "dragon_v12") && model.meshCount == 16;
+    for (int m = 0; m < model.meshCount && m < 32; m++) {
+        if (isDragonV12) {
+            a->meshLiquidKinds[m] = kDragonV12Kinds[m];
+        } else {
+            int matIdx = model.meshMaterial ? model.meshMaterial[m] : 0;
+            Color mc = (model.materials && matIdx >= 0 && matIdx < model.materialCount)
+                ? model.materials[matIdx].maps[MATERIAL_MAP_DIFFUSE].color
+                : WHITE;
+            a->meshLiquidKinds[m] = ClassifyMeshLiquidKind(mc);
+        }
+    }
     a->boneCount = model.skeleton.boneCount;
     if (a->boneCount > VFX_MODEL_MAX_BONES) {
         TraceLog(LOG_WARNING, "VFXModel: '%s' has %d bones (> %d max); clamping",
@@ -858,10 +919,11 @@ void VFXModel_UpdateFrame(Camera3D camera) {
     s_frameSunColor    = ColorToLinearVec3(Environment_GetSunColor());
     s_frameSkyColor    = ColorToLinearVec3(Environment_GetAmbientColor());
     s_frameGroundColor = Vector3Scale(s_frameSkyColor, 0.45f);
+    s_frameNightFactor = Environment_GetNightFactor();
     s_frameUpdated     = true;
 }
 
-static void DrawSingleInstance(const VFXModelInstance *inst) {
+static void DrawSingleInstance(const VFXModelInstance *inst, bool refractionPass) {
     const VFXModelAsset *asset = &s_assets[inst->assetHandle];
     if (!asset->used || asset->model.meshCount <= 0) return;
 
@@ -871,6 +933,22 @@ static void DrawSingleInstance(const VFXModelInstance *inst) {
     float skinnedFlag = (inst->posedBoneCount > 0) ? 1.0f : 0.0f;
     int   styleInt    = (int)inst->style;
     Vector3 glowRgb   = ColorToLinearVec3(inst->glowColor);
+
+    const unsigned int defTex = rlGetTextureIdDefault();
+    const Texture2D waveTex = (inst->style == VFX_MODEL_STYLE_LIQUID_WATER)
+        ? LiquidMesh_GetWaveTexture()
+        : (Texture2D){0};
+    const Texture2D sceneSnap = (refractionPass && inst->style == VFX_MODEL_STYLE_LIQUID_WATER)
+        ? SceneTargets_GetSceneSnapshotTexture()
+        : (Texture2D){0};
+    const int hasSnap = (sceneSnap.id > 0) ? 1 : 0;
+    const int w = (hasSnap && sceneSnap.width > 0)
+        ? sceneSnap.width
+        : (SceneTargets_GetWidth() > 0 ? SceneTargets_GetWidth() : GetScreenWidth());
+    const int h = (hasSnap && sceneSnap.height > 0)
+        ? sceneSnap.height
+        : (SceneTargets_GetHeight() > 0 ? SceneTargets_GetHeight() : GetScreenHeight());
+    const Vector2 invRes = { 1.0f / (float)(w > 1 ? w : 1), 1.0f / (float)(h > 1 ? h : 1) };
 
     // ENGINE_LANDMINES §8 & §10: set all uniforms inside BeginShaderMode right before DrawMesh
     BeginShaderMode(s_shader);
@@ -897,13 +975,26 @@ static void DrawSingleInstance(const VFXModelInstance *inst) {
     if (s_locSkyColor >= 0)      SetShaderValue(s_shader, s_locSkyColor, &s_frameSkyColor, SHADER_UNIFORM_VEC3);
     if (s_locGroundColor >= 0)   SetShaderValue(s_shader, s_locGroundColor, &s_frameGroundColor, SHADER_UNIFORM_VEC3);
     if (s_locViewPos >= 0)       SetShaderValue(s_shader, s_locViewPos, &s_frameViewPos, SHADER_UNIFORM_VEC3);
+    if (s_locInvRes >= 0)        SetShaderValue(s_shader, s_locInvRes, &invRes, SHADER_UNIFORM_VEC2);
+    if (s_locHasSceneSnap >= 0)  SetShaderValue(s_shader, s_locHasSceneSnap, &hasSnap, SHADER_UNIFORM_INT);
+    if (s_locNightFactor >= 0)   SetShaderValue(s_shader, s_locNightFactor, &s_frameNightFactor, SHADER_UNIFORM_FLOAT);
 
     if (inst->posedBoneCount > 0 && s_locBoneRows >= 0) {
         SetShaderValueV(s_shader, s_locBoneRows, inst->boneRows,
                         SHADER_UNIFORM_VEC4, inst->posedBoneCount * 3);
     }
 
+    rlActiveTextureSlot(1);
+    rlEnableTexture(waveTex.id > 0 ? waveTex.id : defTex);
+    rlActiveTextureSlot(2);
+    rlEnableTexture(hasSnap ? sceneSnap.id : defTex);
+    rlActiveTextureSlot(0);
+
     for (int m = 0; m < asset->model.meshCount; m++) {
+        if (s_locLiquidKind >= 0) {
+            int lKind = (m < 32) ? asset->meshLiquidKinds[m] : 0;
+            SetShaderValue(s_shader, s_locLiquidKind, &lKind, SHADER_UNIFORM_INT);
+        }
         int matIdx = asset->model.meshMaterial ? asset->model.meshMaterial[m] : 0;
         Material mat = (asset->model.materials && matIdx >= 0 && matIdx < asset->model.materialCount)
             ? asset->model.materials[matIdx]
@@ -919,7 +1010,21 @@ static void DrawSingleInstance(const VFXModelInstance *inst) {
         };
         DrawMesh(asset->model.meshes[m], mat, inst->worldMatrix);
     }
+    rlActiveTextureSlot(2);
+    rlDisableTexture();
+    rlActiveTextureSlot(1);
+    rlDisableTexture();
+    rlActiveTextureSlot(0);
     EndShaderMode();
+}
+
+bool VFXModel_HasLiquidInstances(void) {
+    for (int i = 0; i < VFX_MODEL_MAX_INSTANCES; i++) {
+        if (s_instances[i].active && s_instances[i].style == VFX_MODEL_STYLE_LIQUID_WATER) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void VFXModel_Draw(void) {
@@ -928,8 +1033,9 @@ void VFXModel_Draw(void) {
     // Pass 1: Opaque styles (SOLID_LIT, SOLID_AURA) with depth write on
     for (int i = 0; i < VFX_MODEL_MAX_INSTANCES; i++) {
         if (!s_instances[i].active) continue;
-        if (s_instances[i].style == VFX_MODEL_STYLE_QI_SPIRIT) continue;
-        DrawSingleInstance(&s_instances[i]);
+        if (s_instances[i].style == VFX_MODEL_STYLE_QI_SPIRIT ||
+            s_instances[i].style == VFX_MODEL_STYLE_LIQUID_WATER) continue;
+        DrawSingleInstance(&s_instances[i], false);
     }
 
     // Pass 2: Premultiplied translucent QI_SPIRIT (matches VFX_ResolvePremultiplied)
@@ -948,12 +1054,61 @@ void VFXModel_Draw(void) {
         for (int i = 0; i < VFX_MODEL_MAX_INSTANCES; i++) {
             if (!s_instances[i].active) continue;
             if (s_instances[i].style != VFX_MODEL_STYLE_QI_SPIRIT) continue;
-            DrawSingleInstance(&s_instances[i]);
+            DrawSingleInstance(&s_instances[i], false);
         }
         rlDrawRenderBatchActive();
         EndBlendMode();
         rlEnableBackfaceCulling();
         rlEnableDepthMask();
+    }
+}
+
+void VFXModel_DrawRefraction(void) {
+    if (!s_shaderReady || !VFXModel_HasLiquidInstances()) return;
+
+    rlDrawRenderBatchActive();
+    rlEnableDepthTest();
+    rlEnableDepthMask();
+    rlDisableBackfaceCulling();
+    BeginBlendMode(BLEND_ALPHA);
+    for (int i = 0; i < VFX_MODEL_MAX_INSTANCES; i++) {
+        if (!s_instances[i].active) continue;
+        if (s_instances[i].style != VFX_MODEL_STYLE_LIQUID_WATER) continue;
+        DrawSingleInstance(&s_instances[i], true);
+    }
+    rlDrawRenderBatchActive();
+    EndBlendMode();
+    rlEnableBackfaceCulling();
+}
+
+void VFXModel_DrawShadowPass(void) {
+    if (!EnvShadow_IsCapturing()) return;
+    Shader depthSh = EnvShadow_GetDepthShader();
+    Shader skinSh = EnvShadow_HasSkinnedDepthShader() ? EnvShadow_GetSkinnedDepthShader() : depthSh;
+    if (depthSh.id == 0) return;
+
+    for (int i = 0; i < VFX_MODEL_MAX_INSTANCES; i++) {
+        const VFXModelInstance *inst = &s_instances[i];
+        if (!inst->active) continue;
+        // Cast real directional shadows for solid and liquid 3D dragon/VFX models
+        if (inst->style == VFX_MODEL_STYLE_QI_SPIRIT) continue;
+        if (ComputeEffectiveDissolve(inst) >= 0.92f) continue;
+
+        const VFXModelAsset *asset = &s_assets[inst->assetHandle];
+        if (!asset->used || asset->model.meshCount <= 0) continue;
+
+        bool useSkin = (inst->posedBoneCount > 0 && EnvShadow_HasSkinnedDepthShader());
+        Shader sh = useSkin ? skinSh : depthSh;
+        BeginShaderMode(sh);
+        if (useSkin) {
+            EnvShadow_SetSkinnedBoneRows((const Vector4 *)inst->boneRows, inst->posedBoneCount);
+        }
+        Material mat = LoadMaterialDefault();
+        mat.shader = sh;
+        for (int m = 0; m < asset->model.meshCount; m++) {
+            DrawMesh(asset->model.meshes[m], mat, inst->worldMatrix);
+        }
+        EndShaderMode();
     }
 }
 

@@ -17,9 +17,10 @@
 #define VFX_MODEL_MAX_BONES     64
 
 typedef enum {
-    VFX_MODEL_STYLE_SOLID_LIT = 0, // Opaque stylized lit model (baked vertex colors / albedo)
-    VFX_MODEL_STYLE_QI_SPIRIT = 1, // Translucent premultiplied qi spirit (core coverage + rim + qi veins + dissolve)
-    VFX_MODEL_STYLE_SOLID_AURA = 2 // Opaque body + emissive qi veins + Fresnel rim + dissolve
+    VFX_MODEL_STYLE_SOLID_LIT = 0,    // Opaque stylized lit model (baked vertex colors / albedo)
+    VFX_MODEL_STYLE_QI_SPIRIT = 1,    // Translucent premultiplied qi spirit (core coverage + rim + qi veins + dissolve)
+    VFX_MODEL_STYLE_SOLID_AURA = 2,   // Opaque body + emissive qi veins + Fresnel rim + dissolve
+    VFX_MODEL_STYLE_LIQUID_WATER = 3  // Refractive sculpted liquid water model (drawn in world refraction pass)
 } VFXModelStyle;
 
 typedef struct VFXModelSpawnParams {
@@ -45,6 +46,9 @@ void VFXModel_Unload(void);
 void VFXModel_Update(float dt);
 void VFXModel_UpdateFrame(Camera3D camera);
 void VFXModel_Draw(void);
+bool VFXModel_HasLiquidInstances(void);
+void VFXModel_DrawRefraction(void);
+void VFXModel_DrawShadowPass(void);
 
 // Asset registry (cached via ResourceManager; never unloaded manually)
 int  VFXModel_RegisterAsset(const char *glbPath);

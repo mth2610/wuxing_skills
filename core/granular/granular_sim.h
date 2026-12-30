@@ -93,6 +93,7 @@ typedef struct {
     float   spinDown;         // [0..1] spin-down collapse progress (0=active, 1=settled)
     float   implosionPull;    // [0..1] Haboob core pinch compression (tightens waist & boosts spin)
     float   swayAmp;          // Sinuous tornado spine sway amplitude (m; <=0 uses default 0.24m)
+    int owner;                // Positive composer handle, 0 for an independent wave
 } GranularWaveDesc;
 
 typedef struct {
@@ -104,6 +105,7 @@ typedef struct {
     float   contactAO;          // [0..1] neighbor packing density for crevice shading
     uint32_t materialId;
     uint32_t flags;             // 0=free, 1=resting, 2=saltating
+    int owner;                // One owner per submitted cluster, 0 for unowned grains
 } GranularGrainState;
 
 /* Shared CPU/GPU input validation. No change to the packed layouts. */
@@ -171,6 +173,12 @@ void GranularSim_DrawBody(Camera3D camera);
 #endif
 void GranularSim_DrawShadowPass(void);
 int  GranularSim_GetActiveCount(void);
+// Remaining dynamic slots at the current quality. Initialize the backend first.
+int  GranularSim_GetAvailableCount(void);
+// Release only this positive handle's grains and waves. Map litter is independent.
+void GranularSim_RemoveOwner(int owner);
+// Reset and explicit cluster replacement invalidate composer timelines.
+unsigned int GranularSim_GetGeneration(void);
 GranularSimStats GranularSim_GetStats(void);
 
 // High-performance resting map litter ("Sleep-Bed + Active-Vortex"):

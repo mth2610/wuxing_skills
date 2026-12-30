@@ -330,6 +330,6 @@ void main()
     float spec = pow(max(dot(N, H), 0.0), max(opt.glintSharp, 24.0));
     litBody += opt.highCol * (spec * opt.glintInt * glintMask * sunVis * (0.4 + 0.6 * ao));
 
-    float coverage = smoothstep(0.0, -0.32, dist) * 0.84 * lifeFade;
+    float coverage = smoothstep(0.0, 0.32, -dist) * 0.84 * lifeFade;
     finalColor = VFX_ResolveBody(litBody, 1.0, coverage);
 }
