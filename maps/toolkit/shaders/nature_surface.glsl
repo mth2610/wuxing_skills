@@ -110,8 +110,8 @@ float FoliageShadowVisibility(vec4 lightSpace, vec4 staticLightSpace,
         }
     }
 
-    // Physical botanical shadow floor: crisp sunlit-vs-shaded contrast without black crush
-    float translucentVis = mix(0.38, 1.0, rawCombined);
+    // Physical botanical shadow floor: crisp sunlit-vs-shaded contrast with sky fill (no black crush)
+    float translucentVis = mix(0.46, 1.0, rawCombined);
     return mix(1.0, translucentVis, shadowFade);
 }
 
@@ -282,9 +282,9 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
     float lLenSq = dot(u_lightDir, u_lightDir);
     vec3 lightDir = (lLenSq > 1e-8) ? (u_lightDir * inversesqrt(lLenSq)) : vec3(0.0, 1.0, 0.0);
 
-    float unresolved = max(FastRamp(0.38, 1.18, fwU), FastRamp(0.14, 0.38, fwH));
-    float tipConvergence = FastRamp(0.72, 0.98, h);
-    float antiShimmer = max(max(unresolved, FastRamp(10.0, 28.0, distToCam)), tipConvergence * 0.88);
+    float unresolved = max(FastRamp(0.34, 1.05, fwU), FastRamp(0.12, 0.34, fwH));
+    float tipConvergence = FastRamp(0.68, 0.96, h);
+    float antiShimmer = max(max(unresolved, FastRamp(8.0, 22.0, distToCam)), tipConvergence * 0.88);
 
     vec3 faceNormal;
     vec3 n;
@@ -489,7 +489,7 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
                 float shiftedTH = tDotHUnnorm - (h - 0.48) * 0.10;
                 float invTangentLenSq = 1.0 / max(dot(faceNormal.xz, faceNormal.xz), 1e-4);
                 float sinTHSq = clamp(1.0 - (shiftedTH * shiftedTH) * invTangentLenSq, 0.0, 1.0);
-                float specAA = (1.0 - antiShimmer) * archWindow * specScale * (1.0 - FastRamp(9.0, 24.0, distToCam));
+                float specAA = (1.0 - antiShimmer) * archWindow * specScale * (1.0 - FastRamp(7.0, 18.0, distToCam));
                 float sinTH4 = sinTHSq * sinTHSq;
                 vec3 anisoSpec = mix(baseColor, vec3(0.92, 0.91, 0.82), 0.36) * (sinTH4 * 0.042 * specAA * max(NdotH + 0.18, 0.0));
                 float waxySpec = FastPow8(NdotH) * (0.012 * h) * specAA;

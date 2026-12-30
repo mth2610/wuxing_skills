@@ -29,17 +29,45 @@ static int MapRegion_AxisInterval(const float *points, int count, float value)
 static float *MapRegion_CreateStitchedAxis(float minVal, float step, int count,
                                            float localMin, float localStep, int localCount, int *outCount)
 {
-    float *axis = (float *)MemAlloc((unsigned int)(count + localCount) * sizeof(float));
-    if (!axis) return NULL;
+    // Subdivide regional DEM axis to step/4 (e.g. 7.5m) within 270m of the local grid so
+    // near-village river bends, capes, and opposite-bank shorelines curve smoothly instead of
+    // slicing at coarse 30m DEM corners.
+    const float refineSpan = 270.0f;
     const float localMax = localMin + (float)(localCount - 1) * localStep;
+    const float refineMin = localMin - refineSpan;
+    const float refineMax = localMax + refineSpan;
+    const int extraCap = (int)(2.0f * refineSpan / fmaxf(step * 0.25f, 1.0f)) + 32;
+    float *axis = (float *)MemAlloc((unsigned int)(count + localCount + extraCap) * sizeof(float));
+    if (!axis) return NULL;
     int cursor = 0;
-    for (int i = 0; i < count && minVal + (float)i * step < localMin; ++i)
-        axis[cursor++] = minVal + (float)i * step;
+    for (int i = 0; i < count; ++i) {
+        const float c0 = minVal + (float)i * step;
+        if (c0 >= localMin) break;
+        axis[cursor++] = c0;
+        if (c0 >= refineMin) {
+            for (int sub = 1; sub < 4; ++sub) {
+                const float cs = c0 + step * ((float)sub * 0.25f);
+                if (cs < localMin - 0.15f) axis[cursor++] = cs;
+            }
+        }
+    }
     for (int i = 0; i < localCount; ++i)
         axis[cursor++] = localMin + (float)i * localStep;
+    // Subdivide the gap between localMax and the first coarse DEM line > localMax if wide
+    float prevOut = localMax;
     for (int i = 0; i < count; ++i) {
         const float coordinate = minVal + (float)i * step;
-        if (coordinate > localMax) axis[cursor++] = coordinate;
+        if (coordinate <= localMax) continue;
+        if (prevOut < refineMax) {
+            const float span = coordinate - prevOut;
+            const int divs = (span > step * 0.35f) ? (int)ceilf(span / (step * 0.25f)) : 1;
+            for (int sub = 1; sub < divs; ++sub) {
+                const float cs = prevOut + span * ((float)sub / (float)divs);
+                if (cs > prevOut + 0.15f && cs < coordinate - 0.15f) axis[cursor++] = cs;
+            }
+        }
+        axis[cursor++] = coordinate;
+        prevOut = coordinate;
     }
     *outCount = cursor;
     return axis;
@@ -205,6 +233,7 @@ static Texture2D s_activeRegionMacroTex = {0};
 static unsigned int s_regionMacroLocShaderId = 0;
 static int s_regionMacroLocBounds = -1;
 static int s_regionMacroLocHas = -1;
+static int s_regionMacroLocWaterY = -1;
 
 static float Region_SampleHeightFast(const MapRegionTerrain *region, float x, float z)
 {
@@ -413,6 +442,7 @@ void MapProp_DrawRegionTiles(const MapRegionTerrain *region, Vector3 eye, float 
             if (s_regionMacroLocShaderId != shader.id) {
                 s_regionMacroLocBounds = GetShaderLocation(shader, "u_regionMacroBounds");
                 s_regionMacroLocHas = GetShaderLocation(shader, "u_hasRegionMacro");
+                s_regionMacroLocWaterY = GetShaderLocation(shader, "u_regionWaterY");
                 s_regionMacroLocShaderId = shader.id;
             }
             const bool hasMacro = (region->macroReady && region->macroTex.id != 0);
@@ -420,6 +450,10 @@ void MapProp_DrawRegionTiles(const MapRegionTerrain *region, Vector3 eye, float 
             const float hasVal = hasMacro ? 1.0f : 0.0f;
             if (s_regionMacroLocHas >= 0)
                 SetShaderValue(shader, s_regionMacroLocHas, &hasVal, SHADER_UNIFORM_FLOAT);
+            if (s_regionMacroLocWaterY >= 0) {
+                const float waterY = region->hasWaterLevel ? region->waterLevelY : -10000.0f;
+                SetShaderValue(shader, s_regionMacroLocWaterY, &waterY, SHADER_UNIFORM_FLOAT);
+            }
             if (hasMacro && s_regionMacroLocBounds >= 0) {
                 const float spanX = fmaxf((float)(region->cols - 1) * region->stepX, 1.0f);
                 const float spanZ = fmaxf((float)(region->rows - 1) * region->stepZ, 1.0f);
@@ -616,6 +650,15 @@ float MapProp_SnapRegionPatchBorderHeight(const MapRegionTerrain *region, const 
     const bool onWestOrEast = (fabsf(x - patch->minX) <= eps || fabsf(x - patch->maxX) <= eps);
     const bool onNorthOrSouth = (fabsf(z - patch->minZ) <= eps || fabsf(z - patch->maxZ) <= eps);
     if (onWestOrEast && !onNorthOrSouth) {
+        // Snap against the ACTUAL stitched region meshZ intervals (2.5m / 7.5m / 30m) rather than
+        // coarse DEM stepZ so patches bordering stitched high-res rings never open chord cracks.
+        if (region->meshZ && region->meshRows >= 2) {
+            const int row = MapRegion_AxisInterval(region->meshZ, region->meshRows, z);
+            const float z0 = region->meshZ[row];
+            const float z1 = region->meshZ[row + 1];
+            const float t = Clamp((z - z0) / fmaxf(z1 - z0, 1e-5f), 0.0f, 1.0f);
+            return Lerp(heightFn(x, z0, ctx), heightFn(x, z1, ctx), t);
+        }
         const float v = (z - region->minZ) / region->stepZ;
         const float z0 = region->minZ + floorf(v) * region->stepZ;
         const float z1 = z0 + region->stepZ;
@@ -623,6 +666,13 @@ float MapProp_SnapRegionPatchBorderHeight(const MapRegionTerrain *region, const 
         return Lerp(heightFn(x, z0, ctx), heightFn(x, z1, ctx), t);
     }
     if (onNorthOrSouth && !onWestOrEast) {
+        if (region->meshX && region->meshCols >= 2) {
+            const int col = MapRegion_AxisInterval(region->meshX, region->meshCols, x);
+            const float x0 = region->meshX[col];
+            const float x1 = region->meshX[col + 1];
+            const float t = Clamp((x - x0) / fmaxf(x1 - x0, 1e-5f), 0.0f, 1.0f);
+            return Lerp(heightFn(x0, z, ctx), heightFn(x1, z, ctx), t);
+        }
         const float u = (x - region->minX) / region->stepX;
         const float x0 = region->minX + floorf(u) * region->stepX;
         const float x1 = x0 + region->stepX;

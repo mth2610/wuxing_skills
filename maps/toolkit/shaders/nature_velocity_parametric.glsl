@@ -27,6 +27,7 @@ out vec4 v_prevClip;
 out float v_reactive;
 
 #define NATURE_VISIBLE_TUFT_LOD
+#include "maps/toolkit/shaders/meadow_palette.glsl"
 #include "maps/toolkit/shaders/nature_parametric.glsl"
 #include "maps/toolkit/shaders/meadow_bend.glsl"
 
@@ -48,7 +49,7 @@ vec3 ExpandRibbonForBend(vec3 spineCenter, vec2 windBend, float dispLen, float h
             vec3 bentN = cross(bentSide, bentTangent);
             vec3 vDir = toCamBend * inversesqrt(max(dot(toCamBend, toCamBend), 1e-6));
             float edgeOnBend = 1.0 - abs(dot(bentN, vDir));
-            float bendAssist = edgeOnBend * edgeOnBend * mix(0.45, 0.85, smoothstep(0.35, 0.92, h));
+            float bendAssist = edgeOnBend * edgeOnBend * mix(0.26, 0.56, smoothstep(0.35, 0.92, h));
             vec3 adjSide = mix(bentSide, viewSideBend, bendAssist);
             bentSide = adjSide * inversesqrt(max(dot(adjSide, adjSide), 1e-8));
         }

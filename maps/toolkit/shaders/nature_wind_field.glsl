@@ -127,10 +127,17 @@ vec2 NatureVegetationWindBend(vec3 worldPosition, vec2 phaseUV,
 
     // speed * normalize(velocity) == velocity. Both axial and transverse
     // components share that factor, so no per-vertex wind normalization.
-    vec2 bend = velocity * compliance;
+    // Spatially coherent ~2.4m cluster wind phase breaks synchronized parallel stripes
+    // while keeping both lit and TAA velocity shaders 100% bit-synchronized.
+    vec2 clId = floor(worldPosition.xz * 0.42);
+    vec2 clP = fract(clId * vec2(0.1031, 0.1030));
+    clP += dot(clP, clP.yx + 33.33);
+    float clRand = fract((clP.x + clP.y) * clP.x);
+    vec2 bend = velocity * (compliance * (0.88 + 0.24 * clRand));
     if (u_natureWindResponse.y != 0.0) {
         float phase = mod(time * u_natureWindResponse.z, 6283.185307)
                     + dot(worldPosition.xz, vec2(0.55, -0.45))
+                    + clRand * 3.4557519
                     + dot(phaseUV, vec2(6.2831853, 3.1415926));
         float s1 = sin(phase);
         float c1 = cos(phase);

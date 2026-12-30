@@ -115,6 +115,50 @@ def measure_horizon(path: Path) -> dict:
     }
 
 
+def measure_landscape_cohesion(path: Path) -> dict:
+    """Measure grass-to-terrain transition smoothness and midground tree shadow fill ratio."""
+    rgb = load_rgb(path)
+    h, w, _ = rgb.shape
+    y = to_luma(rgb)
+    # 1. Grass transition smoothness: scan 100x10 bands across lower-left/midground grass edge
+    # and report max 20-row jump ratio (Before review saw 1.0 -> 9.3 -> 13.8 = 13.8x jump).
+    x0, x1 = int(w * 0.12), int(w * 0.45)
+    band_diffs = []
+    for row in range(int(h * 0.40), int(h * 0.85), 10):
+        patch = y[row:min(h, row + 10), x0:x1]
+        if patch.shape[0] < 4:
+            continue
+        dx = np.abs(patch[:, 1:] - patch[:, :-1]).mean()
+        band_diffs.append(float(dx))
+    max_jump = 1.0
+    for i in range(len(band_diffs) - 2):
+        lo = max(band_diffs[i], 0.8)
+        hi = band_diffs[i + 2]
+        max_jump = max(max_jump, hi / lo)
+
+    # 2. Midground tree shadow fill ratio: compare darkest 5% shadow cores vs sunlit hillside (p80)
+    # in the midground tree band (y in [34%..68%], x in [20%..88%]).
+    mid = y[int(h * 0.34):int(h * 0.68), int(w * 0.20):int(w * 0.88)]
+    shadow_core_y = float(np.percentile(mid, 5))
+    sunlit_ground_y = float(np.percentile(mid, 80))
+    shadow_ratio_pct = 100.0 * shadow_core_y / max(sunlit_ground_y, 1.0)
+    # Shadow interior texture (local contrast inside darkest 15% pixels: crushed black -> ~0)
+    dark_mask = mid <= np.percentile(mid, 15)
+    mid_dx = np.abs(mid[:, 1:] - mid[:, :-1])
+    shadow_detail_dy = float(mid_dx[dark_mask[:, :-1]].mean()) if dark_mask[:, :-1].any() else 0.0
+
+    return {
+        "file": path.name,
+        "grass_edge_jump_ratio": round(max_jump, 2),
+        "grass_band_dY_min": round(min(band_diffs) if band_diffs else 0.0, 2),
+        "grass_band_dY_max": round(max(band_diffs) if band_diffs else 0.0, 2),
+        "shadow_core_Y": round(shadow_core_y, 2),
+        "sunlit_ground_Y": round(sunlit_ground_y, 2),
+        "tree_shadow_luma_ratio_pct": round(shadow_ratio_pct, 1),
+        "shadow_interior_detail_dY": round(shadow_detail_dy, 2),
+    }
+
+
 def run_capture(binary: str, out_png: Path, phase: int, origin: str, eye: str, target: str,
                 warmup: int, size: str, aa_mode: str, quality: int):
     env = os.environ.copy()
@@ -165,6 +209,8 @@ def main():
         ("vista_hill_dusk",       4, "7,2,-16",   "-43,19,-74",  "45,5,15"),
         ("vista_river_mountains", 1, "-56,1,-25", "-50,6,25",    "-85,12,-140"),
         ("vista_dinh_skyline",    1, "17,2,-18",  "31,7,-5",     "17,2,-18"),
+        ("vista_cohesion_exact",  1, "58,0,115",  "42,15,92",    "68,-1,128"),
+        ("vista_river_overlook",  1, "165,2,88",  "160,18,54",   "182,-2,185"),
     ]
 
     if args.mode in ("vista", "all"):
@@ -184,10 +230,13 @@ def main():
                         args.warmup, args.size, args.aa, args.quality)
 
     # Measure whatever exists in out_dir
+    report["cohesion"] = {}
     for name, *_ in vistas:
         p = args.out_dir / f"{name}.png"
         if p.exists():
             report["vista"][name] = measure_horizon(p)
+            if name in ("vista_cohesion_exact", "vista_river_overlook"):
+                report["cohesion"][name] = measure_landscape_cohesion(p)
 
     seq = [args.out_dir / f"shimmer_dinh_{args.aa}_{i}.png" for i in range(5)]
     if all(p.exists() for p in seq):

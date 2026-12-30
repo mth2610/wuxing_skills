@@ -169,15 +169,15 @@ static const MapLightingPhase kLightingPhases[7] = {
         .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 1.15f, .cloud = 0.36f, .mist = 1.35f,
     },
     {
-        .sky = {164, 196, 214, 255}, .propTint = {234, 230, 220, 255},
-        .ambient = {96, 114, 136, 255}, .sun = {255, 240, 208, 255},
-        .sunDirection = {0.74f, -0.46f, -0.49f}, .direct = 1.34f,
-        .fogNear = 72.0f, .fogFar = 225.0f, .fogDensity = 0.0054f, .fogCoverage = 0.42f,
-        .post = {.enabled = true, .exposure = 1.00f, .contrast = 1.05f, .saturation = 0.98f,
-                 .bloomIntensity = 0.19f, .bloomThreshold = 1.16f, .bloomKnee = 0.38f, .bloomScatter = 0.58f,
-                 .hueRestore = 0.18f, .highlightProtection = 0.42f, .gtaoStrength = 0.42f,
-                 .shadowTint = {0.92f, 0.96f, 1.05f}, .highlightTint = {1.03f, 1.00f, 0.94f}, .gtaoTint = {0.64f, 0.68f, 0.60f}},
-        .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.85f, .cloud = 0.40f, .mist = 0.85f,
+        .sky = {166, 198, 218, 255}, .propTint = {236, 232, 220, 255},
+        .ambient = {108, 126, 148, 255}, .sun = {255, 238, 198, 255},
+        .sunDirection = {0.74f, -0.46f, -0.49f}, .direct = 1.24f,
+        .fogNear = 76.0f, .fogFar = 235.0f, .fogDensity = 0.0050f, .fogCoverage = 0.40f,
+        .post = {.enabled = true, .exposure = 1.00f, .contrast = 1.04f, .saturation = 0.99f,
+                 .bloomIntensity = 0.17f, .bloomThreshold = 1.18f, .bloomKnee = 0.38f, .bloomScatter = 0.55f,
+                 .hueRestore = 0.18f, .highlightProtection = 0.42f, .gtaoStrength = 0.38f,
+                 .shadowTint = {0.90f, 0.95f, 1.06f}, .highlightTint = {1.04f, 1.00f, 0.93f}, .gtaoTint = {0.66f, 0.70f, 0.62f}},
+        .night = 0.0f, .moonOcclusion = 0.0f, .godRay = 0.85f, .cloud = 0.40f, .mist = 0.82f,
     },
     {
         .sky = {168, 204, 224, 255}, .propTint = {242, 240, 234, 255},
@@ -414,18 +414,35 @@ static float DemMaterialWeight(float x, float z)
 
 static float ShapeRegionRelief(float x, float z, float demY)
 {
+    float outY = demY;
+    // Soften rigid 30m DEM corner peninsulas right along Sông Chu's waterline (REGIONAL_WATER_Y)
+    // via a local 5-point Laplacian round-off + organic alluvial bank meander so river capes curve
+    // naturally instead of slicing at 90-degree DEM grid corners.
+    const float shoreProx = 1.0f - Smooth(0.0f, 6.5f, fabsf(demY - REGIONAL_WATER_Y));
+    if (shoreProx > 0.001f && s_region.heights) {
+        const float regW = Smooth(0.15f, 0.85f, DemWeight(x, z));
+        if (regW > 0.001f) {
+            const float avg = 0.25f * (MapProp_SampleRegionHeight(&s_region, x + 22.0f, z) +
+                                       MapProp_SampleRegionHeight(&s_region, x - 22.0f, z) +
+                                       MapProp_SampleRegionHeight(&s_region, x, z + 22.0f) +
+                                       MapProp_SampleRegionHeight(&s_region, x, z - 22.0f));
+            const float meander = 0.58f * sinf(x * 0.036f + z * 0.028f + 0.9f * cosf(z * 0.024f - x * 0.019f))
+                                + 0.28f * cosf(x * 0.068f - z * 0.052f);
+            outY = Lerp(outY, Lerp(outY, avg, 0.46f) + meander, shoreProx * regW);
+        }
+    }
     // Add geological ridge crests, diagonal rain-erosion gullies, and limestone ledges on
     // elevated DEM slopes (>5 m) so coarse 30 m SRTM hills break out of smooth clay domes
     // while leaving flat valley floors, roads, and rivers 100% untouched.
-    const float elevMask = Smooth(5.0f, 20.0f, demY);
-    if (elevMask <= 0.001f) return demY;
+    const float elevMask = Smooth(5.0f, 20.0f, outY);
+    if (elevMask <= 0.001f) return outY;
     const float r1 = 1.0f - fabsf(sinf(x * 0.0175f + z * 0.0125f + 0.65f * cosf(z * 0.022f - x * 0.014f)));
     const float r2 = 1.0f - fabsf(sinf(x * 0.0310f - z * 0.0240f + 1.1f));
     const float ridge = (r1 * r1 * 5.6f + r2 * 2.4f);
     const float gWave = 0.5f + 0.5f * sinf(x * 0.028f + z * 0.036f + 0.8f * sinf(x * 0.012f));
     const float gully = -3.4f * gWave * gWave;
-    const float terrace = 1.35f * sinf(demY * 0.24f + x * 0.018f - z * 0.015f);
-    return demY + elevMask * (ridge + gully + terrace);
+    const float terrace = 1.35f * sinf(outY * 0.24f + x * 0.018f - z * 0.015f);
+    return outY + elevMask * (ridge + gully + terrace);
 }
 
 static float BlendedHeight(float x, float z)
@@ -785,9 +802,15 @@ static Model CreateGroundMeshEx(const float *xs, int cols, const float *zs, int 
             const int i = row * cols + col;
             const float x = xs[col];
             const float z = zs[row];
-            const float y = snapPatch
+            const float yBase = snapPatch
                 ? MapProp_SnapRegionPatchBorderHeight(&s_region, snapPatch, x, z, BlendedHeightCb, NULL)
                 : BlendedHeight(x, z);
+            // Watertight 1-quad underground skirt along the village/region boundary eliminates any
+            // 1-pixel rasterization crack between s_villageTerrain and s_villageRegion pipelines.
+            const bool interiorSkirtVert = (region && !snapPatch &&
+                                            x > GRID_MIN_X + 0.1f && x < GRID_MAX_X - 0.1f &&
+                                            z > GRID_MIN_Z + 0.1f && z < GRID_MAX_Z - 0.1f);
+            const float y = interiorSkirtVert ? (yBase - 0.05f) : yBase;
             const float blend = region ? 1.0f : DemMaterialWeight(x, z);
             const VillageSoil soil = blend < 1.0f ? SampleVillageSoil(x, z) : (VillageSoil){0};
             Vector3 distantNormal = {0, 1, 0};
@@ -833,7 +856,12 @@ static Model CreateGroundMeshEx(const float *xs, int cols, const float *zs, int 
             if (region && !snapPatch) {
                 const float mx = 0.5f * (xs[col] + xs[col + 1]);
                 const float mz = 0.5f * (zs[row] + zs[row + 1]);
-                if (InsideVillageTerrain(mx, mz) || MapWorldStream_IsInsideAnyPatch(&s_worldStream, mx, mz))
+                // Leave a 1-quad underground skirt tucked beneath s_terrain's perimeter (GRID_STEP=2.5m)
+                // so no 1-pixel sky crack can ever open along x=+-145 or z=+-117.5.
+                const bool strictlyInsideVillage =
+                    mx > GRID_MIN_X + GRID_STEP && mx < GRID_MAX_X - GRID_STEP &&
+                    mz > GRID_MIN_Z + GRID_STEP && mz < GRID_MAX_Z - GRID_STEP;
+                if (strictlyInsideVillage || MapWorldStream_IsInsideAnyPatch(&s_worldStream, mx, mz))
                     continue;
             }
             const unsigned short a = (unsigned short)(row * cols + col);
@@ -912,6 +940,8 @@ static bool CreateRegion(void)
         !MapProp_LoadRegionElevation(&s_region, elevPath,
                                      GRID_STEP, GRID_MIN_X, GRID_MIN_Z, GRID_MAX_X, GRID_MAX_Z))
         return false;
+    s_region.waterLevelY = REGIONAL_WATER_Y;
+    s_region.hasWaterLevel = true;
 
     // Register streamed sub-zones from manifest (supporting base + post-release patch expansions).
     s_extraZoneCount = 0;
@@ -1005,6 +1035,17 @@ static bool OnApproach(float x, float z, float clearance)
     return false;
 }
 
+// Shared organic woodland grove field used by both outer forest placement and the baked
+// regional canopy macro map (u_regionMacroTex.a) so groves cluster in moist foothills/bends
+// with wide grassy clearings between them AND have matching understory ground footprints.
+static float RegionalGroveMask(float x, float z)
+{
+    const float w0 = sinf(x * 0.0072f + z * 0.0056f + 0.7f * cosf(z * 0.0095f - x * 0.0042f));
+    const float w1 = cosf(x * 0.0058f - z * 0.0084f + 0.6f * sinf(x * 0.011f));
+    const float w2 = 0.35f * sinf(x * 0.0175f - z * 0.0145f + 1.2f);
+    return Clamp(0.50f + 0.42f * (w0 * w1) + 0.28f * w2, 0.0f, 1.0f);
+}
+
 static void AddForestTree(MapTreePlacement *trees, int *count, float x, float z,
                           uint32_t seed, bool authored, float woodland)
 {
@@ -1021,25 +1062,64 @@ static void AddForestTree(MapTreePlacement *trees, int *count, float x, float z,
         OnApproach(x, z, 9.0f) || GetWaterInfoLamKinhMap(x, z, NULL, NULL)) return;
 
     const float variant = UnitHash(seed);
+    const float formRoll = UnitHash(seed + 431u);
+    const float sizeRoll = UnitHash(seed + 183u);
+    const float aspectRoll = UnitHash(seed + 61u);
     const float layered = Clamp(woodland, 0.0f, 1.0f);
-    const float scale = (0.67f + 0.48f * UnitHash(seed + 183u)) * (1.0f + 0.31f * layered);
-    const float heightScale = 0.85f + 0.48f * UnitHash(seed + 61u);
+    const float baseScale = (0.76f + 0.36f * sizeRoll) * (1.0f + 0.26f * layered);
+
+    // 5 explicit botanical silhouette proportions break uniform "mushroom-tree" rows:
+    //   40% standard mature | 20% wide low spreading | 15% tall narrow | 15% low sapling | 10% landmark/riparian
+    float scaleXZ, scaleY;
     MapTreeArchetype type = (authored || woodland > 0.13f || (fabsf(x) < 235.0f && fabsf(z) < 180.0f))
         ? MAP_TREE_VALLEY_BROADLEAF : MAP_TREE_MEADOW_OAK;
-    if (ground.y > 55.0f && variant > 0.63f) type = MAP_TREE_ANCIENT_PINE;
-    else if (!authored && variant < 0.18f) type = MAP_TREE_BAMBOO;
-    else if (!authored && variant < 0.29f && ground.y < 7.0f && woodland > 0.15f)
-        type = MAP_TREE_WEEPING_WILLOW;
-    const Color sunlit = ColorLerp((Color){142, 174, 114, 255}, (Color){206, 224, 146, 255}, variant);
-    const Color sheltered = ColorLerp((Color){112, 146, 96, 255}, (Color){174, 196, 126, 255}, variant);
+
+    if (formRoll < 0.40f) {
+        // 40% Standard mature canopy
+        scaleXZ = baseScale * (0.90f + 0.28f * sizeRoll);
+        scaleY  = baseScale * (0.92f + 0.24f * aspectRoll);
+    } else if (formRoll < 0.60f) {
+        // 20% Wide low spreading crown
+        scaleXZ = baseScale * (1.24f + 0.34f * sizeRoll);
+        scaleY  = baseScale * (0.70f + 0.20f * aspectRoll);
+        if (!authored) type = MAP_TREE_VALLEY_BROADLEAF;
+    } else if (formRoll < 0.75f) {
+        // 15% Tall slender silhouette (keep gnarled cliff-pine strictly on mountain slopes > 42m;
+        // lowland valley groves stay lush full-canopy slender broadleafs — never bare poles!)
+        scaleXZ = baseScale * (0.72f + 0.18f * sizeRoll);
+        scaleY  = baseScale * (1.20f + 0.26f * aspectRoll);
+        if (!authored && ground.y > 42.0f) type = MAP_TREE_ANCIENT_PINE;
+        else if (!authored) type = MAP_TREE_VALLEY_BROADLEAF;
+    } else if (formRoll < 0.90f) {
+        // 15% Low bushy sapling / understory skirt tree
+        scaleXZ = baseScale * (0.50f + 0.24f * sizeRoll);
+        scaleY  = baseScale * (0.44f + 0.24f * aspectRoll);
+        if (!authored) type = MAP_TREE_VALLEY_BROADLEAF;
+    } else {
+        // 10% Ancient landmark / lush riparian willow or highland bamboo accent
+        scaleXZ = baseScale * (1.16f + 0.32f * sizeRoll);
+        scaleY  = baseScale * (1.02f + 0.26f * aspectRoll);
+        if (!authored && ground.y < -4.5f && RegionalRiverDistance(x, z) < 130.0f && variant < 0.45f)
+            type = MAP_TREE_WEEPING_WILLOW;
+        else if (!authored && variant < 0.32f)
+            type = MAP_TREE_BAMBOO;
+        else
+            type = MAP_TREE_VALLEY_BROADLEAF;
+    }
+
+    if (ground.y > 55.0f && variant > 0.58f) type = MAP_TREE_ANCIENT_PINE;
+    else if (!authored && variant < 0.10f && formRoll >= 0.75f) type = MAP_TREE_BAMBOO;
+
+    const Color sunlit = ColorLerp((Color){136, 168, 106, 255}, (Color){204, 220, 138, 255}, variant);
+    const Color sheltered = ColorLerp((Color){104, 140, 88, 255}, (Color){170, 192, 118, 255}, variant);
     Color canopyTint = ColorLerp(sunlit, sheltered, layered);
-    // Natural multi-species highland foliage accents (subtle warm olive-ochre canopies)
-    if (!authored && type != MAP_TREE_BAMBOO && UnitHash(seed + 997u) > 0.84f)
-        canopyTint = ColorLerp(canopyTint, (Color){196, 178, 102, 255}, 0.36f);
+    // Natural multi-species highland foliage accents (warm olive-ochre & deep sage canopies)
+    if (!authored && type != MAP_TREE_BAMBOO && UnitHash(seed + 997u) > 0.78f)
+        canopyTint = ColorLerp(canopyTint, (Color){194, 174, 96, 255}, 0.38f);
     trees[(*count)++] = (MapTreePlacement){
         .position = ground,
-        .scaleXZ = scale,
-        .scaleY = scale * heightScale,
+        .scaleXZ = scaleXZ,
+        .scaleY = scaleY,
         .rotationDeg = variant * 360.0f,
         .phase = UnitHash(seed + 1723u),
         .canopyTint = canopyTint,
@@ -1147,42 +1227,61 @@ static void CreateForest(void)
         const int before = count;
         PlantRoadWoods(trees, &count);
         TraceLog(LOG_INFO, "LAM_KINH_WOODLAND: roadside=%d", count-before);
-        // Organic clustered woodland groves beyond the glades and on surrounding foothills
-        // (avoids evenly-spaced isolated lollipop trees across bare open floodplains).
-        for (int row = 0; row <= 74; ++row) {
-            for (int col = 0; col <= 173; ++col) {
-                const uint32_t seed = (uint32_t)(row * 191 + col + 3401);
-                if (UnitHash(seed) < 0.29f) continue;
-                const float x = -675.0f + 24.0f * col + 22.0f * (UnitHash(seed + 771u) - 0.5f);
-                const float z = -1110.0f + 24.0f * row + 22.0f * (UnitHash(seed + 419u) - 0.5f);
-                if (InsideVillageTerrain(x, z) || (InValleyWoodlandGrid(x, z) && ValleyWoodland(x, z) >= 0.13f) || (x > 2825.0f && x < 3100.0f && z > 130.0f && z < 400.0f)) continue;
-                const float h = BlendedHeight(x, z);
-                const float distV = hypotf(x, z);
-                const float groveNoise = sinf(x * 0.0085f + z * 0.0062f) * cosf(x * 0.0053f - z * 0.0091f)
-                                       + 0.35f * sinf(x * 0.019f - z * 0.015f);
-                if (distV > 360.0f && groveNoise < 0.24f) continue;
-                if (h > 95.0f && ValleyWoodland(x, z) < 0.08f) continue;
-                if (h > 12.0f && groveNoise < 0.30f && ValleyWoodland(x, z) < 0.08f) continue;
-                AddForestTree(trees, &count, x, z, seed, false, 0.0f);
+        // Organic asymmetric woodland groves across Sông Chu's opposite bank & surrounding hills:
+        // coarse grove centers spawn tight multi-story clusters (5..10 mature + sapling trees)
+        // separated by wide open grassy hillsides so distant vistas read as real forests & glades
+        // instead of evenly spaced isolated dots.
+        for (int row = 0; row <= 32; ++row) {
+            for (int col = 0; col <= 72; ++col) {
+                const uint32_t seed = (uint32_t)(row * 257 + col * 19 + 3401);
+                const float gx = -660.0f + 58.0f * col + 46.0f * (UnitHash(seed + 771u) - 0.5f);
+                const float gz = -1080.0f + 58.0f * row + 46.0f * (UnitHash(seed + 419u) - 0.5f);
+                if (InsideVillageTerrain(gx, gz) || (InValleyWoodlandGrid(gx, gz) && ValleyWoodland(gx, gz) >= 0.13f) ||
+                    (gx > 2825.0f && gx < 3100.0f && gz > 130.0f && gz < 400.0f)) continue;
+                const float h = BlendedHeight(gx, gz);
+                if (h < REGIONAL_WATER_Y + 1.4f || (h > 105.0f && ValleyWoodland(gx, gz) < 0.08f)) continue;
+                const float grove = RegionalGroveMask(gx, gz);
+                const float nearBankBonus = (RegionalRiverDistance(gx, gz) < 165.0f && h < 12.0f) ? 0.12f : 0.0f;
+                const float gate = (hypotf(gx, gz) < 260.0f) ? 0.44f : 0.56f;
+                if (grove + nearBankBonus < gate) continue;
+                if (UnitHash(seed) < 0.24f) continue;
+
+                const int members = 5 + (int)(UnitHash(seed + 53u) * 6.0f); // 5..10 trees per grove
+                const float groveSpread = 12.0f + 14.0f * UnitHash(seed + 89u);
+                const float groveAng = UnitHash(seed + 101u) * 6.2831853f;
+                const float ca = cosf(groveAng), sa = sinf(groveAng);
+                for (int k = 0; k < members; ++k) {
+                    const uint32_t ks = seed + (uint32_t)k * 1013u + 17u;
+                    // Asymmetric elongated grove footprint (denser mature core + sprawling sapling skirt)
+                    const float rNorm = (k == 0) ? 0.0f : powf(UnitHash(ks + 11u), 0.72f);
+                    const float th = UnitHash(ks + 29u) * 6.2831853f;
+                    const float lx = cosf(th) * rNorm * groveSpread * 1.25f;
+                    const float lz = sinf(th) * rNorm * groveSpread * 0.78f;
+                    const float tx = gx + lx * ca - lz * sa;
+                    const float tz = gz + lx * sa + lz * ca;
+                    if (InsideVillageTerrain(tx, tz)) continue;
+                    // Core trees get higher woodland score (taller/fuller); fringe members skew bushier
+                    const float memberWoodland = Clamp(0.85f - 0.55f * rNorm, 0.15f, 0.90f);
+                    AddForestTree(trees, &count, tx, tz, ks, false, memberWoodland);
+                }
             }
         }
-        // Outer regional mountain foothill groves (compact 3-tree clusters on mid-elevation slopes)
+        // Outer regional mountain foothill groves (compact 4-tree asymmetric clusters on mid-elevation slopes)
         for (int r = 1; r < s_region.rows; r += 5) {
             for (int c = 1; c < s_region.cols; c += 5) {
                 const uint32_t seed = (uint32_t)(r * s_region.cols + c + 13209);
-                if (UnitHash(seed) < 0.36f) continue;
+                if (UnitHash(seed) < 0.34f) continue;
                 const float gx = s_region.minX + s_region.stepX * c + 77.0f * (UnitHash(seed + 112u) - 0.5f);
                 const float gz = s_region.minZ + s_region.stepZ * r + 77.0f * (UnitHash(seed + 592u) - 0.5f);
                 if (gx >= -750.0f && gx <= 3500.0f && gz >= -1160.0f && gz <= 710.0f) continue;
                 const float gh = BlendedHeight(gx, gz);
                 if (gh < 9.0f || gh > 165.0f) continue;
-                const float groveNoise = sinf(gx * 0.0065f + gz * 0.0052f) * cosf(gx * 0.0047f - gz * 0.0073f);
-                if (groveNoise < 0.14f) continue;
-                for (int k = 0; k < 3; ++k) {
+                if (RegionalGroveMask(gx, gz) < 0.54f) continue;
+                for (int k = 0; k < 4; ++k) {
                     const uint32_t ks = seed + (uint32_t)k * 997u;
-                    const float ox = (k == 0) ? 0.0f : (18.0f * (UnitHash(ks + 13u) - 0.5f));
-                    const float oz = (k == 0) ? 0.0f : (18.0f * (UnitHash(ks + 41u) - 0.5f));
-                    AddForestTree(trees, &count, gx + ox, gz + oz, ks, false, 0.0f);
+                    const float ox = (k == 0) ? 0.0f : (22.0f * (UnitHash(ks + 13u) - 0.5f));
+                    const float oz = (k == 0) ? 0.0f : (22.0f * (UnitHash(ks + 41u) - 0.5f));
+                    AddForestTree(trees, &count, gx + ox, gz + oz, ks, false, 0.55f);
                 }
             }
         }
@@ -1212,13 +1311,14 @@ static float BaiDau_RegionCanopyCb(float x, float z, float y, Vector3 normal, vo
 {
     (void)ctx;
     if (InsideVillageTerrain(x, z)) return 0.0f;
-    if (RegionalRiverDistance(x, z) < 58.0f) return 0.0f;
-    // Dense valley/road groves + natural Vietnamese upland forest cover on moderate slopes (10m..280m)
+    if (y < REGIONAL_WATER_Y + 1.2f || RegionalRiverDistance(x, z) < 58.0f) return 0.0f;
+    // Align baked macro canopy & understory footprint directly with ValleyWoodland, RoadWoodland,
+    // and RegionalGroveMask so ground beneath every hillside grove carries rich leaf-litter & canopy tone.
     const float explicitWood = fmaxf(ValleyWoodland(x, z) * Smooth(-0.5f, 2.5f, y), RoadWoodland(x, z));
+    const float groveFootprint = Smooth(0.46f, 0.72f, RegionalGroveMask(x, z)) * Smooth(REGIONAL_WATER_Y + 1.5f, 6.0f, y) * 0.85f;
     const float slopeOk = Smooth(0.62f, 0.88f, normal.y);
-    const float uplandForest = Smooth(6.0f, 32.0f, y) * (1.0f - Smooth(240.0f, 440.0f, y)) * 0.72f;
-    const float patchVar = 0.65f + 0.35f * sinf(x * 0.011f + z * 0.008f) * cosf(x * 0.007f - z * 0.013f);
-    return Clamp(fmaxf(explicitWood, uplandForest * patchVar) * slopeOk, 0.0f, 1.0f);
+    const float uplandForest = Smooth(8.0f, 36.0f, y) * (1.0f - Smooth(240.0f, 440.0f, y)) * 0.70f;
+    return Clamp(fmaxf(fmaxf(explicitWood, groveFootprint), uplandForest * RegionalGroveMask(x, z)) * slopeOk, 0.0f, 1.0f);
 }
 
 static MapSurfaceShader s_villageMesh;
@@ -1985,15 +2085,19 @@ static MapWaterSurface CreateVillageRiver(void)
 
 static MapWaterSurface CreateRegionalRiver(void)
 {
-    const Color shallowCol = {40, 78, 70, 255};
-    const Color deepCol = {12, 28, 38, 255};
+    const Color shallowCol = {58, 102, 82, 255};
+    const Color deepCol = {12, 34, 48, 255};
     Model mesh = MapProp_CreateRiverRibbon(kRegionalRiver, (int)(sizeof(kRegionalRiver) / sizeof(kRegionalRiver[0])),
-                                           114.0f, REGIONAL_WATER_Y, 9,
-                                           shallowCol, deepCol, 2.2f,
+                                           114.0f, REGIONAL_WATER_Y, 15,
+                                           shallowCol, deepCol, 2.6f,
                                            LamKinhGroundHeightCb, NULL);
-    MapWaterConfig cfg = MapProp_DefaultRiverWaterConfig(shallowCol, deepCol, 2.8f, (Vector2){0.30f, 0.08f}, 4211u);
-    cfg.waveHeight = 0.028f;
-    cfg.opacityScale = 0.56f;
+    MapWaterConfig cfg = MapProp_DefaultRiverWaterConfig(shallowCol, deepCol, 3.0f, (Vector2){0.30f, 0.08f}, 4211u);
+    cfg.waveHeight = 0.020f;
+    cfg.waveScale = 0.70f;
+    cfg.detailStrength = 0.09f;
+    cfg.opacityScale = 0.78f;
+    cfg.reflectScale = 0.90f;
+    cfg.bankReflect = 0.78f;
     return MapProp_WrapDepthWaterModel(mesh, cfg);
 }
 
@@ -2030,11 +2134,15 @@ static float ApproachEdgeDist(float x, float z)
 static bool WorldFoliage_ExcludedCb(float x, float z, void *ctx)
 {
     (void)ctx;
-    // Match Bãi Dâu's s_flora bounds [-94.0..71.6] x [-93.0..100.2] strictly inside
-    // its outer edges so the warped handoff interlocks with zero straight bare gap.
+    // Match Bãi Dâu's s_flora bounds [-94.0..71.6] x [-93.0..100.2] strictly where s_flora
+    // actually spawns (ground.y >= WATER_Y + 0.08f). On southern hill slopes dropping toward
+    // Sông Chu (y < -0.18m yet still > 8m above REGIONAL_WATER_Y), s_flora stops spawning so
+    // s_worldFoliage MUST take over immediately with zero bare dead-zone seam.
     const float warp = 3.2f * MapFlora_EdgeNoise(x * 0.45f, z * 0.45f);
-    if (x >= -89.0f + warp && x <= 66.5f + warp && z >= -88.0f + warp && z <= 94.5f + warp)
-        return true;
+    if (x >= -89.0f + warp && x <= 66.5f + warp && z >= -88.0f + warp && z <= 94.5f + warp) {
+        if (GetGroundHeightLamKinhMap(x, z) >= WATER_Y + 0.08f)
+            return true;
+    }
     if (RicePaddyBasinMask(x, z) > 0.08f) return true;
     if (VillageRoadClearance(x, z) < 0.30f) return true;
     if (ApproachEdgeDist(x, z) < 0.25f || SampleLamKinhBridge(x, z, NULL, NULL)) return true;
@@ -2100,46 +2208,50 @@ static MapGrassTier WorldFoliage_TierCb(float x, float z, float y, Vector3 norma
 static void InitWorldFoliageGrid(void)
 {
     const float density = LamKinhDensityScale();
-    const float gridSpacing = 0.42f / sqrtf(density);
-    // Per-cell atlas budget: 7 blades x 64 B packed texels; cap resident atlas
-    // at ~1.2 MB/cell (81 cells -> ~97 MB worst case) regardless of density.
-    const int atlasTuftCap = 1200000 / (7 * 64);
-    int maxTuftsPerCell = (int)(1850.0f * density);
+    // 7x7 cells at 24m = 168x168m resident carpet (72..84m radius around focus), strictly
+    // larger than drawDistance=64m so the 38..64m perimeter fade ALWAYS finishes inside
+    // resident cells — never clipped along a 90-degree cell square boundary!
+    const float gridSpacing = 0.50f / sqrtf(density);
+    // Keep maxTuftsPerCell above ceil(24 / spacing)^2 so StepBuild never truncates mid-cell
+    // leaving half-empty square patches; cap atlas budget at ~1.35 MB/cell (~66 MB for 49 cells).
+    const int atlasTuftCap = 1400000 / (7 * 64);
+    int maxTuftsPerCell = (int)(2450.0f * density);
     if (maxTuftsPerCell > atlasTuftCap) maxTuftsPerCell = atlasTuftCap;
-    if (maxTuftsPerCell < 200) maxTuftsPerCell = 200;
+    if (maxTuftsPerCell < 300) maxTuftsPerCell = 300;
     TraceLog(LOG_INFO, "LAM_KINH_GRID: density=%.2f spacing=%.3f maxTuftsPerCell=%d", density, gridSpacing, maxTuftsPerCell);
     MapFoliageGridConfig gridCfg = {
-        .cellSize = 18.0f,
-        .halfExtentCells = 2,
+        .cellSize = 24.0f,
+        .halfExtentCells = 3,
         .spacing = gridSpacing,
         .maxTuftsPerCell = maxTuftsPerCell,
-        .buildBudgetMs = 2.0f,
-        .minSlopeY = 0.70f,
-        .minHeight = 0.32f,
-        .maxHeight = 0.58f,
-        .minRadius = 0.24f,
-        .maxRadius = 0.40f,
+        .buildBudgetMs = 4.5f,
+        .minSlopeY = 0.68f,
+        .minHeight = 0.30f,
+        .maxHeight = 0.56f,
+        .minRadius = 0.30f,
+        .maxRadius = 0.46f,
         .worldSeed = 5701u,
         .style = {
-            .rootColor = {32, 50, 20, 255},
-            .tipColor = {110, 130, 48, 255},
+            // Exact palette match to Bãi Dâu s_flora for an invisible village -> region handoff
+            .rootColor = {48, 66, 35, 255},
+            .tipColor = {120, 144, 64, 255},
             .bladesPerClump = 7,
             .bladeSegments = 4,
-            .bladeWidthScale = 0.155f,
-            .chunkSize = 10.0f,
-            .lodDistance = 24.0f,
-            .midLodDistance = 13.5f,
-            .drawDistance = 54.0f,
+            .bladeWidthScale = 0.190f,
+            .chunkSize = 12.0f,
+            .lodDistance = 34.0f,
+            .midLodDistance = 17.5f,
+            .drawDistance = 64.0f,
             .shadowDistance = 22.0f,
             .packedAtlas = true,
             .noFocalLod = true,
             .useGrassTiers = true,
             .growthForm = MAP_MEADOW_GROWTH_GRASS,
             .botanicalVariation = 0.68f,
-            .minBladeHeight = 0.25f,
-            .maxBladeHeight = 0.66f,
-            .minBladeWidth = 0.0145f,
-            .maxBladeWidth = 0.0205f,
+            .minBladeHeight = 0.24f,
+            .maxBladeHeight = 0.64f,
+            .minBladeWidth = 0.0150f,
+            .maxBladeWidth = 0.0215f,
             .clumpHeightVariation = 1.08f,
         },
         .sampleSurface = WorldFoliage_SurfaceCb,
@@ -2785,8 +2897,15 @@ void LamKinh_PrepareFrame(Camera3D camera)
     // Keep normal gameplay centred on the player and stream remote views at the target.
     const float dx = camera.target.x - s_focus.x, dz = camera.target.z - s_focus.z;
     const Vector3 foliageFocus = dx * dx + dz * dz > 24.0f * 24.0f ? camera.target : s_focus;
-    // Completions cap prevents multi-cell GPU upload hitches during exploration.
-    MapFoliageGrid_Update(&s_worldFoliage, foliageFocus, 2);
+    // Completions cap prevents multi-cell GPU upload hitches during exploration;
+    // on a large camera/player jump (>24m teleport/spawn), synchronously finish the ring
+    // so no half-built 24m square boundary ever appears.
+    static Vector3 s_lastFoliageFocus = {1e9f, 0.0f, 1e9f};
+    const float jumpDx = foliageFocus.x - s_lastFoliageFocus.x;
+    const float jumpDz = foliageFocus.z - s_lastFoliageFocus.z;
+    const bool largeJump = (jumpDx * jumpDx + jumpDz * jumpDz > 24.0f * 24.0f);
+    s_lastFoliageFocus = foliageFocus;
+    MapFoliageGrid_Update(&s_worldFoliage, foliageFocus, largeJump ? 0 : 4);
     for (int i = 0; i < LANDMARK_COUNT; ++i)
         MapProp_PrepareLandmarkTree(&s_landmarks[i], camera);
     // 20 m dynamic cascade: matches the meadow caster hard cap (HIGH 20 m) and the
@@ -3021,8 +3140,8 @@ void UpdateLamKinhMap(float dt)
     SyncBaiDauAtmosphere();
     MapProp_ResetNatureRenderStats();
     MapProp_BeginNatureInteraction(s_focus, dt);
-    MapProp_AddNatureWindVorticles(s_flora.time);
-    MapProp_AddNatureInteractor(s_focus, 1.15f, 1.25f);
+    MapProp_AddNatureWindVorticles(s_time);
+    MapProp_AddNatureInteractor(s_focus, 1.25f, 1.35f);
     if (fabsf(s_focus.x) <= 255.0f && fabsf(s_focus.z) <= 235.0f)
         MapProp_UpdateFloraSystem(&s_flora, s_focus, dt);
     MapProp_EndNatureInteraction();

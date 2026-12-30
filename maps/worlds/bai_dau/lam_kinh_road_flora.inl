@@ -82,8 +82,8 @@ static void PlantRoadWoods(MapTreePlacement *trees, int *count)
 
 static void CreateRoadVerge(void)
 {
-    enum { GROUPS = 490, PER_GROUP = 7 };
-    MapShrubPlacement *plants = MemAlloc(GROUPS*PER_GROUP*sizeof(*plants));
+    enum { GROUPS = 490, PER_GROUP = 7, RIPARIAN_CAP = 520 };
+    MapShrubPlacement *plants = MemAlloc((GROUPS * PER_GROUP + RIPARIAN_CAP) * sizeof(*plants));
     if (!plants) return;
     int count = 0;
     for (int i = 0; i < GROUPS; ++i) {
@@ -110,7 +110,48 @@ static void CreateRoadVerge(void)
             };
         }
     }
-    s_roadShrubs = MapProp_CreateShrubSystem(plants,count,NULL,(Vector3){0},105.0f);
+    // Riparian reed/sedge clumps & understory hillside bushes framing Sông Chu bends and
+    // midground woodland bases (natural water -> wet bank -> reeds -> shrubs -> trees gradient).
+    const int capTotal = GROUPS * PER_GROUP + RIPARIAN_CAP;
+    for (int i = 0; i < 180 && count < capTotal; ++i) {
+        const uint32_t seed = 281731u + (uint32_t)i * 613u;
+        const float x = -110.0f + 720.0f * UnitHash(seed + 1u);
+        const float z = 96.0f + 265.0f * UnitHash(seed + 2u);
+        if (InsideVillageTerrain(x, z)) continue;
+        Vector3 p, n;
+        if (!SampleLamKinhTerrain(x, z, &p, &n) || n.y < 0.70f) continue;
+        const float aboveWater = p.y - REGIONAL_WATER_Y;
+        const bool isBank = (aboveWater > 0.25f && aboveWater < 2.6f && RegionalRiverDistance(x, z) < 138.0f);
+        const bool isUnderstory = (aboveWater >= 2.6f && aboveWater < 14.0f &&
+                                   sinf(x * 0.022f + z * 0.018f) * cosf(x * 0.014f - z * 0.025f) > 0.22f);
+        if (!isBank && !isUnderstory) continue;
+        if (GetWaterInfoLamKinhMap(x, z, NULL, NULL) || OnApproach(x, z, 4.5f)) continue;
+        const int clusterN = isBank ? (2 + (int)(UnitHash(seed + 3u) * 3.0f)) : (1 + (int)(UnitHash(seed + 3u) * 2.0f));
+        for (int k = 0; k < clusterN && count < capTotal; ++k) {
+            const uint32_t ks = seed + (uint32_t)k * 97u;
+            const float sx = x + (UnitHash(ks + 5u) - 0.5f) * 6.5f;
+            const float sz = z + (UnitHash(ks + 7u) - 0.5f) * 6.5f;
+            Vector3 sp, sn;
+            if (!SampleLamKinhTerrain(sx, sz, &sp, &sn) || sn.y < 0.68f) continue;
+            if (sp.y < REGIONAL_WATER_Y + 0.20f || GetWaterInfoLamKinhMap(sx, sz, NULL, NULL)) continue;
+            const float sc = isBank ? (0.65f + 0.58f * UnitHash(ks + 11u)) : (0.55f + 0.55f * UnitHash(ks + 11u));
+            sp.y -= 0.08f;
+            const bool reedClump = isBank && (UnitHash(ks + 13u) < 0.68f);
+            plants[count++] = (MapShrubPlacement){
+                .position = sp,
+                .scaleXZ = sc * (reedClump ? 0.92f : 1.15f),
+                .scaleY = sc * (reedClump ? (1.05f + 0.45f * UnitHash(ks + 17u)) : (0.68f + 0.36f * UnitHash(ks + 17u))),
+                .rotationDeg = 360.0f * UnitHash(ks + 19u),
+                .phase = UnitHash(ks + 23u),
+                .foliageTint = reedClump
+                    ? ColorLerp((Color){118, 146, 86, 255}, (Color){176, 184, 108, 255}, UnitHash(ks + 29u))
+                    : ColorLerp((Color){106, 138, 82, 255}, (Color){166, 182, 106, 255}, UnitHash(ks + 29u)),
+                .accentTint = (Color){196, 204, 146, 255},
+                .archetype = reedClump ? MAP_SHRUB_ARID_AGAVE : MAP_SHRUB_MEADOW_ELDERBERRY,
+            };
+        }
+    }
+    s_roadShrubs = MapProp_CreateShrubSystem(plants, count, NULL, (Vector3){0}, 145.0f);
     MemFree(plants);
 
     s_roadRocks = MapProp_CreateRockSystem("assets/textures/rocks/limestone_diffuse.png",

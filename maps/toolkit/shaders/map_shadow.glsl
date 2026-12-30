@@ -398,7 +398,7 @@ float MapStaticShadowVisibilityLS(vec4 lightSpace, float slope)
     float compareDepth = projected.z - bias;
     float staticQuality = min(MAP_SHADOW_QUALITY, float(MAP_STATIC_SHADOW_FILTER_CAP));
     float visibility = MapShadowFilteredVisibilityTier(
-        staticShadowMap, projected.xy, compareDepth, u_staticShadowTexel, 1.0, 0.0,
+        staticShadowMap, projected.xy, compareDepth, u_staticShadowTexel, 1.38, 0.0,
         staticQuality);
     return mix(1.0, visibility, fade);
 }
@@ -419,12 +419,12 @@ float MapStaticShadowVisibilityLSDist(vec4 lightSpace, float slope, float camDis
                        0.00022, 0.0028);
     float compareDepth = projected.z - bias;
     float visibility;
-    if (camDistSqXZ > 9025.0) {
+    if (camDistSqXZ > 10000.0) {
         visibility = MapShadowCompare(staticShadowMap, projected.xy, compareDepth);
     } else {
         float staticQuality = min(MAP_SHADOW_QUALITY, float(MAP_STATIC_SHADOW_FILTER_CAP));
         visibility = MapShadowFilteredVisibilityTier(
-            staticShadowMap, projected.xy, compareDepth, u_staticShadowTexel, 1.0, 0.0,
+            staticShadowMap, projected.xy, compareDepth, u_staticShadowTexel, 1.38, 0.0,
             staticQuality);
     }
     return mix(1.0, visibility, fade);

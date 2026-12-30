@@ -270,6 +270,12 @@ static float VillageGrassEdgeFactor(float x, float z)
     edge *= MapFlora_SoftEdgeFactor(x - RiverBank(z), 3.60f, 2.35f, x, z);
     if (z > -60.5f && z < 92.5f)
         edge *= MapFlora_SoftEdgeFactor(69.75f - x, 3.80f, 1.65f, x, z);
+    // Feather village meadow outer box [-94..71.6] x [-93..100.2] softly into s_worldFoliage
+    // so the village-to-region transition has zero rectangular 90-degree cutoff corner.
+    edge *= MapFlora_SoftEdgeFactor(100.2f - z, 6.0f, 3.0f, x, z);
+    edge *= MapFlora_SoftEdgeFactor(71.6f - x, 5.0f, 2.5f, x, z);
+    edge *= MapFlora_SoftEdgeFactor(x + 94.0f, 5.0f, 2.5f, x, z);
+    edge *= MapFlora_SoftEdgeFactor(z + 93.0f, 5.0f, 2.5f, x, z);
     edge *= 1.0f - 0.97f * VillageStreamMask(x, z);
     return Clamp(edge, 0.0f, 1.0f);
 }

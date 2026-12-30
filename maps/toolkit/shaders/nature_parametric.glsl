@@ -294,13 +294,15 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
             float edgeOn = 1.0 - abs(dot(naturalNormal, viewDir));
             float distScale = clamp((distToCam - 4.0) * 0.05, 0.0, 1.0);
             float tipAssist = smoothstep(0.35, 0.92, t);
-            float viewAssist = mix(0.16, 0.58, distScale);
-            float edgeAssist = mix(mix(0.52, 0.86, distScale), 0.90, tipAssist);
+            // Restrained view-facing assist preserves organic 360-deg tuft diversity from high cameras
+            // instead of aligning blades into diagonal cross-hatch louvers.
+            float viewAssist = mix(0.10, 0.36, distScale);
+            float edgeAssist = mix(mix(0.32, 0.62, distScale), 0.70, tipAssist);
             viewAssist = mix(viewAssist, edgeAssist, edgeOn * edgeOn);
             vec3 mixedSide = mix(side, viewSide3D, viewAssist);
             side = mixedSide * inversesqrt(max(dot(mixedSide, mixedSide), 1e-8));
         } else {
-            vec3 mixedSide = mix(side, viewSide3D, 0.64);
+            vec3 mixedSide = mix(side, viewSide3D, 0.42);
             side = mixedSide * inversesqrt(max(dot(mixedSide, mixedSide), 1e-8));
         }
     }
@@ -366,21 +368,21 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     float spineArch = p1.w * archScale * sinPiT;
 
     float fadeAlpha = 1.0;
+    float fadeProgress = 0.0;
 #ifdef NATURE_VISIBLE_TUFT_LOD
-    // Pitch-adaptive ribbon fullness: from high overhead cameras (~35-55 deg pitch), thin
-    // upright blades foreshorten into spiky needles; gently broaden lower/mid leaf ribbon
-    // coverage overhead while keeping eye-level horizon silhouettes 100% slender.
+    // Pitch-adaptive ribbon fullness: mild overhead support prevents thin needles without
+    // turning oblique hillside views into a rigid woven mesh.
     if (!isReed && !isSeedhead) {
         vec3 camViewDir = toCamVec * inversesqrt(max(dot(toCamVec, toCamVec), 1e-6));
-        float steepPitch = smoothstep(0.28, 0.78, abs(camViewDir.y));
-        halfWidth *= mix(1.0, 1.32 - 0.24 * t, steepPitch);
+        float steepPitch = smoothstep(0.32, 0.82, abs(camViewDir.y));
+        halfWidth *= mix(1.0, 1.16 - 0.16 * t, steepPitch);
     }
     // Preserve slender, cleanly tapered grass silhouettes at distance without
     // letting narrow shoots snap into subpixel wires or broad square fans.
     float minHalfWidth = distToCam * 0.00080;
     if (!isReed && !isSeedhead) {
-        float support = min(distToCam * 0.00062, p1.w * 1.25);
-        minHalfWidth = support * (1.0 - 0.64 * smoothstep(0.42, 1.0, t));
+        float support = min(distToCam * 0.00068, p1.w * 1.32);
+        minHalfWidth = support * (1.0 - 0.58 * smoothstep(0.42, 1.0, t));
     }
     halfWidth = max(halfWidth, minHalfWidth);
 
@@ -389,12 +391,13 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     if (u_tuftFadeRange.y > 0.0 && distToCam > u_tuftFadeRange.x) {
         float perimeterFade = clamp((u_tuftFadeRange.y - distToCam) /
                                     max(u_tuftFadeRange.y - u_tuftFadeRange.x, 0.001), 0.0, 1.0);
+        fadeProgress = 1.0 - perimeterFade;
         float scaleFade = smoothstep(0.0, 1.0, perimeterFade);
-        float widthBoost = mix(1.18, 1.0, perimeterFade);
+        float widthBoost = mix(1.22, 1.0, perimeterFade);
         center = p0.xyz + (center - p0.xyz) * scaleFade;
         spineArch *= scaleFade;
         halfWidth = max(halfWidth * scaleFade * widthBoost,
-                        minHalfWidth * smoothstep(0.0, 0.20, perimeterFade));
+                        minHalfWidth * smoothstep(0.0, 0.24, perimeterFade));
         fadeAlpha = smoothstep(0.0, 0.95, perimeterFade);
     }
 #elif defined(NATURE_BLADE_POSITION_ONLY)
@@ -457,9 +460,21 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     float upperMix = smoothstep(0.30, 0.90, t);
     vec3 gradCol = mix(mix(rootNorm, viridianMid, lowerMix), tipNorm, upperMix);
 
-    // Softer root darkening avoids stark black-to-neon vertical contrast across foreground tufts.
-    float baseOcclusion = mix(mix(0.85, 0.93, midCohesion), 1.0, smoothstep(0.0, 0.34, t));
+    // Softer root darkening avoids stark black-to-neon vertical contrast across foreground tufts,
+    // and lifts fully to 1.0 through perimeterFade so shrinking outer blades never turn into dark dots.
+    float baseOcclusion = mix(mix(0.87, 0.95, midCohesion), 1.0, smoothstep(0.0, 0.34, t));
+    baseOcclusion = mix(baseOcclusion, 1.0, smoothstep(0.05, 0.75, fadeProgress));
     vec3 smoothCol = clamp(gradCol * (baseOcclusion * bladeTone), 0.0, 1.0);
+#ifdef NATURE_VISIBLE_TUFT_LOD
+    // Harmonize fading outer blades directly onto the shared MeadowCanopyColor ground value
+    // so LOD2 -> terrain handoff is seamless with zero dark isolated speckles at the meadow rim.
+    if (green && !isReed) {
+        vec2 habitatXZ = (clump.xyz + u_worldOffset).xz;
+        vec3 groundCanopyMatch = clamp(MeadowCanopyColor(MeadowHabitat(habitatXZ)) * 1.18, 0.0, 1.0);
+        float groundMatchW = clamp(midCohesion * 0.22 + smoothstep(0.08, 0.85, fadeProgress) * 0.78, 0.0, 0.92);
+        smoothCol = mix(smoothCol, groundCanopyMatch, groundMatchW);
+    }
+#endif
     if (biomeForm == 2 && t > 0.58) {
         float rimeT = smoothstep(0.58, 0.96, t);
         smoothCol = mix(smoothCol, vec3(0.84, 0.90, 0.96), rimeT * 0.40);

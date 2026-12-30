@@ -33,6 +33,7 @@ uniform float u_surfaceAerialSkip;
 uniform sampler2D u_regionMacroTex;
 uniform vec4 u_regionMacroBounds; // xy = minXZ, zw = invSpanXZ
 uniform float u_hasRegionMacro;
+uniform float u_regionWaterY;
 #endif
 #if defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
 uniform vec4 u_lamp;
@@ -121,8 +122,11 @@ vec3 MapSurfaceHillside(vec2 p, out float relief)
 }
 #endif
 
-#ifdef MAP_SURFACE_TERRAIN
+#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION)
 #include "maps/toolkit/shaders/meadow_palette.glsl"
+#endif
+
+#ifdef MAP_SURFACE_TERRAIN
 
 // Parameterized terrain mask uniforms (configured per-world in C; zero-span disables optional features).
 uniform vec4 u_surfaceBounds;   // (minX, minZ, invSpanX, invSpanZ)
@@ -287,7 +291,13 @@ void main()
         vec3 hillside = MapSurfaceHillsideLod(p, footprint, hillsideHeight);
         float hillGrain = textureGrad(texture0, hillUV, hillDx, hillDy).a;
         float regFine = 1.0 - smoothstep(0.08, 0.35, footprint);
-        vec3 farSoil = fragColor.rgb * hillside * (1.0 + (hillGrain - 0.765) * 0.80 + cover * 0.16 * regFine);
+        vec3 farSoil = fragColor.rgb * hillside * (1.0 + (hillGrain - 0.765) * 0.80 + cover * 0.22 * regFine);
+        // Match MAP_SURFACE_REGION's MeadowGround handoff so s_terrain -> s_region has zero border seam.
+        float farSlopeOk = smoothstep(0.58, 0.86, normalize(terrainNormal).y);
+        vec3 farCanopy = MeadowCanopyColor(MeadowHabitat(p));
+        float farColony = clamp(0.66 + 0.34 * cover, 0.32, 1.0);
+        vec3 farMeadow = MeadowGround(farSoil, farCanopy, farColony, farColony, farSlopeOk, length(fragPosition));
+        farSoil = mix(farSoil, farMeadow, farSlopeOk * 0.88);
         soil = mix(soil, farSoil, regional);
         regionMicro = (0.009 * (hillGrain - 0.765) + 0.014 * speckle) * regFine;
     }
@@ -310,13 +320,20 @@ void main()
     float grain = (detail > 0.001) ? textureGrad(texture0, grainUV, grainDx, grainDy).a : 0.765;
     float pxSize = max(length(dFdx(regP)), length(dFdy(regP)));
     float regFine = 1.0 - smoothstep(0.08, 0.35, pxSize);
-    float regCover = (regFine > 0.001) ? (MapSurfaceFbm2Oct(regP * 0.13) - 0.5) : 0.0;
+    // Medium-scale (2..20m) band-limited terrain detail tier: bridges near grass & far hillsides
+    float regMedBand  = 1.0 - smoothstep(0.55, 4.2, pxSize);
+    float regTuftBand = 1.0 - smoothstep(0.22, 1.8, pxSize);
+    float regCover = (regMedBand > 0.001) ? (MapSurfaceFbm2Oct(regP * 0.13) - 0.5) * regMedBand : 0.0;
+    float regMediumPatch = (regMedBand > 0.001) ? MapSurfaceFbm2Oct(regP * 0.095 + vec2(4.3, -2.7)) : 0.4375;
+    float regTuftGrain = (regTuftBand > 0.001) ? (vnoise(regP * 0.58) - 0.5) * regTuftBand : 0.0;
     float regSpeckle = (regFine > 0.001) ? (vnoise(regP * 3.4) - 0.5) : 0.0;
     float relief;
     vec3 hillside = MapSurfaceHillsideLod(regP, pxSize, relief);
-    float regMicro = (0.009 * (grain - 0.765) + 0.014 * regSpeckle) * regFine;
-    vec4 color = vec4(fragColor.rgb * colDiffuse.rgb * hillside *
-                      (1.0 + (grain - 0.765) * detail + regCover * 0.16 * regFine), 1.0);
+    float regMicro = (0.009 * (grain - 0.765) + 0.014 * regSpeckle) * regFine + regTuftGrain * 0.018;
+    float regWet = 0.0;
+    vec3 regBaseSoil = fragColor.rgb * hillside *
+                       (1.0 + (grain - 0.765) * detail + regCover * 0.24 + regTuftGrain * 0.18);
+    vec4 color = vec4(regBaseSoil * colDiffuse.rgb, 1.0);
 #elif defined(MAP_SURFACE_TREE)
     vec4 color = vec4(fragColor.rgb * colDiffuse.rgb, 1.0);
     vec2 barkDx = dFdx(fragUV), barkDy = dFdy(fragUV);
@@ -460,17 +477,64 @@ void main()
     float flowAccum = smoothstep(0.14, 0.66, 1.0 - gullyWave) * smoothstep(0.02, 0.22, slope);
     float concavity = clamp(flowAccum * 0.72 + (1.0 - ridgeF) * 0.36, 0.0, 1.0);
     float moisture = clamp(concavity * 0.68 + (1.0 - elevMask) * 0.32, 0.0, 1.0);
-    // Cool slate-sage mountain palette (#778B83 distant mountain family) with moist gully shrubs
-    vec3 moistGully = vec3(0.20, 0.31, 0.22) * colDiffuse.rgb;
-    color.rgb = mix(color.rgb, moistGully, flowAccum * (0.50 + 0.26 * moisture));
-    // Distant forested mountain canopy carpet seamlessly absorbs LOD3 tree fade-out out to 6km
+
+    // Phase 1 & 3: Shared Grass-Terrain MeadowGround palette + 6-layer geological/shoreline material.
+    // Guarantees seamless color & luminance handoff from 3D grass (0..64m) to mid/far hillsides (65..6000m).
+    float waterHeight = surfaceWorld.y - u_regionWaterY;
+    bool hasRiverLevel = (u_regionWaterY > -5000.0);
+    float shoreWarp = (regMediumPatch - 0.44) * 1.65 + regTuftGrain * 0.75;
+    float aboveWater = hasRiverLevel ? smoothstep(0.35, 3.2, waterHeight + shoreWarp * 0.65) : 1.0;
+    float meadowSlopeOk = smoothstep(0.58, 0.86, regUp);
+    float meadowElevOk = 1.0 - smoothstep(42.0, 125.0, surfaceWorld.y);
+    float regHabitat = MeadowHabitat(regP);
+    vec3 regCanopy = MeadowCanopyColor(regHabitat);
+    float regColony = clamp(0.62 + 0.38 * smoothstep(0.22, 0.74, regMediumPatch + moisture * 0.22), 0.28, 1.0);
+    float regLiveTurf = meadowSlopeOk * meadowElevOk * aboveWater;
+    // Apply shared MeadowGround so regional soil under & past the grass fade-out matches live grass canopy!
+    vec3 meadowSoil = MeadowGround(color.rgb / max(colDiffuse.rgb, vec3(0.001)),
+                                   regCanopy, regColony, regColony, regLiveTurf, regCamDist) * colDiffuse.rgb;
+    color.rgb = mix(color.rgb, meadowSoil, clamp(regLiveTurf * 0.88, 0.0, 0.88));
+
+    // Medium-scale (2..20m) dry ridge earth & worn upland soil openings break up uniform green noise
+    float dryCrest = clamp((1.0 - moisture) * (1.0 - flowAccum) * smoothstep(0.28, 0.72, ridgeF) * aboveWater, 0.0, 1.0);
+    float drySoilMask = dryCrest * smoothstep(0.38, 0.76, regMediumPatch + 0.18 * regTuftGrain) * (1.0 - slopeBand * 0.45);
+    vec3 dryRidgeEarth = mix(vec3(0.42, 0.36, 0.24), vec3(0.55, 0.47, 0.32), regMediumPatch) * colDiffuse.rgb;
+    color.rgb = mix(color.rgb, dryRidgeEarth, drySoilMask * 0.66);
+
+    // Moist drainage gullies & swales carry darker mossy grass and damp humus
+    vec3 moistGully = mix(vec3(0.16, 0.27, 0.16), vec3(0.23, 0.35, 0.19), regMediumPatch) * colDiffuse.rgb;
+    color.rgb = mix(color.rgb, moistGully, flowAccum * (0.56 + 0.28 * moisture));
+
+    // Understory tree-grove ground footprint (leaf litter & shaded moss anchored beneath groves)
+    // plus distant forested mountain canopy carpet absorbing LOD3 tree fade-out out to 6km.
     if (u_hasRegionMacro > 0.5 && regMacro.a > 0.01) {
+        float understoryW = (1.0 - smoothstep(160.0, 460.0, regCamDist)) * aboveWater * (1.0 - slopeBand * 0.65);
+        vec3 leafLitter = mix(vec3(0.21, 0.25, 0.14), vec3(0.29, 0.27, 0.17), regMediumPatch) * colDiffuse.rgb;
+        color.rgb = mix(color.rgb, leafLitter, regMacro.a * understoryW * 0.46);
+
         float canopyDistW = smoothstep(180.0, 1150.0, regCamDist);
         float canopyMask = regMacro.a * canopyDistW * (1.0 - smoothstep(0.26, 0.55, slope));
-        vec3 deepCanopy = mix(vec3(0.13, 0.23, 0.14), vec3(0.21, 0.31, 0.19), ridgeF) * colDiffuse.rgb;
-        color.rgb = mix(color.rgb, deepCanopy, canopyMask * 0.74);
-        // Subtle crown-cluster ambient occlusion darkens deep wooded valleys naturally
-        color.rgb *= (1.0 - canopyMask * 0.14);
+        vec3 deepCanopy = mix(vec3(0.14, 0.24, 0.15), vec3(0.22, 0.32, 0.20), ridgeF) * colDiffuse.rgb;
+        color.rgb = mix(color.rgb, deepCanopy, canopyMask * 0.72);
+        color.rgb *= (1.0 - canopyMask * 0.12);
+    }
+
+    // Multi-band riverbank shoreline (narrow wet alluvial mud -> warm sand/silt gravel bar -> bank sedge)
+    if (hasRiverLevel && waterHeight < 5.5) {
+        float siltBand = (1.0 - smoothstep(0.32, 2.25, waterHeight + shoreWarp * 0.85))
+                       * smoothstep(-0.8, 0.20, waterHeight + shoreWarp * 0.45);
+        float mudBand  = 1.0 - smoothstep(-0.25, 0.38, waterHeight + shoreWarp * 0.35);
+        float sedgeRim = smoothstep(0.75, 2.05, waterHeight + shoreWarp * 0.65)
+                       * (1.0 - smoothstep(2.25, 4.80, waterHeight + shoreWarp * 0.65)) * meadowSlopeOk;
+        vec3 pebbleSilt = mix(vec3(0.42, 0.38, 0.29), vec3(0.56, 0.50, 0.38),
+                              clamp(regMediumPatch + regTuftGrain * 0.85, 0.0, 1.0)) * colDiffuse.rgb;
+        vec3 wetMud = mix(vec3(0.22, 0.21, 0.17), vec3(0.30, 0.27, 0.21), regMediumPatch) * colDiffuse.rgb;
+        vec3 bankSedge = mix(regCanopy * 0.90, vec3(0.22, 0.32, 0.16), 0.35) * colDiffuse.rgb;
+        color.rgb = mix(color.rgb, bankSedge, sedgeRim * 0.42);
+        color.rgb = mix(color.rgb, pebbleSilt, siltBand * 0.76);
+        color.rgb = mix(color.rgb, wetMud, mudBand * 0.82);
+        regWet = clamp(mudBand * 0.82 + siltBand * 0.22, 0.0, 1.0);
+        relief += (siltBand * 0.50 + mudBand * 0.20) * regTuftGrain;
     }
     // Organic diagonal erosion gullies & anisotropic crag relief (never periodic horizontal stripes!)
     float karstRelief = -flowAccum * 3.2 * elevMask;
@@ -543,8 +607,10 @@ void main()
             float turfRoot = colony * eligible;
             float slopeFlat = smoothstep(0.50, 0.78, dot(shadowNormal, u_surfaceUpView));
             float turfCover = mix(turfRoot, slopeFlat * 0.65, regional);
-            float turfOcc = (1.0 - grassCasterCov) * turfCover * grassBladeVis * (0.18 * turfAngle * turfMicro);
-            visibility *= clamp(1.0 - turfOcc, 0.80, 1.0);
+            // Modulate analytical turf occlusion by sunlit visibility so tree shadows are never double-darkened.
+            float sunlitWeight = smoothstep(0.15, 0.85, visibility);
+            float turfOcc = (1.0 - grassCasterCov) * turfCover * grassBladeVis * sunlitWeight * (0.16 * turfAngle * turfMicro);
+            visibility *= clamp(1.0 - turfOcc, 0.84, 1.0);
         }
     }
 #elif defined(MAP_SURFACE_REGION)
@@ -571,8 +637,9 @@ void main()
             float sunUp = max(dot(u_surfaceLightDir, u_surfaceUpView), 0.25);
             float turfAngle = clamp(0.65 / sunUp, 0.72, 1.35);
             float slopeFlat = smoothstep(0.50, 0.78, dot(shadowNormal, u_surfaceUpView));
-            float turfOcc = (1.0 - grassCasterCov) * (slopeFlat * 0.72) * grassBladeVis * (0.30 * turfAngle);
-            visibility *= clamp(1.0 - turfOcc, 0.58, 1.0);
+            float sunlitWeight = smoothstep(0.15, 0.85, visibility);
+            float turfOcc = (1.0 - grassCasterCov) * (slopeFlat * 0.60) * grassBladeVis * sunlitWeight * (0.20 * turfAngle);
+            visibility *= clamp(1.0 - turfOcc, 0.78, 1.0);
         }
     }
 #elif defined(MAP_SURFACE_TREE)
@@ -601,7 +668,9 @@ void main()
     vec3 worldLitN = vec3(0.0, 1.0, 0.0);
     vec3 hemi = mix(u_surfaceGroundAmbient, u_surfaceSkyAmbient, up * 0.5 + 0.5);
 #if defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_TREE)
-    bool evalSh9 = (u_iblEnabled > 0.5 && surfDistSq < 2025.0);
+    // Extend physical SkyView SH9 indirect IBL out to 140m so midground tree shadows receive
+    // true sky-blue ambient fill instead of crushing into opaque dark blobs beyond 45m.
+    bool evalSh9 = (u_iblEnabled > 0.5 && surfDistSq < 19600.0);
 #else
     bool evalSh9 = (u_iblEnabled > 0.5 && surfDistSq < 3600.0);
 #endif
@@ -611,7 +680,7 @@ void main()
     }
     if (evalSh9) {
         vec3 shIrr = WuxiaPBR_EvalSH9(worldLitN, u_iblSH);
-        hemi = mix(hemi, max(hemi * 0.65, shIrr), 0.40);
+        hemi = mix(hemi, max(hemi * 0.72, shIrr), 0.44);
     }
     vec3 direct = ((u_gfxDebugFlags & 2) != 0) ? vec3(0.0) : (u_surfaceSunColor * u_surfaceShadowStrength);
     if (u_gfxDebugView == 17) color.rgb = vec3(0.5);
@@ -621,8 +690,16 @@ void main()
     vec3 lightMul = hemi * (0.66 + u_surfaceNight * 0.22)
                   + u_surfaceGroundAmbient * (0.13 * (1.0 - abs(up)))
                   + direct * (ndl * shadow * 1.08);
+#elif defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TERRAIN)
+    // Physically split direct sun vs sky+ground indirect lighting: regions inside tree shadows
+    // keep natural sky-blue ambient fill & ground bounce (~45-55% of sunlit ground luminance)
+    // so terrain texture and understory roots remain readable instead of collapsing to black.
+    vec3 skyFill = hemi * (0.86 + u_surfaceNight * 0.10)
+                 + u_surfaceGroundAmbient * (0.18 * (1.0 - abs(up)));
+    vec3 shadowSkyTint = mix(vec3(0.86, 0.94, 1.09), vec3(1.0), shadow);
+    vec3 lightMul = skyFill * shadowSkyTint + direct * (ndl * shadow * 0.88);
 #else
-    vec3 lightMul = hemi * (0.50 + u_surfaceNight * 0.26) + direct * (ndl * shadow * 1.08);
+    vec3 lightMul = hemi * (0.58 + u_surfaceNight * 0.22) + direct * (ndl * shadow * 1.04);
 #endif
 #if defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
     float stoneDebugMoss = 0.0;
@@ -676,6 +753,21 @@ void main()
     float strataLine = 0.5 + 0.5 * sin(surfaceWorld.y * 1.85 + cover * 4.2 + p.x * 0.08);
     vec3 strataCol = mix(vec3(0.32, 0.36, 0.34), vec3(0.52, 0.50, 0.44), clamp(0.45 + cover * 0.7 + strataLine * 0.28, 0.0, 1.0));
     color.rgb = mix(color.rgb, strataCol * (0.90 + 0.18 * bed.x), steep * hillElev * 0.76);
+#elif defined(MAP_SURFACE_REGION)
+    if (regWet > 0.001) {
+        float grazing = 1.0 - clamp(dot(litNormal, toCam), 0.0, 1.0);
+        float g2 = grazing * grazing;
+        lightMul += u_surfaceSkyAmbient * (regWet * (0.04 + 0.24 * g2 * g2));
+        if (shadow > 0.001) {
+            vec3 halfSum = u_surfaceLightDir + toCam;
+            vec3 halfVec = halfSum * inversesqrt(max(dot(halfSum, halfSum), 1e-8));
+            float nh = clamp(dot(litNormal, halfVec), 0.0, 1.0);
+            float a2Wet = clamp(2.0 / (34.0 + 2.0) + specNormVar, 0.003, 1.0);
+            float pWet = max(2.0 / a2Wet - 2.0, 2.0);
+            float wetSpec = pow(max(nh, 1e-4), pWet) * SpecAA_EnergyRatio(34.0, pWet) * regWet * 0.28;
+            lightMul += direct * wetSpec * shadow;
+        }
+    }
 #elif defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
     float vertical = 1.0 - smoothstep(0.12, 0.65, abs(up));
     // World-space macro earth & timber patina breaks up repeating tile uniformity across facades

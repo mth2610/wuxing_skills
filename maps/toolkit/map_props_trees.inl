@@ -2773,9 +2773,9 @@ static Mesh Tree_BuildImpostorFromLod2(const Mesh *lod2, MapTreeArchetype archet
             28u}
         : (Color){92, 74, 58, 28};
 
-    const float trunkTop = (folCount > 0) ? fmaxf(cMinY + (cMaxY - cMinY) * 0.42f, tMaxY * 0.78f) : fmaxf(tMaxY, 4.0f);
-    const float trunkBotR = Clamp(tMaxR > 0.08f ? tMaxR * 0.72f : 0.20f, 0.12f, 0.65f);
-    const float trunkTopR = trunkBotR * 0.40f;
+    const float trunkTop = (folCount > 0) ? fmaxf(cMinY + (cMaxY - cMinY) * 0.36f, tMaxY * 0.68f) : fmaxf(tMaxY, 4.0f);
+    const float trunkBotR = Clamp(tMaxR > 0.08f ? tMaxR * 0.70f : 0.19f, 0.12f, 0.62f);
+    const float trunkTopR = trunkBotR * 0.38f;
     const float barkU = (barkBandU < -0.5f) ? barkBandU : -2.0f;
 
     // 2 crossed vertical tapered trunk cards (4 triangles)
@@ -2785,13 +2785,14 @@ static Mesh Tree_BuildImpostorFromLod2(const Mesh *lod2, MapTreeArchetype archet
         const float ca = cosf(ang), sa = sinf(ang);
         const Vector3 nA = { -sa, 0.15f, ca };
         const Vector3 nB = Vector3Normalize(nA);
-        const Vector3 p0 = { -ca * trunkBotR, -0.15f, -sa * trunkBotR };
-        const Vector3 p1 = {  ca * trunkBotR, -0.15f,  sa * trunkBotR };
+        const Vector3 p0 = { -ca * trunkBotR, -0.25f, -sa * trunkBotR };
+        const Vector3 p1 = {  ca * trunkBotR, -0.25f,  sa * trunkBotR };
         const Vector3 p2 = {  ca * trunkTopR, trunkTop, sa * trunkTopR };
         const Vector3 p3 = { -ca * trunkTopR, trunkTop, -sa * trunkTopR };
-        const Color cBot = { (unsigned char)(barkCol.r * 0.78f), (unsigned char)(barkCol.g * 0.78f),
-                             (unsigned char)(barkCol.b * 0.78f), 0u };
-        const Color cTop = { barkCol.r, barkCol.g, barkCol.b, 48u };
+        const Color cBot = { (unsigned char)(barkCol.r * 0.68f), (unsigned char)(barkCol.g * 0.68f),
+                             (unsigned char)(barkCol.b * 0.66f), 0u };
+        const Color cTop = { (unsigned char)(barkCol.r * 0.84f), (unsigned char)(barkCol.g * 0.84f),
+                             (unsigned char)(barkCol.b * 0.82f), 42u };
         TreeImpostor_PushQuad(&b,
             p0, nB, (Vector2){barkU, 0.0f}, cBot,
             p1, nB, (Vector2){barkU, 0.0f}, cBot,
@@ -2819,32 +2820,39 @@ static Mesh Tree_BuildImpostorFromLod2(const Mesh *lod2, MapTreeArchetype archet
         const float avgG = Clamp((float)(folG / folCount), 24.0f, 255.0f);
         const float avgB = Clamp((float)(folB / folCount), 24.0f, 255.0f);
         const Color colBot = {
-            (unsigned char)Clamp(avgR * 0.72f, 12.0f, 255.0f),
-            (unsigned char)Clamp(avgG * 0.74f, 12.0f, 255.0f),
-            (unsigned char)Clamp(avgB * 0.72f, 12.0f, 255.0f),
-            96u
+            (unsigned char)Clamp(avgR * 0.68f, 12.0f, 255.0f),
+            (unsigned char)Clamp(avgG * 0.72f, 12.0f, 255.0f),
+            (unsigned char)Clamp(avgB * 0.68f, 12.0f, 255.0f),
+            92u
         };
         const Color colTop = {
             (unsigned char)Clamp(avgR * 1.08f, 16.0f, 255.0f),
             (unsigned char)Clamp(avgG * 1.08f, 16.0f, 255.0f),
-            (unsigned char)Clamp(avgB * 1.04f, 16.0f, 255.0f),
-            165u
+            (unsigned char)Clamp(avgB * 1.03f, 16.0f, 255.0f),
+            168u
         };
 
-        // 3 vertical crossed canopy cards (0, 60, 120 deg) with spherized outward dome normals
-        // Skirt extends slightly lower so distant hillside groves read as lush full crowns, never umbrellas.
+        // 3 asymmetric vertical crossed canopy cards (0, 62, 124 deg) with lowered foliage skirt
+        // and staggered crown lobes so distant hillside groves merge into organic wooded masses
+        // instead of identical round umbrellas perched on bare vertical sticks.
+        static const float kCardWidthMul[3]  = { 1.18f, 1.06f, 1.12f };
+        static const float kCardLowMul[3]    = { 1.48f, 1.56f, 1.32f };
+        static const float kCardHighMul[3]   = { 1.12f, 0.96f, 1.18f };
+        static const float kCardOffFrac[3]   = { 0.00f, 0.14f, -0.12f };
         for (int k = 0; k < 3; ++k)
         {
-            const float ang = (float)k * (PI / 3.0f);
+            const float ang = (float)k * 1.082f + 0.11f;
             const float ca = cosf(ang), sa = sinf(ang);
-            const float halfW = rXZ * 1.12f;
-            const float y0 = fmaxf(0.45f, cy - ry * 1.24f);
-            const float y1 = cy + ry * 1.06f;
+            const float halfW = rXZ * kCardWidthMul[k];
+            const float y0 = fmaxf(0.28f, cy - ry * kCardLowMul[k]);
+            const float y1 = cy + ry * kCardHighMul[k];
+            const float ox = cx + ca * (rXZ * kCardOffFrac[k]);
+            const float oz = cz + sa * (rXZ * kCardOffFrac[k]);
 
-            const Vector3 p0 = { cx - ca * halfW, y0, cz - sa * halfW };
-            const Vector3 p1 = { cx + ca * halfW, y0, cz + sa * halfW };
-            const Vector3 p2 = { cx + ca * halfW, y1, cz + sa * halfW };
-            const Vector3 p3 = { cx - ca * halfW, y1, cz - sa * halfW };
+            const Vector3 p0 = { ox - ca * halfW, y0, oz - sa * halfW };
+            const Vector3 p1 = { ox + ca * halfW, y0, oz + sa * halfW };
+            const Vector3 p2 = { ox + ca * halfW, y1, oz + sa * halfW };
+            const Vector3 p3 = { ox - ca * halfW, y1, oz - sa * halfW };
 
             const Vector3 n0 = Vector3Normalize((Vector3){ -ca * 0.85f, -0.32f, -sa * 0.85f });
             const Vector3 n1 = Vector3Normalize((Vector3){  ca * 0.85f, -0.32f,  sa * 0.85f });
@@ -2859,21 +2867,23 @@ static Mesh Tree_BuildImpostorFromLod2(const Mesh *lod2, MapTreeArchetype archet
                 p3, n3, (Vector2){rankOff + uMin, shTop + vMin}, colTop);
         }
 
-        // 2 gently tilted dome cap cards so elevated hilltop views see full lush tree crowns
+        // 2 asymmetric tilted crown dome caps so elevated hilltop views see irregular billowing groves
         for (int k = 0; k < 2; ++k)
         {
             const float ang = (float)k * (PI * 0.5f) + 0.35f;
             const float ca = cosf(ang), sa = sinf(ang);
-            const float capR = rXZ * 0.96f;
-            const float capY = cy + ry * 0.24f;
-            const float tilt = ry * 0.30f;
+            const float capR = rXZ * ((k == 0) ? 1.04f : 0.86f);
+            const float capY = cy + ry * ((k == 0) ? 0.22f : 0.36f);
+            const float tilt = ry * ((k == 0) ? 0.32f : -0.24f);
+            const float capOx = cx + ((k == 0) ? -0.10f : 0.14f) * rXZ;
+            const float capOz = cz + ((k == 0) ? 0.10f : -0.08f) * rXZ;
 
             const Vector3 rxV = { ca * capR, 0.0f, sa * capR };
             const Vector3 rzV = { -sa * capR, tilt, ca * capR };
-            const Vector3 p0 = { cx - rxV.x - rzV.x, capY - rzV.y, cz - rxV.z - rzV.z };
-            const Vector3 p1 = { cx + rxV.x - rzV.x, capY - rzV.y, cz + rxV.z - rzV.z };
-            const Vector3 p2 = { cx + rxV.x + rzV.x, capY + rzV.y, cz + rxV.z + rzV.z };
-            const Vector3 p3 = { cx - rxV.x + rzV.x, capY + rzV.y, cz - rxV.z + rzV.z };
+            const Vector3 p0 = { capOx - rxV.x - rzV.x, capY - rzV.y, capOz - rxV.z - rzV.z };
+            const Vector3 p1 = { capOx + rxV.x - rzV.x, capY - rzV.y, capOz + rxV.z - rzV.z };
+            const Vector3 p2 = { capOx + rxV.x + rzV.x, capY + rzV.y, capOz + rxV.z + rzV.z };
+            const Vector3 p3 = { capOx - rxV.x + rzV.x, capY + rzV.y, capOz - rxV.z + rzV.z };
 
             const Vector3 n0 = Vector3Normalize((Vector3){ (p0.x - cx) * 0.5f, ry * 0.95f, (p0.z - cz) * 0.5f });
             const Vector3 n1 = Vector3Normalize((Vector3){ (p1.x - cx) * 0.5f, ry * 0.95f, (p1.z - cz) * 0.5f });

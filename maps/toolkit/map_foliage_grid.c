@@ -115,8 +115,24 @@ static bool StepBuild(MapFoliageGrid *grid, MapFoliageCell *cell, float budgetMs
             const uint32_t seed = cfg->worldSeed ^
                                   ((uint32_t)ix * 73856093u) ^
                                   ((uint32_t)iz * 19349663u);
-            const float x = ((float)ix + 0.10f + 0.80f * FoliageHash01(seed + 1u)) * spacing;
-            const float z = ((float)iz + 0.10f + 0.80f * FoliageHash01(seed + 2u)) * spacing;
+            // Low-discrepancy R2 quasi-random jitter + organic cluster correlation breaks up
+            // regular grid alignments and diagonal cross-hatch bands from elevated cameras.
+            const float r2x = fmodf(fabsf((float)ix * 0.754877666f + (float)iz * 0.569840291f), 1.0f);
+            const float r2z = fmodf(fabsf((float)ix * 0.569840291f + (float)iz * 0.324717957f), 1.0f);
+            const float jx = 0.04f + 0.92f * (0.55f * FoliageHash01(seed + 1u) + 0.45f * r2x);
+            const float jz = 0.04f + 0.92f * (0.55f * FoliageHash01(seed + 2u) + 0.45f * r2z);
+            float x = ((float)ix + jx) * spacing;
+            float z = ((float)iz + jz) * spacing;
+            // Spatially coherent ~2.2m macro tuft cluster (correlated height, width & soft clumping)
+            const int clX = (int)floorf(x * 0.45f);
+            const int clZ = (int)floorf(z * 0.45f);
+            const uint32_t clSeed = cfg->worldSeed ^
+                                    ((uint32_t)clX * 2654435761u) ^
+                                    ((uint32_t)clZ * 2246822519u);
+            const float clCenterX = ((float)clX + 0.20f + 0.60f * FoliageHash01(clSeed + 11u)) * (1.0f / 0.45f);
+            const float clCenterZ = ((float)clZ + 0.20f + 0.60f * FoliageHash01(clSeed + 13u)) * (1.0f / 0.45f);
+            x = Clamp(Lerp(x, clCenterX, 0.16f), ((float)ix + 0.03f) * spacing, ((float)ix + 0.97f) * spacing);
+            z = Clamp(Lerp(z, clCenterZ, 0.16f), ((float)iz + 0.03f) * spacing, ((float)iz + 0.97f) * spacing);
             ix++;
             if (x < minX || x >= maxX || z < minZ || z >= maxZ) continue;
             if (cfg->isExcluded && cfg->isExcluded(x, z, cfg->ctx)) continue;
@@ -131,9 +147,11 @@ static bool StepBuild(MapFoliageGrid *grid, MapFoliageCell *cell, float budgetMs
                 if (density <= 0.01f || FoliageHash01(seed + 3u) > density) continue;
             }
 
-            const float heightScale = 0.80f + 0.20f * density;
+            const float clHeightMod = 0.80f + 0.42f * FoliageHash01(clSeed + 17u); // ~+-21% cluster height var
+            const float clRadiusMod = 0.84f + 0.32f * FoliageHash01(clSeed + 19u); // ~+-16% cluster radius var
+            const float heightScale = (0.80f + 0.20f * density) * clHeightMod;
             float h = Lerp(cfg->minHeight, cfg->maxHeight, FoliageHash01(seed + 4u)) * heightScale;
-            float r = Lerp(cfg->minRadius, cfg->maxRadius, FoliageHash01(seed + 5u));
+            float r = Lerp(cfg->minRadius, cfg->maxRadius, FoliageHash01(seed + 5u)) * clRadiusMod;
             MapGrassTier tier = MAP_GRASS_TIER_AUTO;
             if (cfg->sampleTier) {
                 tier = cfg->sampleTier(x, z, pos.y, norm, density, cfg->ctx);
@@ -142,19 +160,21 @@ static bool StepBuild(MapFoliageGrid *grid, MapFoliageCell *cell, float budgetMs
                     const MapGrassTierSpec ov = cfg->style.grassTiers[tier - 1];
                     const float tMinH = (ov.minBladeHeight > 0.0f) ? ov.minBladeHeight : defSpec.minBladeHeight;
                     const float tMaxH = (ov.maxBladeHeight > 0.0f) ? ov.maxBladeHeight : defSpec.maxBladeHeight;
-                    h = Lerp(tMinH * 1.25f, tMaxH * 0.88f, FoliageHash01(seed + 4u)) * (0.90f + 0.10f * density);
+                    h = Lerp(tMinH * 1.25f, tMaxH * 0.88f, FoliageHash01(seed + 4u))
+                        * (0.90f + 0.10f * density) * (0.86f + 0.28f * FoliageHash01(clSeed + 17u));
                     if (tier == MAP_GRASS_TIER_SHORT)
-                        r = Lerp(0.24f, 0.36f, FoliageHash01(seed + 5u));
+                        r = Lerp(0.24f, 0.36f, FoliageHash01(seed + 5u)) * clRadiusMod;
                     else if (tier == MAP_GRASS_TIER_TALL)
-                        r = Lerp(0.20f, 0.30f, FoliageHash01(seed + 5u));
+                        r = Lerp(0.20f, 0.30f, FoliageHash01(seed + 5u)) * clRadiusMod;
                 }
             }
+            const float clusterPhase = FoliageHash01(clSeed + 23u);
             grid->scratch[cell->buildCount++] = (MapMeadowPlacement){
                 .position = pos,
                 .radius = r,
                 .height = h,
                 .rotationDeg = 360.0f * FoliageHash01(seed + 6u),
-                .phase = FoliageHash01(seed + 7u),
+                .phase = 0.65f * clusterPhase + 0.35f * FoliageHash01(seed + 7u),
                 .tier = (unsigned char)tier,
             };
             if (pos.y < cell->buildMinY) cell->buildMinY = pos.y;

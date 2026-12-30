@@ -30,6 +30,7 @@ out float v_macroPatch;
 out float v_fadeAlpha;
 
 #define NATURE_VISIBLE_TUFT_LOD
+#include "maps/toolkit/shaders/meadow_palette.glsl"
 #include "maps/toolkit/shaders/nature_parametric.glsl"
 #include "maps/toolkit/shaders/meadow_bend.glsl"
 
@@ -99,7 +100,7 @@ void main()
                 vec3 bentN = cross(bentSide, bentTangent);
                 vec3 vDir = toCamBend * inversesqrt(max(dot(toCamBend, toCamBend), 1e-6));
                 float edgeOnBend = 1.0 - abs(dot(bentN, vDir));
-                float bendAssist = edgeOnBend * edgeOnBend * mix(0.45, 0.85, smoothstep(0.35, 0.92, h));
+                float bendAssist = edgeOnBend * edgeOnBend * mix(0.26, 0.56, smoothstep(0.35, 0.92, h));
                 vec3 adjSide = mix(bentSide, viewSideBend, bendAssist);
                 bentSide = adjSide * inversesqrt(max(dot(adjSide, adjSide), 1e-8));
             }
@@ -131,8 +132,9 @@ void main()
 
     fragPosition = world;
     vec3 normDir = bentNormal * inversesqrt(max(dot(bentNormal, bentNormal), 1e-8));
-    // M3 Far-Canopy continuity: blend toward terrain upward canopy normal beyond 34m (NaN-safe normalize)
-    float farBlend = clamp((s_cachedDistToCam - 34.0) * (1.0 / 14.0), 0.0, 0.65);
+    // Smooth canopy normal cohesion starting from 14m prevents midground cross-hatch specular bands
+    // and locks far blades onto the terrain's exact lighting gradient before perimeter fade-out.
+    float farBlend = clamp((s_cachedDistToCam - 14.0) * (1.0 / 22.0), 0.0, 0.78);
     // Near grass already has a normalized normal; the second normalization
     // and canopy shimmer only contribute when the far blend is nonzero.
     fragNormal = normDir;
@@ -140,7 +142,7 @@ void main()
     if (farBlend > 0.0 || dot(bentNormal, bentNormal) < 1e-8) {
         vec3 mixedNorm = mix(normDir, vec3(0.0, 1.0, 0.0), farBlend);
         fragNormal = mixedNorm * inversesqrt(max(dot(mixedNorm, mixedNorm), 1e-8));
-        canopyWave += farBlend * 0.08 * sin(world.x * 0.15 + world.z * 0.11 - u_time * 1.8);
+        canopyWave += farBlend * 0.045 * sin(world.x * 0.15 + world.z * 0.11 - u_time * 1.8);
     }
     vec2 macroTrig = sin(vec2(
         rootWorld.x * 0.082 + rootWorld.z * 0.054,

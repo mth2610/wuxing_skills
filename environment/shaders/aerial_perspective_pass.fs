@@ -157,14 +157,14 @@ void main()
 
     // 1. Stratified JX3 valley mist + crisp multi-plane mountain Rayleigh depth
     float hInt = AerialHeightIntegral(startPos.y - baseAlt, endPos.y - baseAlt, L, heightFalloff);
-    float valleyDensity = 0.00042 * densityScale;
-    float rayleighDensity = mix(0.00030, 0.00038, night) * densityScale;
-    float longRangeScale = (farPlane > 1800.0) ? 0.85 : 1.0;
+    float valleyDensity = 0.00038 * densityScale;
+    float rayleighDensity = mix(0.00027, 0.00036, night) * densityScale;
+    float longRangeScale = (farPlane > 1800.0) ? 0.84 : 1.0;
     float tau = (hInt * valleyDensity + L * rayleighDensity) * longRangeScale;
 
-    // Subtle river-basin mist veil hugging low valley floor (Y < 18m) while peaks stay crisp
-    float lowEnd = 1.0 - smoothstep(0.0, 18.0, endPos.y - baseAlt);
-    tau += lowEnd * smoothstep(140.0, 950.0, rayDist) * 0.14 * densityScale;
+    // Gentle low river-basin mist veil hugging Sông Chu channel while keeping hilltops clearer
+    float lowEnd = 1.0 - smoothstep(-6.0, 12.0, endPos.y - baseAlt);
+    tau += lowEnd * smoothstep(110.0, 850.0, rayDist) * 0.13 * densityScale;
 
     // 2. Smooth Horizon Convergence over [horizonFadeStartFrac * farPlane .. 0.988 * farPlane]
     // Guarantees transmittance -> 0 before far clip so distant ridges melt invisibly into sky.

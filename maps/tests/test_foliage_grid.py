@@ -25,9 +25,21 @@ STUBS = r"""
 typedef struct { float x, y; } Vector2;
 typedef struct { float x, y, z; } Vector3;
 typedef struct { Vector3 min, max; } BoundingBox;
-typedef struct { Vector3 position; float radius, height, rotationDeg, phase; } MapMeadowPlacement;
-typedef struct { float drawDistance; } MapMeadowStyle;
+typedef enum {
+    MAP_GRASS_TIER_AUTO = 0,
+    MAP_GRASS_TIER_SHORT = 1,
+    MAP_GRASS_TIER_MEDIUM = 2,
+    MAP_GRASS_TIER_TALL = 3,
+} MapGrassTier;
+typedef struct { float minBladeHeight, maxBladeHeight; } MapGrassTierSpec;
+typedef struct { Vector3 position; float radius, height, rotationDeg, phase; unsigned char tier; } MapMeadowPlacement;
+typedef struct { float drawDistance; MapGrassTierSpec grassTiers[3]; } MapMeadowStyle;
 typedef struct { bool ready; int count; } MapMeadowSurface;
+
+static MapGrassTierSpec MapProp_DefaultGrassTierSpec(MapGrassTier tier) {
+    (void)tier;
+    return (MapGrassTierSpec){0.24f, 0.48f};
+}
 
 static float Clamp(float v, float lo, float hi) { return fmaxf(lo, fminf(v, hi)); }
 static float Lerp(float a, float b, float t) { return a + (b - a) * t; }

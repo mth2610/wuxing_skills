@@ -2249,6 +2249,8 @@ typedef struct
     int macroW, macroH;
     Vector3 macroLastSunDir;
     bool macroReady;
+    float waterLevelY;
+    bool hasWaterLevel;
 } MapRegionTerrain;
 
 typedef struct

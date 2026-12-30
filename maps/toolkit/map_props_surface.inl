@@ -531,6 +531,20 @@ static Vector2 MapSurface_SplineNormal(const Vector2 *pts, int segment)
     return (Vector2){-dir.y, dir.x};
 }
 
+static Vector2 MapSurface_EvalCatmullRom2D(Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3, float t)
+{
+    const float t2 = t * t;
+    const float t3 = t2 * t;
+    return (Vector2){
+        0.5f * ((2.0f * p1.x) + (-p0.x + p2.x) * t +
+                (2.0f * p0.x - 5.0f * p1.x + 4.0f * p2.x - p3.x) * t2 +
+                (-p0.x + 3.0f * p1.x - 3.0f * p2.x + p3.x) * t3),
+        0.5f * ((2.0f * p1.y) + (-p0.y + p2.y) * t +
+                (2.0f * p0.y - 5.0f * p1.y + 4.0f * p2.y - p3.y) * t2 +
+                (-p0.y + 3.0f * p1.y - 3.0f * p2.y + p3.y) * t3),
+    };
+}
+
 Model MapProp_CreateRiverRibbon(const Vector2 *points, int pointCount, float halfWidth, float surfaceY,
                                 int crossCols, Color shallowColor, Color deepColor, float maxDepth,
                                 float (*sampleHeight)(float x, float z, void *ctx), void *ctx)
@@ -539,15 +553,42 @@ Model MapProp_CreateRiverRibbon(const Vector2 *points, int pointCount, float hal
     const int cols = (crossCols >= 2 && crossCols <= 32) ? crossCols : 9;
     const float depthSpan = fmaxf(maxDepth, 0.25f);
 
+    // Smooth Catmull-Rom subdivision eliminates straight-segment miter kinks on regional rivers
+    // and provides dense per-vertex shoreline bathymetry sampling across every bend.
+    int subdiv = (pointCount >= 3) ? 5 : 1;
+    while (subdiv > 1 && ((pointCount - 1) * subdiv + 1) * cols > UINT16_MAX) subdiv--;
+    const int smoothCount = (pointCount - 1) * subdiv + 1;
+    Vector2 *smoothPts = (Vector2 *)MemAlloc((unsigned int)smoothCount * sizeof(Vector2));
+    if (!smoothPts) return (Model){0};
+    if (subdiv <= 1) {
+        memcpy(smoothPts, points, (size_t)pointCount * sizeof(Vector2));
+    } else {
+        int outIdx = 0;
+        for (int i = 0; i < pointCount - 1; ++i) {
+            const Vector2 p0 = points[i > 0 ? i - 1 : 0];
+            const Vector2 p1 = points[i];
+            const Vector2 p2 = points[i + 1];
+            const Vector2 p3 = points[i + 2 < pointCount ? i + 2 : pointCount - 1];
+            for (int s = 0; s < subdiv; ++s) {
+                smoothPts[outIdx++] = MapSurface_EvalCatmullRom2D(p0, p1, p2, p3, (float)s / (float)subdiv);
+            }
+        }
+        smoothPts[outIdx++] = points[pointCount - 1];
+    }
+
     Mesh mesh = {0};
-    mesh.vertexCount = pointCount * cols;
-    mesh.triangleCount = (pointCount - 1) * (cols - 1) * 2;
-    if (mesh.vertexCount > UINT16_MAX) return (Model){0};
+    mesh.vertexCount = smoothCount * cols;
+    mesh.triangleCount = (smoothCount - 1) * (cols - 1) * 2;
+    if (mesh.vertexCount > UINT16_MAX) {
+        MemFree(smoothPts);
+        return (Model){0};
+    }
     mesh.vertices = (float *)MemAlloc((unsigned int)mesh.vertexCount * 3u * sizeof(float));
     mesh.texcoords = (float *)MemAlloc((unsigned int)mesh.vertexCount * 2u * sizeof(float));
     mesh.colors = (unsigned char *)MemAlloc((unsigned int)mesh.vertexCount * 4u);
     mesh.indices = (unsigned short *)MemAlloc((unsigned int)mesh.triangleCount * 3u * sizeof(unsigned short));
     if (!mesh.vertices || !mesh.texcoords || !mesh.colors || !mesh.indices) {
+        MemFree(smoothPts);
         MemFree(mesh.vertices);
         MemFree(mesh.texcoords);
         MemFree(mesh.colors);
@@ -555,14 +596,14 @@ Model MapProp_CreateRiverRibbon(const Vector2 *points, int pointCount, float hal
         return (Model){0};
     }
 
-    for (int i = 0; i < pointCount; ++i) {
+    for (int i = 0; i < smoothCount; ++i) {
         Vector2 miter;
         float scale = 1.0f;
-        if (i == 0) miter = MapSurface_SplineNormal(points, 0);
-        else if (i == pointCount - 1) miter = MapSurface_SplineNormal(points, pointCount - 2);
+        if (i == 0) miter = MapSurface_SplineNormal(smoothPts, 0);
+        else if (i == smoothCount - 1) miter = MapSurface_SplineNormal(smoothPts, smoothCount - 2);
         else {
-            const Vector2 before = MapSurface_SplineNormal(points, i - 1);
-            const Vector2 after = MapSurface_SplineNormal(points, i);
+            const Vector2 before = MapSurface_SplineNormal(smoothPts, i - 1);
+            const Vector2 after = MapSurface_SplineNormal(smoothPts, i);
             const Vector2 join = Vector2Add(before, after);
             const float len = Vector2Length(join);
             miter = len > 0.0001f ? Vector2Scale(join, 1.0f / len) : after;
@@ -573,8 +614,8 @@ Model MapProp_CreateRiverRibbon(const Vector2 *points, int pointCount, float hal
         for (int j = 0; j < cols; ++j) {
             const float u = -1.0f + 2.0f * (float)j / (float)(cols - 1);
             const int idx = i * cols + j;
-            const float wx = points[i].x + offset.x * u;
-            const float wz = points[i].y + offset.y * u;
+            const float wx = smoothPts[i].x + offset.x * u;
+            const float wz = smoothPts[i].y + offset.y * u;
             mesh.vertices[idx * 3 + 0] = wx;
             mesh.vertices[idx * 3 + 1] = surfaceY;
             mesh.vertices[idx * 3 + 2] = wz;
@@ -591,7 +632,7 @@ Model MapProp_CreateRiverRibbon(const Vector2 *points, int pointCount, float hal
     }
 
     unsigned short *index = mesh.indices;
-    for (int i = 0; i < pointCount - 1; ++i) {
+    for (int i = 0; i < smoothCount - 1; ++i) {
         for (int j = 0; j < cols - 1; ++j) {
             const unsigned short a = (unsigned short)(i * cols + j);
             const unsigned short b = (unsigned short)(a + 1);
@@ -602,6 +643,7 @@ Model MapProp_CreateRiverRibbon(const Vector2 *points, int pointCount, float hal
             *index++ = b; *index++ = d; *index++ = c;
         }
     }
+    MemFree(smoothPts);
     UploadMesh(&mesh, false);
     return LoadModelFromMesh(mesh);
 }

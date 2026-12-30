@@ -200,13 +200,13 @@ void main()
     // saving 2 textureGrad taps + sin() on ~85% of interior river/lake fragments.
     float terrainShoreEdgeFade = 1.0;
     float terrainMeniscusDepth = fragWaterDepth;
-    if (u_waterShape == 3 && fragWaterDepth < 0.12) {
-        float edgeMacro = textureGrad(texture0, fragWorldXZ * 0.85 + vec2(1.7, 3.1), xzDx * 0.85, xzDy * 0.85).r;
-        float edgeMicro = textureGrad(texture0, fragWorldXZ * 3.10 - vec2(4.2, 0.9), xzDx * 3.10, xzDy * 3.10).r;
-        float swirl = sin(fragWorldXZ.x * 2.1 + fragWorldXZ.y * 1.7 + (edgeMacro - 0.5) * 3.2) * 0.5 + 0.5;
-        float shoreWarp = ((edgeMacro - 0.5) * 0.022 + (edgeMicro - 0.5) * 0.012 + (swirl - 0.5) * 0.008) + 0.005;
+    if (u_waterShape == 3 && fragWaterDepth < 0.28) {
+        float edgeMacro = textureGrad(texture0, fragWorldXZ * 0.14 + vec2(1.7, 3.1), xzDx * 0.14, xzDy * 0.14).r;
+        float edgeMed   = textureGrad(texture0, fragWorldXZ * 0.65 - vec2(2.4, 1.3), xzDx * 0.65, xzDy * 0.65).r;
+        float edgeMicro = textureGrad(texture0, fragWorldXZ * 2.40 - vec2(4.2, 0.9), xzDx * 2.40, xzDy * 2.40).r;
+        float shoreWarp = (edgeMacro - 0.5) * 0.085 + (edgeMed - 0.5) * 0.028 + (edgeMicro - 0.5) * 0.012 + 0.012;
         terrainMeniscusDepth = max(fragWaterDepth - shoreWarp, 0.0);
-        terrainShoreEdgeFade = smoothstep(0.001, 0.072, terrainMeniscusDepth);
+        terrainShoreEdgeFade = smoothstep(0.002, 0.16, terrainMeniscusDepth);
         if (terrainShoreEdgeFade < 0.002) {
             finalColor = vec4(0.0);
             return;
@@ -341,16 +341,29 @@ void main()
             waveFacet = sinP.x * 0.50 + sinP.y * 0.34 + sinP.z * (0.16 * fineFade);
             slope = (d0 * (cosP.x * 0.34) + d1 * (cosP.y * 0.30) + d2 * (cosP.z * 0.16 * fineFade))
                   * (u_waveScale * u_waveHeight * 1.25 * shoreFade);
-        } else {
-            vec2 pWave = vec2(
-                dot(pw, d0) * (u_waveScale * 0.62) - t * 1.45,
-                dot(pw, d1) * (u_waveScale * 1.28) - t * 2.35
-            );
-            vec2 cosP = cos(pWave);
-            vec2 sinP = sin(pWave);
-            waveFacet = dot(sinP, vec2(0.60, 0.40));
-            slope = (d0 * (cosP.x * 0.42) + d1 * (cosP.y * 0.36))
-                  * (u_waveScale * u_waveHeight * 1.15 * shoreFade);
+        }
+        // Smooth transition into non-repeating multi-scale noise wind-lanes & river swells (24m..2000m)
+        // eliminating both the periodic 2-sine dot grid AND harsh specular blotches across wide rivers.
+        float farWaveMix = smoothstep(576.0, 1444.0, distSq);
+        if (farWaveMix > 0.001) {
+            vec2 windDrift0 = fract(normFlowDir * (-t * 0.011) + perpFlow * (t * 0.005));
+            vec2 windDrift1 = fract(normFlowDir * (-t * 0.020) - perpFlow * (t * 0.009));
+            vec2 uvBroad = fragWorldXZ * 0.016 + windDrift0;
+            vec2 uvMid   = fragWorldXZ * 0.048 + windDrift1;
+            float nBroad  = textureGrad(texture0, uvBroad, xzDx * 0.016, xzDy * 0.016).r;
+            float nBroadX = textureGrad(texture0, uvBroad + vec2(0.06, 0.0), xzDx * 0.016, xzDy * 0.016).r - nBroad;
+            float nBroadZ = textureGrad(texture0, uvBroad + vec2(0.0, 0.06), xzDx * 0.016, xzDy * 0.016).r - nBroad;
+            float nMid    = textureGrad(texture0, uvMid, xzDx * 0.048, xzDy * 0.048).r;
+            float nMidX   = textureGrad(texture0, uvMid + vec2(0.06, 0.0), xzDx * 0.048, xzDy * 0.048).r - nMid;
+            float nMidZ   = textureGrad(texture0, uvMid + vec2(0.0, 0.06), xzDx * 0.048, xzDy * 0.048).r - nMid;
+            float midFade = 1.0 - smoothstep(1600.0, 20000.0, distSq);
+            float breezeCatspaw = smoothstep(0.24, 0.78, nBroad);
+            vec2 broadSlope = vec2(nBroadX, nBroadZ) * (0.36 + 0.44 * breezeCatspaw);
+            vec2 midSlope   = vec2(nMidX, nMidZ) * (0.42 * midFade * (0.40 + 0.60 * breezeCatspaw));
+            vec2 farSlope = (broadSlope + midSlope) * (clamp(u_waveHeight * 7.2, 0.07, 0.26) * shoreFade);
+            float farFacet = ((nBroad - 0.5) * 0.45 + (nMid - 0.5) * 0.30 * midFade) * 0.55;
+            slope = mix(slope, farSlope, farWaveMix);
+            waveFacet = mix(waveFacet, farFacet, farWaveMix);
         }
 
         if (distSq < 625.0 && (u_detailStrength * shoreFade * detailDistFade) >= 0.010) {
@@ -681,8 +694,22 @@ void main()
 
     float bankReflectWeight = clamp(u_bankReflect, 0.0, 1.0);
     if (bankReflectWeight > 0.001) {
-        float bankSilhouette = (1.0 - smoothstep(0.01, 0.20, max(reflectDir.y, 0.0))) * smoothstep(-0.15, 0.05, reflectDir.y);
-        vec3 bankColor = mix(vec3(0.11, 0.17, 0.09), vec3(0.24, 0.26, 0.13), sunAzimuth) * (0.75 + u_ambientColor * 0.35);
+        // Organic opposite-bank wooded hillside reflection across broad rivers: varies gently
+        // along the horizon ridge contour and blends cleanly into atmospheric haze at long range.
+        float ridgeUndul = 0.5 + 0.5 * sin(fragWorldXZ.x * 0.013 + fragWorldXZ.y * 0.009)
+                                     * cos(fragWorldXZ.x * 0.008 - fragWorldXZ.y * 0.016);
+        float bankTop = mix(0.28, 0.42, ridgeUndul);
+        float bankSilhouette = (1.0 - smoothstep(0.015, bankTop, max(reflectDir.y, 0.0)))
+                             * smoothstep(-0.18, 0.04, reflectDir.y);
+        float bankToneNoise = textureGrad(texture0, fragWorldXZ * 0.016, xzDx * 0.016, xzDy * 0.016).r;
+        vec3 bankWoodDark = vec3(0.08, 0.17, 0.11);
+        vec3 bankHillOlive = mix(vec3(0.15, 0.25, 0.14), vec3(0.25, 0.30, 0.16), sunAzimuth);
+        vec3 bankColor = mix(bankWoodDark, bankHillOlive, clamp(0.32 + 0.68 * bankToneNoise, 0.0, 1.0))
+                       * (0.74 + u_ambientColor * 0.42);
+        if (dot(u_hazeColor, vec3(1.0)) > 0.001) {
+            float farBankHaze = smoothstep(130.0, 560.0, distToCam) * 0.40;
+            bankColor = mix(bankColor, u_hazeColor * (0.76 - 0.28 * nightBlend), farBankHaze);
+        }
         reflectedSky = mix(reflectedSky, bankColor, bankSilhouette * bankReflectWeight);
     }
     if (u_rain > 0.01) {
@@ -699,7 +726,8 @@ void main()
     float sr8 = sr4 * sr4;
     reflectedSky += effectiveLight * (sr8 * sr8 * 0.14);
 
-    float crest = smoothstep(0.48, 0.92, waveFacet) * 0.042;
+    float crestFade = 1.0 - smoothstep(22.0, 75.0, distToCam);
+    float crest = smoothstep(0.48, 0.92, waveFacet) * (0.042 * crestFade);
     // Sample real-time Hi-Z SSR first; only run traceWaterfront where SSR confidence
     // leaves room for off-screen bank reflections, avoiding redundant raymarching.
     vec4 ssrSample = vec4(0.0);
@@ -849,7 +877,10 @@ void main()
         }
     } else {
         float depthRange = max(u_maxDepth, 0.35);
-        vec3 depthBlend = clamp(mix(vec3(1.0 - smoothstep(0.05, depthRange, waterDepth)), transmittance, 0.72), 0.0, 1.0);
+        // Stronger Beer-Lambert shallow-shoal -> deep-channel color ramp makes river bathymetry
+        // immediately readable from elevated hilltop overlooks.
+        float shoalCurve = exp(-waterDepth * (1.75 / depthRange));
+        vec3 depthBlend = clamp(mix(vec3(shoalCurve), transmittance, 0.58), 0.0, 1.0);
         waterVolumeColor = mix(deepTint, shallowTint, depthBlend);
     }
     float scatterDensity = 0.42 + 0.58 * volumeInScatter;
