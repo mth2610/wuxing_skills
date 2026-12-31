@@ -1,5 +1,7 @@
 #version 330
 #include "core/shaders/common/vfx_lights.glsl"
+// Micro 3 cm leaf/pebble debris uses lightweight bilinear shadows instead of multi-tap PCSS.
+#define MAP_SHADOW_FILTER_QUALITY 1
 #include "maps/toolkit/shaders/map_shadow.glsl"
 #include "environment/shaders/cloud_shadow.glsl"
 #include "environment/shaders/hemisphere_lighting.glsl"

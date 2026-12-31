@@ -1,5 +1,31 @@
 #version 330
 
+// GROUND_BIOME_MASK: bitmask of enabled non-Lush biome branches
+// (1=Arid, 2=Volcanic, 4=Alpine, 8=Metallic; default 15 compiles all biomes).
+#ifndef GROUND_BIOME_MASK
+#define GROUND_BIOME_MASK 15
+#endif
+#if (GROUND_BIOME_MASK & 1) != 0
+#define U_ARID_BIOME u_aridBiomeFactor
+#else
+#define U_ARID_BIOME 0.0
+#endif
+#if (GROUND_BIOME_MASK & 2) != 0
+#define U_VOLCANIC_BIOME u_volcanicBiomeFactor
+#else
+#define U_VOLCANIC_BIOME 0.0
+#endif
+#if (GROUND_BIOME_MASK & 4) != 0
+#define U_ALPINE_BIOME u_alpineBiomeFactor
+#else
+#define U_ALPINE_BIOME 0.0
+#endif
+#if (GROUND_BIOME_MASK & 8) != 0
+#define U_METALLIC_BIOME u_metallicBiomeFactor
+#else
+#define U_METALLIC_BIOME 0.0
+#endif
+
 // Đợt E / E2 — VFX point lights.
 #include "core/shaders/common/vfx_lights.glsl"
 // Sharp C1 B-spline PCF & sin(theta) normal offset eliminate acne and blocky edges on terrain.
@@ -122,28 +148,35 @@ void main()
     bool highDetailGround = u_groundDetail != 0;
 
     // Uniform biome flags: zero warp divergence when skipping inactive biomes
-    bool hasArid = (u_aridBiomeFactor > 0.005);
-    bool hasVolcanic = (u_volcanicBiomeFactor > 0.005);
-    bool hasAlpine = (u_alpineBiomeFactor > 0.005);
-    bool hasMetallic = (u_metallicBiomeFactor > 0.005);
-    float nonLushBiome = max(max(u_aridBiomeFactor, u_volcanicBiomeFactor), u_metallicBiomeFactor);
-    float anySpecialBiome = max(nonLushBiome, u_alpineBiomeFactor);
+    bool hasArid = (U_ARID_BIOME > 0.005);
+    bool hasVolcanic = (U_VOLCANIC_BIOME > 0.005);
+    bool hasAlpine = (U_ALPINE_BIOME > 0.005);
+    bool hasMetallic = (U_METALLIC_BIOME > 0.005);
+    float nonLushBiome = max(max(U_ARID_BIOME, U_VOLCANIC_BIOME), U_METALLIC_BIOME);
+    float anySpecialBiome = max(nonLushBiome, U_ALPINE_BIOME);
 
     // ---- 1. Splat Fetch & Lighting Basis ----
     vec4 splatSample = textureLod(texture0, fragTexCoord, 0.0);
     float streamWet = (u_ecologyEnabled != 0) ? 0.0 : splatSample.a;
     float rockScree = splatSample.g;
 
-    float mineralGround = max(nonLushBiome, u_alpineBiomeFactor);
+    float mineralGround = max(nonLushBiome, U_ALPINE_BIOME);
     vec2 macroUV = tiledUV;
     vec2 macroDx = uvDx, macroDy = uvDy;
-    tiledUV = TerrainDetailUV(macroUV, fragWorldPos.xz, mineralGround);
-    uvDx = dFdx(tiledUV);
-    uvDy = dFdy(tiledUV);
+    if (mineralGround > 0.001) {
+        tiledUV = TerrainDetailUV(macroUV, fragWorldPos.xz, mineralGround);
+        uvDx = dFdx(tiledUV);
+        uvDy = dFdy(tiledUV);
+    }
     TerrainTiles tiles = TerrainProject(fragWorldPos.xz);
-    vec2 bed = TerrainSediment(fragWorldPos.xz);
+    vec3 viewVec = viewPos - fragWorldPos;
+    float camDistSqXZ = dot(viewVec.xz, viewVec.xz);
     float footprint = max(length(wpDx), length(wpDy));
     float grainFade = 1.0 - smoothstep(0.020, 0.095, footprint);
+    float reliefFade = detailResolve * (1.0 - smoothstep(324.0, 784.0, camDistSqXZ));
+    vec2 bed = TerrainSedimentLod(
+        fragWorldPos.xz,
+        highDetailGround && (grainFade > 0.0 || (mineralGround > 0.001 && reliefFade > 0.0)));
 
     float lightLenSq = dot(lightDir, lightDir);
     vec3 light = (lightLenSq > 0.01) ? (-lightDir * inversesqrt(lightLenSq)) : vec3(0.0, 1.0, 0.0);
@@ -164,8 +197,6 @@ void main()
         }
     }
 
-    vec3 viewVec = viewPos - fragWorldPos;
-    float camDistSqXZ = dot(viewVec.xz, viewVec.xz);
     bool nearDualScale = highDetailGround && (camDistSqXZ < 144.0);
     float dualScaleFade = 1.0 - smoothstep(81.0, 144.0, camDistSqXZ);
 
@@ -248,7 +279,7 @@ void main()
         ? clamp(1.0 - abs(faceCross.y) * inversesqrt(faceLenSq), 0.0, 1.0)
         : 0.0;
     float smoothSlope = clamp(1.0 - geomWorldNormal.y, 0.0, 1.0);
-    float slope = mix(max(smoothSlope, geoSlope), smoothSlope, u_alpineBiomeFactor);
+    float slope = mix(max(smoothSlope, geoSlope), smoothSlope, U_ALPINE_BIOME);
 
     // Plateau rim drops into the abyss strictly below -0.55m (LANDMINES.md §135, §398)
     float nonShoreCliff = 1.0 - smoothstep(0.02, 0.38, shoreFactor);
@@ -256,11 +287,11 @@ void main()
         ((1.0 - smoothstep(-1.10, -0.18, fragWorldPos.y)) + (1.0 - smoothstep(-1.60, -0.75, fragWorldPos.y)))
         * nonShoreCliff, 0.0, 1.0);
     if (hasArid) {
-        slope = mix(slope, max(smoothSlope, geoSlope * 0.55), u_aridBiomeFactor * (1.0 - outerCliffElev));
+        slope = mix(slope, max(smoothSlope, geoSlope * 0.55), U_ARID_BIOME * (1.0 - outerCliffElev));
     }
 
     // ---- 6. Soil Detail (explicit textureGrad preserves hardware 8x AF) ----
-    float frostScree = TerrainFrostScree(rockScree, slope, bed.x) * u_alpineBiomeFactor;
+    float frostScree = TerrainFrostScree(rockScree, slope, bed.x) * U_ALPINE_BIOME;
     bool soilPossible = distToPath < PATH_INFLUENCE
                      || shoreFactor > 0.015
                      || (smoothSignedShore < 1.45 && fragWorldPos.y >= -0.45)
@@ -281,7 +312,7 @@ void main()
             vec2 broadDirtDy = vec2(-uvDy.y, uvDy.x) * 0.31;
             vec3 broadDirt = textureGrad(texPath, broadDirtUV, broadDirtDx, broadDirtDy).rgb;
             vec3 broadMod = clamp(broadDirt / max(dot(broadDirt, vec3(0.3333)), 0.18), vec3(0.80), vec3(1.22));
-            float broadWeight = mix(0.45, 0.32, u_aridBiomeFactor);
+            float broadWeight = mix(0.45, 0.32, U_ARID_BIOME);
             dirtDetail = clamp(colorDirt.rgb * mix(vec3(1.0), broadMod, broadWeight * dualScaleFade), vec3(0.0), vec3(1.0));
         } else {
             dirtDetail = colorDirt.rgb;
@@ -321,11 +352,11 @@ void main()
         float cliffSlopeGate = smoothstep(0.36, 0.60, slope) * (1.0 - smoothstep(0.02, 0.40, shoreFactor));
         float wSlope = max(cliffSlopeGate, rimMask * smoothstep(0.18, 0.38, slope));
         float outerAbyssMask = outerCliffElev * smoothstep(0.12, 0.30, slope);
-        float rockCliff = max(smoothstep(0.48, 0.82, rockScree) * (1.0 - u_alpineBiomeFactor)
+        float rockCliff = max(smoothstep(0.48, 0.82, rockScree) * (1.0 - U_ALPINE_BIOME)
                             + frostScree, outerAbyssMask);
         if (hasArid) {
             float aridRockCliff = max(smoothstep(0.65, 0.92, rockScree) * smoothstep(0.18, 0.40, slope), outerAbyssMask);
-            rockCliff = mix(rockCliff, aridRockCliff, u_aridBiomeFactor);
+            rockCliff = mix(rockCliff, aridRockCliff, U_ARID_BIOME);
         }
         wCliff = clamp(max(wSlope, max(rockCliff, outerAbyssMask)), 0.0, 1.0) * (1.0 - shoreFactor * 0.99);
 
@@ -366,10 +397,10 @@ void main()
     float reliefShadow = 1.0;
 
     vec4 substrateRelief = vec4(0.5);
-    float reliefFade = detailResolve * (1.0 - smoothstep(324.0, 784.0, camDistSqXZ));
     if (highDetailGround && u_groundReliefEnabled != 0 && reliefFade > 0.0) {
-        vec4 sampleBed = TerrainSample(u_groundRelief, tiles, tiledUV, uvDx, uvDy);
-        sampleBed.g = TerrainSample(u_groundRelief, tiles, tiledUV * 0.85, dirtUvDx, dirtUvDy).g;
+        vec4 sampleBed = textureGrad(u_groundRelief, tiledUV, uvDx, uvDy);
+        if (soilPossible)
+            sampleBed.g = textureGrad(u_groundRelief, tiledUV * 0.85, dirtUvDx, dirtUvDy).g;
         // The mineral companion is periodic analytic relief. Preserve
         // the wind-shaped features and suppress the cross-hatched carrier.
         sampleBed.rg = mix(sampleBed.rg, 0.5 + 0.34 * (sampleBed.rg - 0.5)
@@ -421,13 +452,13 @@ void main()
         }
         if (highDetailGround && camDistSqXZ < 400.0) {
             float grassMatFade = 1.0 - smoothstep(225.0, 400.0, camDistSqXZ);
-            vec4 sampledGrassMat = TerrainSample(texGrassMaterial, tiles, tiledUV, uvDx, uvDy);
+            vec4 sampledGrassMat = textureGrad(texGrassMaterial, tiledUV, uvDx, uvDy);
             grassMaterial = mix(grassMaterial, sampledGrassMat, grassMatFade);
         }
         fineGrassLuma = dot(colorGrass.rgb, vec3(0.2126, 0.7152, 0.0722));
 
-        if (highDetailGround && camDistSqXZ < 144.0 && u_aridBiomeFactor < 0.5) {
-            float closeWeight = (1.0 - camDistSqXZ * (1.0 / 144.0)) * detailResolve * (1.0 - u_alpineBiomeFactor);
+        if (highDetailGround && camDistSqXZ < 144.0 && U_ARID_BIOME < 0.5) {
+            float closeWeight = (1.0 - camDistSqXZ * (1.0 / 144.0)) * detailResolve * (1.0 - U_ALPINE_BIOME);
             float microFiber = 0.0;
             if (closeWeight != 0.0) {
                 float fiberA = sin(fragWorldPos.x * 26.0 + fragWorldPos.z * 19.0)
@@ -443,57 +474,57 @@ void main()
         float detailContrast = clamp((turfDetail - 0.22) * 1.65, -0.26, 0.30);
         // Snow already contains its own high-key albedo. Applying grass
         // exposure to it clips away the soft variations in the snowpack.
-        detailContrast = mix(detailContrast, clamp((turfDetail - 0.86) * 0.54, -0.09, 0.07), u_alpineBiomeFactor);
+        detailContrast = mix(detailContrast, clamp((turfDetail - 0.86) * 0.54, -0.09, 0.07), U_ALPINE_BIOME);
 
         vec3 turfBase = vec3(0.138, 0.212, 0.078);
-        if (hasArid)   turfBase = mix(turfBase, u_aridGrusColor, u_aridBiomeFactor);
-        if (hasAlpine) turfBase = mix(turfBase, u_alpineSnowColor * (0.94 + 0.12 * turfDetail), u_alpineBiomeFactor);
+        if (hasArid)   turfBase = mix(turfBase, u_aridGrusColor, U_ARID_BIOME);
+        if (hasAlpine) turfBase = mix(turfBase, u_alpineSnowColor * (0.94 + 0.12 * turfDetail), U_ALPINE_BIOME);
         float tintLuma = dot(colDiffuse.rgb, vec3(0.299, 0.587, 0.114));
         if (tintLuma > 0.05) {
             vec3 normalizedTint = clamp(colDiffuse.rgb / tintLuma, vec3(0.78), vec3(1.22));
             turfBase *= mix(vec3(1.0), normalizedTint, 0.30);
         }
 
-        vec3 humusPocketTone = hasArid ? mix(vec3(0.152, 0.168, 0.088), u_aridHardpanColor, u_aridBiomeFactor)
+        vec3 humusPocketTone = hasArid ? mix(vec3(0.152, 0.168, 0.088), u_aridHardpanColor, U_ARID_BIOME)
                                        : vec3(0.152, 0.168, 0.088);
-        float humusPocketMask = (1.0 - smoothstep(0.14, 0.28, turfDetail)) * detailResolve * mix(0.28, 0.62, u_aridBiomeFactor);
+        float humusPocketMask = (1.0 - smoothstep(0.14, 0.28, turfDetail)) * detailResolve * mix(0.28, 0.62, U_ARID_BIOME);
         turfBase = mix(turfBase, humusPocketTone, humusPocketMask);
 
         vec3 litterChroma = clamp(blendedGrass / max(turfDetail, 0.06), vec3(0.72), vec3(1.34));
-        float chromaStrength = mix(0.34, 0.56, detailResolve) * (1.0 - u_aridBiomeFactor * 0.65);
-        grassAlbedo = turfBase * mix(vec3(1.0), litterChroma, chromaStrength) * (1.0 + detailContrast * mix(1.0, 1.85, u_aridBiomeFactor));
+        float chromaStrength = mix(0.34, 0.56, detailResolve) * (1.0 - U_ARID_BIOME * 0.65);
+        grassAlbedo = turfBase * mix(vec3(1.0), litterChroma, chromaStrength) * (1.0 + detailContrast * mix(1.0, 1.85, U_ARID_BIOME));
 
-        if (!hasAlpine || u_alpineBiomeFactor < 0.99) {
+        if (!hasAlpine || U_ALPINE_BIOME < 0.99) {
             vec3 litterTint = mix(vec3(1.0), vec3(1.06, 1.02, 0.92), litterClasses.x);
-            litterTint *= mix(vec3(1.0), mix(vec3(0.93, 1.04, 0.93), vec3(1.04, 0.96, 0.86), u_aridBiomeFactor), litterClasses.y);
-            grassAlbedo *= mix(vec3(1.0), litterTint, detailResolve * 0.32 * (1.0 - u_alpineBiomeFactor));
+            litterTint *= mix(vec3(1.0), mix(vec3(0.93, 1.04, 0.93), vec3(1.04, 0.96, 0.86), U_ARID_BIOME), litterClasses.y);
+            grassAlbedo *= mix(vec3(1.0), litterTint, detailResolve * 0.32 * (1.0 - U_ALPINE_BIOME));
         }
 
         float habitatVal = MeadowHabitat(fragWorldPos.xz);
         vec3 targetCanopyColor = MeadowCanopyColor(habitatVal);
         if (hasArid) {
             vec3 aridCanopy = mix(u_aridHardpanColor * 1.12, u_aridGrusColor * 1.06, habitatVal);
-            targetCanopyColor = mix(targetCanopyColor, aridCanopy, u_aridBiomeFactor);
+            targetCanopyColor = mix(targetCanopyColor, aridCanopy, U_ARID_BIOME);
         }
         if (hasAlpine) {
             vec3 alpineCanopy = mix(u_alpineSnowColor * vec3(0.88, 0.93, 0.99), u_alpineSnowColor * 1.02, habitatVal);
-            targetCanopyColor = mix(targetCanopyColor, alpineCanopy, u_alpineBiomeFactor);
+            targetCanopyColor = mix(targetCanopyColor, alpineCanopy, U_ALPINE_BIOME);
         }
 
         vec3 nearCanopySubstrate = mix(vec3(0.086, 0.148, 0.050), targetCanopyColor * 0.50, 0.54);
         if (hasArid) {
             vec3 aridSubstrate = mix(u_aridHardpanColor, u_aridGrusColor, 0.45 + 0.25 * detailContrast);
-            nearCanopySubstrate = mix(nearCanopySubstrate, aridSubstrate, u_aridBiomeFactor);
+            nearCanopySubstrate = mix(nearCanopySubstrate, aridSubstrate, U_ARID_BIOME);
         }
         if (hasAlpine) {
-            nearCanopySubstrate = mix(nearCanopySubstrate, u_alpineSnowColor * (0.92 + 0.12 * detailContrast), u_alpineBiomeFactor);
+            nearCanopySubstrate = mix(nearCanopySubstrate, u_alpineSnowColor * (0.92 + 0.12 * detailContrast), U_ALPINE_BIOME);
         }
         grassAlbedo = mix(grassAlbedo,
                           nearCanopySubstrate * (1.0 + detailContrast * (0.58 + GS_NEAR_DETAIL_BOOST * detailResolve)),
                           0.56 - GS_NEAR_DETAIL_BOOST * 0.42 * detailResolve);
 
-        if (u_ecologyEnabled != 0 && u_alpineBiomeFactor < 0.99) {
-            grassAlbedo *= mix(vec3(1.0), mix(vec3(0.90, 0.99, 0.92), vec3(1.04, 0.98, 0.90), u_aridBiomeFactor), ecology.b * (1.0 - u_alpineBiomeFactor));
+        if (u_ecologyEnabled != 0 && U_ALPINE_BIOME < 0.99) {
+            grassAlbedo *= mix(vec3(1.0), mix(vec3(0.90, 0.99, 0.92), vec3(1.04, 0.98, 0.90), U_ARID_BIOME), ecology.b * (1.0 - U_ALPINE_BIOME));
         }
 
         if (camDistSqXZ > 324.0) {
@@ -517,20 +548,20 @@ void main()
                 float n2 = GroundValueNoise(tp2) * 2.0 - 1.0;
                 float velvetGrain = n1 * 0.65 + n2 * 0.35;
                 float tuftGrain = clamp(mix(hillCrestNoise, 0.5 + (turfDetail - 0.22) * 0.65, 0.45), 0.0, 1.0);
-                float tuftScale = distantCanopyBlend * (1.0 - u_aridBiomeFactor);
+                float tuftScale = distantCanopyBlend * (1.0 - U_ARID_BIOME);
                 distantTuftRelief = velvetGrain * 0.14 * tuftScale;
                 distantTuftNormal = vec2(n1, n2) * (0.12 * tuftScale);
 
                 canopyColor *= mix(0.90, 1.06, tuftGrain);
 
                 float hillCrestMask = smoothstep(0.20, 0.72, hillCrestNoise);
-                vec3 coolCrestMul = hasAlpine ? mix(vec3(0.94, 1.01, 0.96), vec3(0.94, 0.97, 1.02), u_alpineBiomeFactor) : vec3(0.94, 1.01, 0.96);
-                vec3 warmCrestMul = hasAlpine ? mix(vec3(1.06, 1.03, 0.90), vec3(1.02, 1.00, 0.97), u_alpineBiomeFactor) : vec3(1.06, 1.03, 0.90);
+                vec3 coolCrestMul = hasAlpine ? mix(vec3(0.94, 1.01, 0.96), vec3(0.94, 0.97, 1.02), U_ALPINE_BIOME) : vec3(0.94, 1.01, 0.96);
+                vec3 warmCrestMul = hasAlpine ? mix(vec3(1.06, 1.03, 0.90), vec3(1.02, 1.00, 0.97), U_ALPINE_BIOME) : vec3(1.06, 1.03, 0.90);
                 canopyColor = mix(canopyColor * coolCrestMul, canopyColor * warmCrestMul, hillCrestMask * 0.35);
 
                 float warmShift = clamp(v_macroPatchAndField.x * 0.5 + 0.5, 0.0, 1.0);
-                vec3 macroCoolMul = hasAlpine ? mix(vec3(0.96, 1.02, 0.94), vec3(0.95, 0.97, 1.02), u_alpineBiomeFactor) : vec3(0.96, 1.02, 0.94);
-                vec3 macroWarmMul = hasAlpine ? mix(vec3(1.04, 1.03, 0.92), vec3(1.02, 1.00, 0.98), u_alpineBiomeFactor) : vec3(1.04, 1.03, 0.92);
+                vec3 macroCoolMul = hasAlpine ? mix(vec3(0.96, 1.02, 0.94), vec3(0.95, 0.97, 1.02), U_ALPINE_BIOME) : vec3(0.96, 1.02, 0.94);
+                vec3 macroWarmMul = hasAlpine ? mix(vec3(1.04, 1.03, 0.92), vec3(1.02, 1.00, 0.98), U_ALPINE_BIOME) : vec3(1.04, 1.03, 0.92);
                 canopyColor *= mix(macroCoolMul, macroWarmMul, warmShift * 0.40);
 
                 grassAlbedo = mix(grassAlbedo, canopyColor, distantCanopyBlend * 0.92);
@@ -538,7 +569,7 @@ void main()
         }
 
         if (u_ecologyEnabled == 2) {
-            float eligible = 1.0 - max(nonLushBiome, u_alpineBiomeFactor);
+            float eligible = 1.0 - max(nonLushBiome, U_ALPINE_BIOME);
             grassAlbedo = MeadowGround(grassAlbedo, targetCanopyColor, meadowRoots,
                                        ecology.r * meadowRoots, eligible, length(viewVec));
         }
@@ -554,7 +585,7 @@ void main()
     vec3 cliffTriNormal = geomNormal;
     float cliffOcclusion = 1.0;
     float cliffRoughnessMod = 0.0;
-    float exposure = max(u_volcanicBiomeFactor, u_metallicBiomeFactor) * wDrySoil
+    float exposure = max(U_VOLCANIC_BIOME, U_METALLIC_BIOME) * wDrySoil
                    * (1.0 - wCliff) * smoothstep(0.32, 0.80, bed.x + 0.34 * (substrateRelief.r - 0.5));
 
     if (hasSoil) {
@@ -562,8 +593,8 @@ void main()
         vec3 soilDetailTex = dirtDetail;
         float soilLuma = dot(soilDetailTex, vec3(0.299, 0.587, 0.114));
         pebbleRelief = smoothstep(0.26, 0.72, soilLuma);
-        vec3 loamDark  = hasArid ? mix(vec3(0.10, 0.08, 0.05), u_aridHardpanColor * 0.74, u_aridBiomeFactor) : vec3(0.10, 0.08, 0.05);
-        vec3 loamLight = hasArid ? mix(vec3(0.18, 0.14, 0.09), u_aridGrusColor * 1.12, u_aridBiomeFactor) : vec3(0.18, 0.14, 0.09);
+        vec3 loamDark  = hasArid ? mix(vec3(0.10, 0.08, 0.05), u_aridHardpanColor * 0.74, U_ARID_BIOME) : vec3(0.10, 0.08, 0.05);
+        vec3 loamLight = hasArid ? mix(vec3(0.18, 0.14, 0.09), u_aridGrusColor * 1.12, U_ARID_BIOME) : vec3(0.18, 0.14, 0.09);
         vec3 warmLoamColor = mix(loamDark, loamLight, pebbleRelief) * (0.86 + 0.28 * soilDetailTex) * (1.0 - porousDarkening * 0.32);
 
         if (hasArid) {
@@ -573,25 +604,25 @@ void main()
             vec3 paleQuartz = u_aridGrusColor * vec3(1.16, 1.12, 1.02);
             vec3 warmBuff   = u_aridGrusColor * vec3(1.06, 0.96, 0.82);
             vec3 desertSand = mix(warmBuff, paleQuartz, dMacro);
-            warmLoamColor = mix(warmLoamColor, desertSand * (0.93 + 0.14 * soilDetailTex), u_aridBiomeFactor * 0.88);
+            warmLoamColor = mix(warmLoamColor, desertSand * (0.93 + 0.14 * soilDetailTex), U_ARID_BIOME * 0.88);
         }
         if (hasVolcanic) {
             float scoriaSlope = max(smoothstep(0.16, 0.44, slope), 0.56 * smoothstep(0.46, 0.86, bed.x));
             vec3 basaltAsh = u_volcanicAshColor * (0.72 + 1.45 * soilDetailTex);
             vec3 redScoria = u_volcanicScoriaColor * (0.76 + 1.15 * soilDetailTex);
-            warmLoamColor = mix(warmLoamColor, mix(basaltAsh, redScoria, scoriaSlope * 0.65), u_volcanicBiomeFactor * 0.96);
+            warmLoamColor = mix(warmLoamColor, mix(basaltAsh, redScoria, scoriaSlope * 0.65), U_VOLCANIC_BIOME * 0.96);
         }
         if (hasAlpine) {
             float frostSlope = smoothstep(0.18, 0.48, slope);
             vec3 frostSlate = u_alpinePermafrostColor * (0.78 + 0.72 * soilDetailTex);
             vec3 rimeDust   = mix(frostSlate, u_alpineSnowColor * 0.88, (1.0 - frostSlope) * 0.42);
-            warmLoamColor = mix(warmLoamColor, rimeDust, u_alpineBiomeFactor * 0.94);
+            warmLoamColor = mix(warmLoamColor, rimeDust, U_ALPINE_BIOME * 0.94);
         }
         if (hasMetallic) {
             float slateSlope = max(smoothstep(0.16, 0.45, slope), 0.48 * smoothstep(0.40, 0.85, bed.x));
             vec3 quartzBench = mix(vec3(0.46, 0.44, 0.40), vec3(0.62, 0.59, 0.53), pebbleRelief) * (0.82 + 0.36 * soilDetailTex);
             vec3 ironSlate = u_ironSlateColor * (0.85 + 0.65 * soilDetailTex);
-            warmLoamColor = mix(warmLoamColor, mix(quartzBench, ironSlate, slateSlope * 0.72), u_metallicBiomeFactor * 0.92);
+            warmLoamColor = mix(warmLoamColor, mix(quartzBench, ironSlate, slateSlope * 0.72), U_METALLIC_BIOME * 0.92);
         }
 
         if (exposure > 0.001) {
@@ -670,33 +701,33 @@ void main()
             // projection stretches, so let the triplanar grain take over.
             float grain = dot(triRock, vec3(0.299, 0.587, 0.114));
             float combinedStrata = mix(grain, bed.x, 0.72 * absWN.y);
-            float aridOrVolc = max(u_aridBiomeFactor, u_volcanicBiomeFactor);
+            float aridOrVolc = max(U_ARID_BIOME, U_VOLCANIC_BIOME);
             vec3 slateBedrock = vec3(0.45, 0.46, 0.50);
             vec3 feldsparVein = vec3(0.64, 0.59, 0.52);
             if (hasArid) {
-                slateBedrock = mix(slateBedrock, vec3(0.56, 0.47, 0.38), u_aridBiomeFactor);
-                feldsparVein = mix(feldsparVein, vec3(0.76, 0.64, 0.50), u_aridBiomeFactor);
+                slateBedrock = mix(slateBedrock, vec3(0.56, 0.47, 0.38), U_ARID_BIOME);
+                feldsparVein = mix(feldsparVein, vec3(0.76, 0.64, 0.50), U_ARID_BIOME);
             }
             if (hasVolcanic) {
-                slateBedrock = mix(slateBedrock, vec3(0.16, 0.15, 0.17), u_volcanicBiomeFactor);
-                feldsparVein = mix(feldsparVein, vec3(0.32, 0.15, 0.11), u_volcanicBiomeFactor);
+                slateBedrock = mix(slateBedrock, vec3(0.16, 0.15, 0.17), U_VOLCANIC_BIOME);
+                feldsparVein = mix(feldsparVein, vec3(0.32, 0.15, 0.11), U_VOLCANIC_BIOME);
             }
-            vec3 stoneTint = mix(slateBedrock, feldsparVein, combinedStrata * mix(0.42, 0.72, aridOrVolc)) * mix(1.32, 1.45, u_volcanicBiomeFactor);
+            vec3 stoneTint = mix(slateBedrock, feldsparVein, combinedStrata * mix(0.42, 0.72, aridOrVolc)) * mix(1.32, 1.45, U_VOLCANIC_BIOME);
             vec3 rockBase = triRock * stoneTint;
 
             float ledgeFacing = smoothstep(0.76, 0.94, geomWorldNormal.y);
             vec3 ledgeMoss = mix(vec3(0.09, 0.14, 0.05), vec3(0.12, 0.18, 0.07), triRock.g);
             if (hasArid) {
-                ledgeMoss = mix(ledgeMoss, mix(rockBase * 1.05, u_aridGrusColor * (0.88 + 0.24 * triRock.g), 0.45), u_aridBiomeFactor);
+                ledgeMoss = mix(ledgeMoss, mix(rockBase * 1.05, u_aridGrusColor * (0.88 + 0.24 * triRock.g), 0.45), U_ARID_BIOME);
             }
             if (hasVolcanic) {
                 vec3 volcanicLedgeAsh = mix(u_volcanicAshColor * (0.90 + 0.30 * triRock.g), u_volcanicSulfurColor * 0.72, smoothstep(0.60, 0.90, combinedStrata) * 0.35);
-                ledgeMoss = mix(ledgeMoss, volcanicLedgeAsh, u_volcanicBiomeFactor);
+                ledgeMoss = mix(ledgeMoss, volcanicLedgeAsh, U_VOLCANIC_BIOME);
             }
             if (hasAlpine) {
-                ledgeMoss = mix(ledgeMoss, u_alpineSnowColor * (0.90 + 0.14 * triRock.g), u_alpineBiomeFactor);
+                ledgeMoss = mix(ledgeMoss, u_alpineSnowColor * (0.90 + 0.14 * triRock.g), U_ALPINE_BIOME);
             }
-            cliffAlbedo = mix(rockBase, ledgeMoss, ledgeFacing * mix(0.36, 0.68, max(aridOrVolc, u_alpineBiomeFactor)));
+            cliffAlbedo = mix(rockBase, ledgeMoss, ledgeFacing * mix(0.36, 0.68, max(aridOrVolc, U_ALPINE_BIOME)));
 
             float normCrevice = clamp(rockNormX.z * triWeights.x + rockNormY.z * triWeights.y + rockNormZ.z * triWeights.z, 0.32, 1.0);
             rockNormX.xy *= 2.6;
@@ -712,7 +743,7 @@ void main()
 
             // Weathered ledges follow the same bedding as the exposed colour.
             float shelfNormMod = (combinedStrata - 0.5) * (0.54 + 0.64 * u_strataStrength);
-            shelfNormMod *= mix(1.0, 0.38, u_metallicBiomeFactor);
+            shelfNormMod *= mix(1.0, 0.38, U_METALLIC_BIOME);
             rawCliffN.y += shelfNormMod * (1.0 - absWN.y);
             cliffTriNormal = rawCliffN * inversesqrt(max(dot(rawCliffN, rawCliffN), 1e-8));
 
@@ -720,16 +751,16 @@ void main()
             cliffRoughnessMod = (1.0 - normCrevice) * 0.14;
         }
 
-        float cliffMix = smoothstep(0.02, mix(0.14, 0.55, u_aridBiomeFactor), wCliff);
+        float cliffMix = smoothstep(0.02, mix(0.14, 0.55, U_ARID_BIOME), wCliff);
         vec3 drySoilColor = mix(warmLoamColor, cliffAlbedo, cliffMix);
 
         // ---- AAA Alluvial Riverbed Sand & Natural Fine River Gravel ----
         vec3 wetSoilColor = vec3(0.0);
-        if (isRiparian > 0.01 && u_volcanicBiomeFactor > 0.5) {
+        if (isRiparian > 0.01 && U_VOLCANIC_BIOME > 0.5) {
             vec3 slagDark = u_volcanicAshColor * (0.62 + 1.10 * soilDetailTex);
             vec3 slagWarm = u_volcanicScoriaColor * (0.78 + 0.95 * soilDetailTex);
             wetSoilColor = mix(slagDark, slagWarm, clamp(shoreFactor * 0.8 + pebbleRelief * 0.3, 0.0, 1.0));
-        } else if (isRiparian > 0.01 && u_alpineBiomeFactor > 0.5) {
+        } else if (isRiparian > 0.01 && U_ALPINE_BIOME > 0.5) {
             vec3 slateBed = u_alpinePermafrostColor * (0.64 + 0.72 * soilDetailTex);
             vec3 iceRime  = mix(u_alpineGlacialIceColor * 0.85, u_alpineSnowColor * 0.92, clamp(pebbleRelief * 0.65, 0.0, 1.0));
             float posShore = max(variableShore, 0.0);
@@ -801,8 +832,8 @@ void main()
             vec3 bankMossTone = mix(vec3(0.15, 0.25, 0.09), vec3(0.23, 0.35, 0.13), dirtDetail.r);
             vec3 bankLoamTone = mix(vec3(0.24, 0.20, 0.15), vec3(0.33, 0.28, 0.21), dirtDetail.g);
             if (hasArid) {
-                bankMossTone = mix(bankMossTone, vec3(0.24, 0.34, 0.14), u_aridBiomeFactor);
-                bankLoamTone = mix(bankLoamTone, u_aridGrusColor * 0.96, u_aridBiomeFactor);
+                bankMossTone = mix(bankMossTone, vec3(0.24, 0.34, 0.14), U_ARID_BIOME);
+                bankLoamTone = mix(bankLoamTone, u_aridGrusColor * 0.96, U_ARID_BIOME);
             }
             vec3 upperBankFringe = mix(bankLoamTone, bankMossTone, 0.52 + 0.35 * microSediment.g) * (0.90 + 0.25 * colorDirt.rgb);
 
@@ -847,14 +878,14 @@ void main()
         float grassDebrisAtten = 1.0 - wGrass * 0.72;
 
         if (debris.b > 0.02) {
-            float rawRockAO = 1.0 - smoothstep(0.18, 0.90, debris.b) * mix(0.68, 0.36, max(u_aridBiomeFactor, u_alpineBiomeFactor)) * debrisDistFade;
+            float rawRockAO = 1.0 - smoothstep(0.18, 0.90, debris.b) * mix(0.68, 0.36, max(U_ARID_BIOME, U_ALPINE_BIOME)) * debrisDistFade;
             rockContactAO = mix(rawRockAO, 1.0, clamp(lakeDepthFactor * 2.0, 0.0, 1.0));
         }
 
         float dryWoodlandMask = (1.0 - clamp(shoreFactor + streamWet, 0.0, 1.0)) * debrisDistFade * grassDebrisAtten;
         if (hasMetallic) {
             float facets = smoothstep(0.19, 0.73, mix(bed.x, bed.y, 0.74 * grainFade));
-            float veinGate = u_metallicBiomeFactor * debrisDistFade * (1.0 - wGrass * 0.78) * facets;
+            float veinGate = U_METALLIC_BIOME * debrisDistFade * (1.0 - wGrass * 0.78) * facets;
             float goldSeam = smoothstep(0.42, 0.88, debris.r) * veinGate;
             float silverSeam = smoothstep(0.42, 0.88, debris.a) * veinGate;
             if (goldSeam > 0.01) {
@@ -870,46 +901,46 @@ void main()
         } else if (hasVolcanic && debris.r > 0.06 && slope < 0.32) {
             float pulse = 0.80 + 0.20 * sin(u_time * 1.9 + fragWorldPos.x * 0.45 + fragWorldPos.z * 0.38);
             float flatShelfGate = 1.0 - smoothstep(0.14, 0.32, slope);
-            volcanicEmberGlow = smoothstep(0.62, 0.94, debris.r) * flatShelfGate * u_volcanicBiomeFactor * u_magmaGlowStrength * pulse * debrisDistFade;
+            volcanicEmberGlow = smoothstep(0.62, 0.94, debris.r) * flatShelfGate * U_VOLCANIC_BIOME * u_magmaGlowStrength * pulse * debrisDistFade;
         } else if (!hasVolcanic && debris.r > 0.04 && dryWoodlandMask > 0.05) {
             vec3 debrisRCol = mix(vec3(0.25, 0.18, 0.09), vec3(0.42, 0.29, 0.14), fineGrain);
             if (hasArid) {
                 vec3 redLateriteCol = mix(vec3(0.56, 0.34, 0.20), vec3(0.68, 0.42, 0.26), fineGrain);
-                debrisRCol = mix(debrisRCol, redLateriteCol, u_aridBiomeFactor);
+                debrisRCol = mix(debrisRCol, redLateriteCol, U_ARID_BIOME);
             }
             if (hasAlpine) {
-                debrisRCol = mix(debrisRCol, u_alpineSnowColor * (0.94 + 0.12 * fineGrain), u_alpineBiomeFactor);
+                debrisRCol = mix(debrisRCol, u_alpineSnowColor * (0.94 + 0.12 * fineGrain), U_ALPINE_BIOME);
             }
             float leafMask = smoothstep(0.10, 0.58, debris.r) * (0.40 + 0.60 * fineGrain) * dryWoodlandMask;
-            blendedAlbedo = mix(blendedAlbedo, debrisRCol, leafMask * mix(0.36, 0.34, u_aridBiomeFactor));
+            blendedAlbedo = mix(blendedAlbedo, debrisRCol, leafMask * mix(0.36, 0.34, U_ARID_BIOME));
         }
 
         float gravelSlopeMin = mix(0.42, 0.24, 1.0 - smoothstep(-1.10, 0.15, fragWorldPos.y));
         float slopeGate = mix(smoothstep(gravelSlopeMin, gravelSlopeMin + 0.16, slope), 1.0, anySpecialBiome);
         if (debris.g > 0.04 && slopeGate > 0.01) {
             vec3 gravelColor = mix(vec3(0.30, 0.28, 0.24), vec3(0.40, 0.38, 0.32), fineGrain);
-            if (hasArid)     gravelColor = mix(gravelColor, u_aridGrusColor * (0.88 + 0.22 * fineGrain), u_aridBiomeFactor);
-            if (hasVolcanic) gravelColor = mix(gravelColor, u_volcanicAshColor * (1.25 + 0.25 * fineGrain), u_volcanicBiomeFactor);
-            if (hasAlpine)   gravelColor = mix(gravelColor, u_alpinePermafrostColor * (1.08 + 0.24 * fineGrain), u_alpineBiomeFactor);
-            if (hasMetallic) gravelColor = mix(gravelColor, mix(u_ironSlateColor * 1.45, vec3(0.68, 0.64, 0.56), fineGrain), u_metallicBiomeFactor);
+            if (hasArid)     gravelColor = mix(gravelColor, u_aridGrusColor * (0.88 + 0.22 * fineGrain), U_ARID_BIOME);
+            if (hasVolcanic) gravelColor = mix(gravelColor, u_volcanicAshColor * (1.25 + 0.25 * fineGrain), U_VOLCANIC_BIOME);
+            if (hasAlpine)   gravelColor = mix(gravelColor, u_alpinePermafrostColor * (1.08 + 0.24 * fineGrain), U_ALPINE_BIOME);
+            if (hasMetallic) gravelColor = mix(gravelColor, mix(u_ironSlateColor * 1.45, vec3(0.68, 0.64, 0.56), fineGrain), U_METALLIC_BIOME);
             float gravelMask = smoothstep(0.16, 0.68, debris.g) * slopeGate * grassDebrisAtten * debrisDistFade;
             blendedAlbedo = mix(blendedAlbedo, gravelColor, gravelMask * mix(0.40, 0.38, anySpecialBiome));
         }
 
         if (!hasMetallic && debris.a > 0.04) {
             vec3 mossColor = mix(vec3(0.18, 0.30, 0.10), vec3(0.28, 0.42, 0.14), fineGrain);
-            if (hasArid)     mossColor = mix(mossColor, u_aridHardpanColor * (1.16 + 0.20 * fineGrain), u_aridBiomeFactor);
-            if (hasVolcanic) mossColor = mix(mossColor, u_volcanicSulfurColor * (0.90 + 0.25 * fineGrain), u_volcanicBiomeFactor);
-            if (hasAlpine)   mossColor = mix(mossColor, u_alpineGlacialIceColor * (0.92 + 0.20 * fineGrain), u_alpineBiomeFactor);
+            if (hasArid)     mossColor = mix(mossColor, u_aridHardpanColor * (1.16 + 0.20 * fineGrain), U_ARID_BIOME);
+            if (hasVolcanic) mossColor = mix(mossColor, u_volcanicSulfurColor * (0.90 + 0.25 * fineGrain), U_VOLCANIC_BIOME);
+            if (hasAlpine)   mossColor = mix(mossColor, u_alpineGlacialIceColor * (0.92 + 0.20 * fineGrain), U_ALPINE_BIOME);
             float mossMask = smoothstep(0.12, 0.60, debris.a) * debrisDistFade * grassDebrisAtten;
-            blendedAlbedo = mix(blendedAlbedo, mossColor, mossMask * mix(0.28, 0.42, u_volcanicBiomeFactor));
+            blendedAlbedo = mix(blendedAlbedo, mossColor, mossMask * mix(0.28, 0.42, U_VOLCANIC_BIOME));
         }
     }
 
     float heightInfluence = clamp((fragWorldPos.y - 1.2) * 0.08, -0.20, 0.30);
     float crestWarmth = clamp(v_macroPatchAndField.y + heightInfluence, 0.0, 1.0);
-    vec3 crestCoolTone = hasAlpine ? mix(GS_CREST_COOL, vec3(0.93, 0.96, 1.03), u_alpineBiomeFactor) : GS_CREST_COOL;
-    vec3 crestWarmTone = hasAlpine ? mix(GS_CREST_WARM, vec3(1.02, 1.00, 0.97), u_alpineBiomeFactor) : GS_CREST_WARM;
+    vec3 crestCoolTone = hasAlpine ? mix(GS_CREST_COOL, vec3(0.93, 0.96, 1.03), U_ALPINE_BIOME) : GS_CREST_COOL;
+    vec3 crestWarmTone = hasAlpine ? mix(GS_CREST_WARM, vec3(1.02, 1.00, 0.97), U_ALPINE_BIOME) : GS_CREST_WARM;
     blendedAlbedo *= mix(crestCoolTone, crestWarmTone, crestWarmth);
 
     if (hasAlpine && wCliff > 0.05) {
@@ -917,10 +948,10 @@ void main()
         float rimeNoise = sin(fragWorldPos.x * 1.4 + fragWorldPos.z * 1.1 + sin(fragWorldPos.y * 1.8) * 0.9) * 0.5 + 0.5;
         float windRime = smoothstep(0.35, 0.85, rimeNoise) * (1.0 - geomWorldNormal.y) * 0.34;
         vec3 frostCol = mix(vec3(0.72, 0.78, 0.88), u_alpineSnowColor * 1.02, ledgeSnow);
-        blendedAlbedo = mix(blendedAlbedo, frostCol, clamp((ledgeSnow * 0.72 + windRime) * u_alpineBiomeFactor, 0.0, 0.82));
+        blendedAlbedo = mix(blendedAlbedo, frostCol, clamp((ledgeSnow * 0.72 + windRime) * U_ALPINE_BIOME, 0.0, 0.82));
     }
 
-    if (u_volcanicBiomeFactor < 0.5 && camDistSqXZ > 1600.0 && fragWorldPos.y > 5.5) {
+    if (U_VOLCANIC_BIOME < 0.5 && camDistSqXZ > 1600.0 && fragWorldPos.y > 5.5) {
         float ridgeOutcrop = smoothstep(5.5, 11.5, fragWorldPos.y) * smoothstep(0.22, 0.52, slope);
         blendedAlbedo = mix(blendedAlbedo, vec3(0.35, 0.34, 0.30), ridgeOutcrop * 0.55);
     }
@@ -929,9 +960,9 @@ void main()
     vec4 soilMaterial = vec4(0.5, 0.5, 1.0, 0.8);
     if (highDetailGround && hasSoil && camDistSqXZ < 225.0) {
         float soilMatFade = 1.0 - smoothstep(100.0, 225.0, camDistSqXZ);
-        vec4 sampledSoilMat = TerrainSample(texSoilMaterial, tiles, tiledUV * 0.85, dirtUvDx, dirtUvDy);
+        vec4 sampledSoilMat = textureGrad(texSoilMaterial, tiledUV * 0.85, dirtUvDx, dirtUvDy);
         if (exposure > 0.001) {
-            vec4 crustMat = TerrainSample(texGrassMaterial, tiles, tiledUV, uvDx, uvDy);
+            vec4 crustMat = textureGrad(texGrassMaterial, tiledUV, uvDx, uvDy);
             sampledSoilMat = mix(sampledSoilMat, crustMat, exposure * 0.68);
         }
         soilMaterial = mix(soilMaterial, sampledSoilMat, soilMatFade);
@@ -986,7 +1017,7 @@ void main()
             float crossBlend = smoothstep(-0.35, 0.35, sin(fragWorldPos.x * 0.19 + fragWorldPos.z * 0.23));
 
             float rippleGate = (1.0 - smoothstep(0.24, 0.50, slope)) * (1.0 - wCliff * 0.80) * (1.0 - wGrass * 0.75) * (1.0 - isRiparian)
-                             * rippleAA * rippleDist * patchMask * u_aridBiomeFactor;
+                             * rippleAA * rippleDist * patchMask * U_ARID_BIOME;
 
             float s1 = cos(rPhase1) * 0.72 + cos(2.0 * rPhase1 - 0.55) * 0.28;
             float s2 = cos(rPhase2) * 0.72 + cos(2.0 * rPhase2 - 0.55) * 0.28;
@@ -1001,7 +1032,7 @@ void main()
             blendedAlbedo *= (1.0 - waveTrough * 0.048 * rippleGate);
 
             if (camDistSqXZ < 144.0) {
-                float sandFade = (1.0 - camDistSqXZ * (1.0 / 144.0)) * detailResolve * u_aridBiomeFactor;
+                float sandFade = (1.0 - camDistSqXZ * (1.0 / 144.0)) * detailResolve * U_ARID_BIOME;
                 vec2 gCell = floor(fragWorldPos.xz * 48.0);
                 vec2 gH = fract(gCell * vec2(0.1031, 0.1030));
                 gH += dot(gH, gH.yx + 33.33);
@@ -1030,7 +1061,7 @@ void main()
             float distS = 1.0 - smoothstep(900.0, 2025.0, camDistSqXZ);
 
             float sGate = wGrass * (1.0 - smoothstep(0.28, 0.56, slope)) * (1.0 - wCliff * 0.85)
-                        * (1.0 - isRiparian * 0.65) * distS * u_alpineBiomeFactor;
+                        * (1.0 - isRiparian * 0.65) * distS * U_ALPINE_BIOME;
 
             float slope1 = (cos(sPhase1) * 0.72 + cos(2.0 * sPhase1 - 0.60) * 0.28) * aaS1;
             float slope2 = (cos(sPhase2) * 0.68 + cos(2.0 * sPhase2 - 0.45) * 0.32) * aaS2;
@@ -1047,15 +1078,17 @@ void main()
         // The same local height drives mineral colour, grain and lighting.
         // Evaluate derivatives outside texture/material branches.
         float surface = (1.0 - wCliff) * (1.0 - 0.60 * wWetSoil);
-        float snow = wGrass * u_alpineBiomeFactor;
-        float gravel = clamp(wDrySoil * (0.78 - u_aridBiomeFactor * 0.49)
+        float snow = wGrass * U_ALPINE_BIOME;
+        float gravel = clamp(wDrySoil * (0.78 - U_ARID_BIOME * 0.49)
                            + 0.58 * wPath + 0.36 * wWetSoil, 0.0, 1.0);
         float deposit = gravel * smoothstep(0.28, 0.75, bed.x + 0.18 * (bed.y - 0.5));
         float grit = 0.0;
         vec2 chips = vec2(0.0);
         if (grainFade > 0.001 && surface > 0.001) {
-            if (wGrass > 0.001)
-                grit += wGrass * TerrainGrain(texGrass, fragWorldPos.xz / 2.1, wpDx / 2.1, wpDy / 2.1, bed.x);
+            if (wGrass > 0.001) {
+                float grassGrit = clamp(fineGrassLuma / mix(0.24, 0.86, U_ALPINE_BIOME) - 1.0, -0.52, 0.58) * 0.65;
+                grit += wGrass * grassGrit;
+            }
             if (soilWeight > 0.001)
                 grit += soilWeight * TerrainGrain(texPath, fragWorldPos.xz / 2.1, wpDx / 2.1, wpDy / 2.1, bed.x);
             if (deposit > 0.001) chips = TerrainGravel(fragWorldPos.xz);
@@ -1101,14 +1134,14 @@ void main()
     float rawShadow = MapShadowVisibilityCovLSDist(v_lightSpace, v_staticLightSpace, normal, light, camDistSqXZ, dynShadowCoverage);
 
     float wetSandMask = clamp(max(lakeDepthFactor * 4.0, isRiparian * 0.92), 0.0, 1.0);
-    float softBlend = max(max(wGrass * (1.0 - u_aridBiomeFactor), wetSandMask), rootedSoil);
+    float softBlend = max(max(wGrass * (1.0 - U_ARID_BIOME), wetSandMask), rootedSoil);
     // Keep shadows crisp on both dirt and meadow turf; soften only over wet riparian sand.
     float resolvedShadow = mix(rawShadow, mix(rawShadow, 1.0, 0.32), wetSandMask);
     float shadow = mix(mix(0.24, 0.34, softBlend), 1.0, resolvedShadow);
     float sunVisibility = (shadow > 0.001) ? shadow * Environment_CloudVisibility(u_cloudNoise, fragWorldPos) : 0.0;
 
     float ambientShadowMod = mix(mix(0.90, 0.95, wGrass), 1.0, resolvedShadow);
-    vec3 snowBounceTint = hasAlpine ? mix(vec3(0.55, 0.45, 0.40), vec3(0.84, 0.90, 1.02), u_alpineBiomeFactor) : vec3(0.55, 0.45, 0.40);
+    vec3 snowBounceTint = hasAlpine ? mix(vec3(0.55, 0.45, 0.40), vec3(0.84, 0.90, 1.02), U_ALPINE_BIOME) : vec3(0.55, 0.45, 0.40);
     vec3 ambient = Environment_HemisphereIrradianceTinted(normal, actualAmbient, snowBounceTint) * (cavityAO * ambientShadowMod);
 
     // Metallic ore veins conserve energy by reducing diffuse albedo proportionally to conductor reflectance
@@ -1123,12 +1156,12 @@ void main()
     if (wGrass > 0.05 && sunVisibility > 0.01) {
         float backScatter = max(dot(viewDir, -light), 0.0);
         float sssFactor = (backScatter * backScatter * backScatter) * wGrass * sunVisibility * horizonEnvelope * 0.16;
-        vec3 sssTint = hasAlpine ? mix(vec3(1.16, 1.06, 0.52), vec3(0.56, 0.82, 1.12), u_alpineBiomeFactor) : vec3(1.16, 1.06, 0.52);
+        vec3 sssTint = hasAlpine ? mix(vec3(1.16, 1.06, 0.52), vec3(0.56, 0.82, 1.12), U_ALPINE_BIOME) : vec3(1.16, 1.06, 0.52);
         groundLit += grassAlbedo * actualLight * sssTint * sssFactor;
     }
     if (hasAlpine && wGrass > 0.05) {
         float invNL = max(1.0 - rawNdotL, 0.0);
-        float snowShadowScatter = (invNL * invNL) * wGrass * u_alpineBiomeFactor * 0.18;
+        float snowShadowScatter = (invNL * invNL) * wGrass * U_ALPINE_BIOME * 0.18;
         groundLit += actualAmbient * vec3(0.42, 0.68, 0.98) * snowShadowScatter;
     }
 
@@ -1150,23 +1183,23 @@ void main()
         vec3 F0_ground = mix(vec3(0.04), metallicVeinF0, metallicVeinMask);
         vec3 F_Schlick = F0_ground + (vec3(1.0) - F0_ground) * (omvh2 * omvh2 * omvh);
         vec3 specGGX = (D_GGX * G_Smith * F_Schlick) / (4.0 * NdotV * NdotL_clamped + 0.001);
-        float grassSpecAtten = mix(0.85 - wGrass * 0.65, 0.85 - wGrass * 0.25, u_alpineBiomeFactor);
+        float grassSpecAtten = mix(0.85 - wGrass * 0.65, 0.85 - wGrass * 0.25, U_ALPINE_BIOME);
         groundLit += actualLight * specGGX * (NdotL_clamped * sunVisibility * grassSpecAtten);
     }
     if (hasAlpine && wGrass > 0.05) {
         float omv = 1.0 - NdotV;
         float omv2 = omv * omv;
-        float snowGlaze = (omv2 * omv2) * wGrass * u_alpineBiomeFactor;
+        float snowGlaze = (omv2 * omv2) * wGrass * U_ALPINE_BIOME;
         groundLit += (actualAmbient * vec3(0.75, 0.86, 1.04) + actualLight * (0.28 * sunVisibility)) * (snowGlaze * 0.24);
     }
 
     // Quartz / snow-crystal / ore sparkle (analytic pixel footprint AA, zero divergent fwidth)
-    float sparkleActive = max(max(u_aridBiomeFactor, u_alpineBiomeFactor * u_snowSparkleStrength), u_metallicBiomeFactor * u_oreVeinStrength);
+    float sparkleActive = max(max(U_ARID_BIOME, U_ALPINE_BIOME * u_snowSparkleStrength), U_METALLIC_BIOME * u_oreVeinStrength);
     if (sparkleActive > 0.05 && sunVisibility > 0.01) {
-        float glintMaxDistSq = mix(484.0, 1764.0, u_alpineBiomeFactor);
-        float glintMinNdotH = mix(0.68, 0.35, u_alpineBiomeFactor);
+        float glintMaxDistSq = mix(484.0, 1764.0, U_ALPINE_BIOME);
+        float glintMinNdotH = mix(0.68, 0.35, U_ALPINE_BIOME);
         if (camDistSqXZ < glintMaxDistSq && NdotH > glintMinNdotH) {
-            float glintScale = mix(26.0, 22.0, u_alpineBiomeFactor);
+            float glintScale = mix(26.0, 22.0, U_ALPINE_BIOME);
             vec2 glintUV = fragWorldPos.xz * glintScale;
             vec2 cell = floor(glintUV);
             vec2 cellFrac = fract(glintUV);
@@ -1180,22 +1213,22 @@ void main()
 
             float quartzHash = fract((q3.x + q3.z) * q3.y);
             if (hasAlpine) {
-                vec2 vHash = floor(viewDir.xz * 7.0) * u_alpineBiomeFactor;
+                vec2 vHash = floor(viewDir.xz * 7.0) * U_ALPINE_BIOME;
                 vec3 vq = fract((cell.xyx + vHash.xyx) * vec3(0.1031, 0.1030, 0.0973));
                 vq += dot(vq, vq.yzx + 33.33);
-                quartzHash = mix(quartzHash, fract((vq.x + vq.z) * vq.y), u_alpineBiomeFactor * 0.65);
+                quartzHash = mix(quartzHash, fract((vq.x + vq.z) * vq.y), U_ALPINE_BIOME * 0.65);
             }
             vec2 fw = (abs(wpDx) + abs(wpDy)) * glintScale;
             float aaFade = 1.0 - smoothstep(0.35, 0.92, max(fw.x, fw.y));
             float distFade = 1.0 - smoothstep(glintMaxDistSq * 0.22, glintMaxDistSq, camDistSqXZ);
-            float glintPow = mix(48.0, 22.0, u_alpineBiomeFactor);
-            float glintThresh = mix(0.91, 0.87, u_alpineBiomeFactor);
+            float glintPow = mix(48.0, 22.0, U_ALPINE_BIOME);
+            float glintThresh = mix(0.91, 0.87, U_ALPINE_BIOME);
             float crystalGlint = pow(NdotH, glintPow) * smoothstep(glintThresh, 0.992, quartzHash) * grainMask * aaFade * distFade;
-            vec3 glintTint = hasAlpine ? mix(vec3(1.0), vec3(0.92, 0.97, 1.08), u_alpineBiomeFactor) : vec3(1.0);
+            vec3 glintTint = hasAlpine ? mix(vec3(1.0), vec3(0.92, 0.97, 1.08), U_ALPINE_BIOME) : vec3(1.0);
             if (hasMetallic) {
-                glintTint = mix(glintTint, mix(u_goldVeinColor, u_silverVeinColor, step(0.5, fract(quartzHash * 13.7))), u_metallicBiomeFactor);
+                glintTint = mix(glintTint, mix(u_goldVeinColor, u_silverVeinColor, step(0.5, fract(quartzHash * 13.7))), U_METALLIC_BIOME);
             }
-            groundLit += actualLight * glintTint * (crystalGlint * sunVisibility * sparkleActive * mix(0.55, 0.72, u_alpineBiomeFactor));
+            groundLit += actualLight * glintTint * (crystalGlint * sunVisibility * sparkleActive * mix(0.55, 0.72, U_ALPINE_BIOME));
         }
     }
 
@@ -1251,14 +1284,14 @@ void main()
         float magmaFalloff = exp(-distFromMagma * 0.42) * waterElevationMask;
         float wallBounceFacing = 0.35 + 0.65 * (1.0 - max(normal.y, 0.0));
         float pulseBounce = 0.90 + 0.10 * sin(u_time * 1.6 + fragWorldPos.x * 0.25 - fragWorldPos.z * 0.22);
-        vec3 magmaBounceLight = vec3(1.15, 0.32, 0.06) * (magmaFalloff * wallBounceFacing * u_volcanicBiomeFactor * u_magmaGlowStrength * 0.42 * pulseBounce);
+        vec3 magmaBounceLight = vec3(1.15, 0.32, 0.06) * (magmaFalloff * wallBounceFacing * U_VOLCANIC_BIOME * u_magmaGlowStrength * 0.42 * pulseBounce);
         groundLit += blendedAlbedo * magmaBounceLight + magmaBounceLight * 0.10;
     }
     if (volcanicEmberGlow > 0.001) {
         groundLit += vec3(1.85, 0.48, 0.08) * volcanicEmberGlow;
     }
 
-    if (u_aridBiomeFactor < 0.5 && wCliff > 0.02 && fragWorldPos.y < 0.6) {
+    if (U_ARID_BIOME < 0.5 && wCliff > 0.02 && fragWorldPos.y < 0.6) {
         float lowerSkirt = 1.0 - smoothstep(-5.50, 0.40, fragWorldPos.y);
         float cloudBounceFactor = max(-normal.y * 0.65 + 0.32, 0.0) * lowerSkirt;
         vec3 cloudBounce = (actualAmbient * vec3(0.94, 0.95, 0.98) + actualLight * vec3(0.42, 0.38, 0.30)) * (cloudBounceFactor * 1.35);
@@ -1270,20 +1303,20 @@ void main()
     }
 
     if (camDistSqXZ > 1225.0) {
-        float aerialEndSq = mix(21025.0, 102400.0, u_aridBiomeFactor);
+        float aerialEndSq = mix(21025.0, 102400.0, U_ARID_BIOME);
         float aerialFactor = smoothstep(1225.0, aerialEndSq, camDistSqXZ) * (1.0 - smoothstep(2.5, 11.5, fragWorldPos.y) * 0.35);
         vec3 warmAerial = actualAmbient * vec3(0.88, 0.84, 0.78) + actualLight * vec3(0.28, 0.22, 0.16);
         vec3 horizonAerial = hasAlpine
-            ? mix(warmAerial, actualAmbient * vec3(0.94, 1.02, 1.18) + actualLight * vec3(0.24, 0.25, 0.27), u_alpineBiomeFactor)
+            ? mix(warmAerial, actualAmbient * vec3(0.94, 1.02, 1.18) + actualLight * vec3(0.24, 0.25, 0.27), U_ALPINE_BIOME)
             : warmAerial;
-        groundLit = mix(groundLit, horizonAerial, aerialFactor * mix(0.28, 0.36, max(u_aridBiomeFactor, u_alpineBiomeFactor)));
+        groundLit = mix(groundLit, horizonAerial, aerialFactor * mix(0.28, 0.36, max(U_ARID_BIOME, U_ALPINE_BIOME)));
     }
 
-    if (u_aridBiomeFactor < 0.5 && fragWorldPos.y < -1.80) {
+    if (U_ARID_BIOME < 0.5 && fragWorldPos.y < -1.80) {
         float cloudImmersion = 1.0 - smoothstep(-4.80, -1.80, fragWorldPos.y);
         vec3 warmCloudBase = mix(vec3(0.56, 0.62, 0.72), vec3(0.95, 0.92, 0.86), 0.55);
         vec3 cloudBaseTone = hasAlpine
-            ? mix(warmCloudBase, mix(vec3(0.68, 0.76, 0.88), vec3(0.94, 0.96, 1.00), 0.65), u_alpineBiomeFactor)
+            ? mix(warmCloudBase, mix(vec3(0.68, 0.76, 0.88), vec3(0.94, 0.96, 1.00), 0.65), U_ALPINE_BIOME)
             : warmCloudBase;
         vec3 cloudHazeLight = actualAmbient * 0.85 + actualLight * (0.42 * max(light.y + 0.35, 0.25));
         groundLit = mix(groundLit, cloudBaseTone * cloudHazeLight, cloudImmersion * 0.92);

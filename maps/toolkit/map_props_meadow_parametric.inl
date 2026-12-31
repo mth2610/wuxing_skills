@@ -227,6 +227,7 @@ static bool NatureParametric_IsPrepared(const MapMeadowSurface *meadow, Vector3 
 
 static Shader s_natureParametricShader = {0};
 static Shader s_natureParametricShadowShader = {0};
+static Shader s_natureParametricVisibleVariants[4] = {0};
 static unsigned int s_natureParametricShaderId[2] = {0, 0};
 static int s_natureParameterLoc[2] = {-1, -1};
 static int s_natureParameterColumnsLoc[2] = {-1, -1};
@@ -261,6 +262,8 @@ static int s_natureWorldOffsetLoc[2] = {-1, -1};
 static int s_natureWindFieldDetailLoc[2] = {-1, -1};
 static int s_natureWindWaveLoc[2] = {-1, -1};
 static int s_natureWindWaveEnabledLoc[2] = {-1, -1};
+
+static void NatureParametric_PopulatePassLocs(int pass, Shader *shader);
 
 // Cache trạng thái batch parametric trong mỗi lượt vẽ để tránh upload lại MVP, Texture & VAO cho từng chunk
 static const NatureParametricMeadow *s_activeParametricMeadow = NULL;
@@ -362,62 +365,88 @@ static bool NatureParametric_LodIntersectsSphere(int lod, float nearest, float f
     return lod == 2 && farthest >= bands.y - bands.w;
 }
 
+static void NatureParametric_PopulatePassLocs(int pass, Shader *shader)
+{
+    if (!shader || shader->id == 0 || !shader->locs || shader->id == rlGetShaderIdDefault() ||
+        s_natureParametricShaderId[pass] == shader->id)
+        return;
+
+    const bool shadow = (pass == 1);
+    s_natureParameterLoc[pass] = GetShaderLocation(*shader, "u_bladeParameters");
+    s_natureParameterColumnsLoc[pass] = GetShaderLocation(*shader, "u_bladeParameterColumns");
+    s_natureBladeOffsetLoc[pass] = GetShaderLocation(*shader, "u_bladeOffset");
+    s_natureBladeCountLoc[pass] = GetShaderLocation(*shader, "u_bladesPerTuft");
+    s_natureCanonicalLoc[pass] = GetShaderLocation(*shader, "u_canonicalBladeData");
+    s_natureCanonicalBladesLoc[pass] = GetShaderLocation(*shader, "u_canonicalBlades");
+    s_natureGeometryLodLoc[pass] = GetShaderLocation(*shader, "u_geometryLod");
+    s_natureTuftOffsetLoc[pass] = GetShaderLocation(*shader, "u_chunkTuftOffset");
+    s_natureWorldOffsetLoc[pass] = GetShaderLocation(*shader, "u_worldOffset");
+    s_natureCompactLoc[pass] = GetShaderLocation(*shader, "u_compactTuftSubmission");
+    s_natureWindFieldDetailLoc[pass] = GetShaderLocation(*shader, "u_windFieldDetail");
+    s_natureWindWaveLoc[pass] = GetShaderLocation(*shader, "u_windWaveMap");
+    s_natureWindWaveEnabledLoc[pass] = GetShaderLocation(*shader, "u_windWaveEnabled");
+    static const char *samplers[4] = {"u_windCacheMap", "u_interactionMap", "shadowMap", "staticShadowMap"};
+    for (int i = 0; i < 4; i++)
+        s_natureReceiverSamplerLoc[pass][i] = GetShaderLocation(*shader, samplers[i]);
+    shader->locs[SHADER_LOC_VERTEX_POSITION] = GetShaderLocationAttrib(*shader, "vertexPosition");
+    shader->locs[SHADER_LOC_MATRIX_MVP] = GetShaderLocation(*shader, "mvp");
+    shader->locs[SHADER_LOC_MATRIX_MODEL] = GetShaderLocation(*shader, "matModel");
+    shader->locs[SHADER_LOC_COLOR_DIFFUSE] = GetShaderLocation(*shader, "colDiffuse");
+    if (!shadow)
+    {
+        s_natureTuftLodBandsLoc = GetShaderLocation(*shader, "u_tuftLodBands");
+        s_natureTuftLodLevelLoc = GetShaderLocation(*shader, "u_tuftLodLevel");
+        s_natureTuftLodCameraLoc = GetShaderLocation(*shader, "u_tuftLodCamera");
+        s_natureTuftFadeRangeLoc = GetShaderLocation(*shader, "u_tuftFadeRange");
+        s_natureVisibleIdsLoc = GetShaderLocation(*shader, "u_visibleTuftIds");
+        s_natureVisibleOffsetLoc = GetShaderLocation(*shader, "u_visibleTuftOffset");
+        s_natureGpuIndirectLoc = GetShaderLocation(*shader, "u_gpuIndirect");
+        if (s_natureTuftLodBandsLoc < 0 || s_natureTuftLodLevelLoc < 0 ||
+            s_natureTuftLodCameraLoc < 0 || s_natureTuftFadeRangeLoc < 0)
+            TraceLog(LOG_WARNING, "MEADOW_PARAMETRIC: missing LOD uniforms; using expanded mesh fallback");
+        MapShadow_ConfigureShader(*shader);
+        VFXLight_RegisterShader(*shader);
+    }
+    (void)Nature_GetCachedLocs(*shader);
+    s_natureParametricShaderId[pass] = shader->id;
+}
+
 static Shader NatureParametric_Shader(bool shadow)
 {
     const int pass = shadow ? 1 : 0;
     Shader *shader = shadow ? &s_natureParametricShadowShader : &s_natureParametricShader;
-    if (shader->id == 0 || s_natureParametricShaderId[pass] != shader->id)
+    if (shader->id == 0)
     {
-        if (shader->id == 0)
-        {
-            const char *vertexPath = shadow ? "maps/toolkit/shaders/nature_shadow_parametric.vs"
-                : rlvkDrawVertexArrayElementsIndirect != NULL ? "maps/toolkit/shaders/nature_lit_parametric.vs"
-                                                             : "maps/toolkit/shaders/nature_lit_parametric_gl.vs";
-            const char *fragmentPath = shadow ? "maps/toolkit/shaders/nature_shadow.fs"
-                                              : "maps/toolkit/shaders/nature_opaque.fs";
-            *shader = ResourceManager_LoadShader(vertexPath, fragmentPath);
-        }
-        if (shader->id == 0 || !shader->locs || shader->id == rlGetShaderIdDefault())
-            return *shader;
-
-        s_natureParameterLoc[pass] = GetShaderLocation(*shader, "u_bladeParameters");
-        s_natureParameterColumnsLoc[pass] = GetShaderLocation(*shader, "u_bladeParameterColumns");
-        s_natureBladeOffsetLoc[pass] = GetShaderLocation(*shader, "u_bladeOffset");
-        s_natureBladeCountLoc[pass] = GetShaderLocation(*shader, "u_bladesPerTuft");
-        s_natureCanonicalLoc[pass] = GetShaderLocation(*shader, "u_canonicalBladeData");
-        s_natureCanonicalBladesLoc[pass] = GetShaderLocation(*shader, "u_canonicalBlades");
-        s_natureGeometryLodLoc[pass] = GetShaderLocation(*shader, "u_geometryLod");
-        s_natureTuftOffsetLoc[pass] = GetShaderLocation(*shader, "u_chunkTuftOffset");
-        s_natureWorldOffsetLoc[pass] = GetShaderLocation(*shader, "u_worldOffset");
-        s_natureCompactLoc[pass] = GetShaderLocation(*shader, "u_compactTuftSubmission");
-        s_natureWindFieldDetailLoc[pass] = GetShaderLocation(*shader, "u_windFieldDetail");
-        s_natureWindWaveLoc[pass] = GetShaderLocation(*shader, "u_windWaveMap");
-        s_natureWindWaveEnabledLoc[pass] = GetShaderLocation(*shader, "u_windWaveEnabled");
-        static const char *samplers[4] = {"u_windCacheMap", "u_interactionMap", "shadowMap", "staticShadowMap"};
-        for (int i = 0; i < 4; i++)
-            s_natureReceiverSamplerLoc[pass][i] = GetShaderLocation(*shader, samplers[i]);
-        shader->locs[SHADER_LOC_VERTEX_POSITION] = GetShaderLocationAttrib(*shader, "vertexPosition");
-        shader->locs[SHADER_LOC_MATRIX_MVP] = GetShaderLocation(*shader, "mvp");
-        shader->locs[SHADER_LOC_MATRIX_MODEL] = GetShaderLocation(*shader, "matModel");
-        shader->locs[SHADER_LOC_COLOR_DIFFUSE] = GetShaderLocation(*shader, "colDiffuse");
-        if (!shadow)
-        {
-            s_natureTuftLodBandsLoc = GetShaderLocation(*shader, "u_tuftLodBands");
-            s_natureTuftLodLevelLoc = GetShaderLocation(*shader, "u_tuftLodLevel");
-            s_natureTuftLodCameraLoc = GetShaderLocation(*shader, "u_tuftLodCamera");
-            s_natureTuftFadeRangeLoc = GetShaderLocation(*shader, "u_tuftFadeRange");
-            s_natureVisibleIdsLoc = GetShaderLocation(*shader, "u_visibleTuftIds");
-            s_natureVisibleOffsetLoc = GetShaderLocation(*shader, "u_visibleTuftOffset");
-            s_natureGpuIndirectLoc = GetShaderLocation(*shader, "u_gpuIndirect");
-            if (s_natureTuftLodBandsLoc < 0 || s_natureTuftLodLevelLoc < 0 ||
-                s_natureTuftLodCameraLoc < 0 || s_natureTuftFadeRangeLoc < 0)
-                TraceLog(LOG_WARNING, "MEADOW_PARAMETRIC: missing LOD uniforms; using expanded mesh fallback");
-            MapShadow_ConfigureShader(*shader);
-            VFXLight_RegisterShader(*shader);
-        }
-        (void)Nature_GetCachedLocs(*shader);
-        s_natureParametricShaderId[pass] = shader->id;
+        const char *vertexPath = shadow ? "maps/toolkit/shaders/nature_shadow_parametric.vs"
+            : rlvkDrawVertexArrayElementsIndirect != NULL ? "maps/toolkit/shaders/nature_lit_parametric.vs"
+                                                         : "maps/toolkit/shaders/nature_lit_parametric_gl.vs";
+        const char *fragmentPath = shadow ? "maps/toolkit/shaders/nature_shadow.fs"
+                                          : "maps/toolkit/shaders/nature_opaque.fs";
+        *shader = ResourceManager_LoadShader(vertexPath, fragmentPath);
     }
+    NatureParametric_PopulatePassLocs(pass, shader);
+    return *shader;
+}
+
+static Shader NatureParametric_VisibleShader(bool noState, bool noDebug)
+{
+    const int idx = (noState ? 1 : 0) | (noDebug ? 2 : 0);
+    if (idx == 0)
+        return NatureParametric_Shader(false);
+    Shader *shader = &s_natureParametricVisibleVariants[idx];
+    if (shader->id == 0)
+    {
+        const char *vertexPath = rlvkDrawVertexArrayElementsIndirect != NULL
+            ? "maps/toolkit/shaders/nature_lit_parametric.vs"
+            : "maps/toolkit/shaders/nature_lit_parametric_gl.vs";
+        char defines[96];
+        snprintf(defines, sizeof(defines), "%s%s",
+                 noState ? "#define NATURE_NO_GRASS_STATE 1\n" : "",
+                 noDebug ? "#define NATURE_NO_DEBUG 1\n" : "");
+        *shader = ResourceManager_LoadShaderVariant(
+            vertexPath, "maps/toolkit/shaders/nature_opaque.fs", defines);
+    }
+    NatureParametric_PopulatePassLocs(0, shader);
     return *shader;
 }
 

@@ -271,12 +271,18 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     float t2 = t * t;
     float ut = u * t;
 
-    vec3 center = p0.xyz * (u2 * u) + p1.xyz * (3.0 * u2 * t) +
-                  p2.xyz * (3.0 * ut * t) + p3.xyz * (t2 * t);
-
-    vec3 rawTangent = u2 * (p1.xyz - p0.xyz) +
-                      (2.0 * ut) * (p2.xyz - p1.xyz) +
-                      t2 * (p3.xyz - p2.xyz);
+    vec3 center;
+    vec3 rawTangent;
+    if (u_geometryLod == 2) {
+        center = (t > 0.5) ? p3.xyz : p0.xyz;
+        rawTangent = (t > 0.5) ? (p3.xyz - p2.xyz) : (p1.xyz - p0.xyz);
+    } else {
+        center = p0.xyz * (u2 * u) + p1.xyz * (3.0 * u2 * t) +
+                 p2.xyz * (3.0 * ut * t) + p3.xyz * (t2 * t);
+        rawTangent = u2 * (p1.xyz - p0.xyz) +
+                     (2.0 * ut) * (p2.xyz - p1.xyz) +
+                     t2 * (p3.xyz - p2.xyz);
+    }
     float rawTanLenSq = dot(rawTangent, rawTangent);
     vec3 tangent = (rawTanLenSq > 1e-8) ? (rawTangent * inversesqrt(rawTanLenSq)) : vec3(0.0, 1.0, 0.0);
 

@@ -361,6 +361,9 @@ void MapProp_DrawDebrisSystem(const MapDebrisSystem *debris, Vector3 cameraPosit
         // Sub-texel pieces need local contact even outside the sun cascade.
         // Draw after opaque surfaces, retaining the terrain depth for GTAO.
         if (debris->contactQuad.vaoId && s_debrisContactLoc >= 0) {
+            // fragSeat in debris_instanced.vs fades to 0 by 22 m (484 m^2).
+            float contactDistSq = fminf(maxDistSq, 484.0f);
+            SetShaderValue(instShader, s_debrisDrawDistSqLoc, &contactDistSq, SHADER_UNIFORM_FLOAT);
             rlDisableBackfaceCulling();
             rlDisableDepthMask();
             BeginBlendMode(BLEND_MULTIPLIED);

@@ -100,6 +100,39 @@ static Vector4 s_groundCachedSeismicOrigin = {0};
 static Vector4 s_groundCachedSeismicParams = {0};
 static Vector4 s_groundCachedSeismicProfile = {0};
 
+#define GROUND_UPLOAD_SAMPLER_SLOTS(shader)                                              \
+    do                                                                                   \
+    {                                                                                    \
+        const struct {                                                                   \
+            int loc;                                                                     \
+            int slot;                                                                    \
+        } groundSamplerBindings_[] = {                                                   \
+            {locTexGrass, 1},                                                            \
+            {locTexPath, 2},                                                             \
+            {locTexGrassMaterial, MATERIAL_MAP_ROUGHNESS},                               \
+            {locTexSoilMaterial, MATERIAL_MAP_EMISSION},                                 \
+            {locGroundCloudNoise, GROUND_CLOUD_TEXTURE_SLOT},                            \
+            {locGroundReliefSampler, GROUND_RELIEF_TEXTURE_SLOT},                        \
+            {locGroundDebrisSampler, GROUND_DEBRIS_TEXTURE_SLOT},                        \
+            {locEcologySampler, GROUND_ECOLOGY_TEXTURE_SLOT},                            \
+            {locEcologyDistanceSampler, GROUND_ECOLOGY_DIST_TEXTURE_SLOT},               \
+            {locGroundRockSampler, GROUND_ROCK_TEXTURE_SLOT},                            \
+            {locGroundRockNormalSampler, GROUND_ROCK_NORMAL_SLOT},                       \
+        };                                                                               \
+        for (int groundSlotIdx_ = 0;                                                     \
+             groundSlotIdx_ < (int)(sizeof(groundSamplerBindings_) /                     \
+                                    sizeof(groundSamplerBindings_[0]));                  \
+             groundSlotIdx_++)                                                           \
+        {                                                                                \
+            if (groundSamplerBindings_[groundSlotIdx_].loc >= 0)                         \
+            {                                                                            \
+                SetShaderValue((shader), groundSamplerBindings_[groundSlotIdx_].loc,     \
+                               &groundSamplerBindings_[groundSlotIdx_].slot,             \
+                               SHADER_UNIFORM_INT);                                      \
+            }                                                                            \
+        }                                                                                \
+    } while (0)
+
 static inline bool Ground_Vec2Eq(Vector2 a, Vector2 b)
 {
     return a.x == b.x && a.y == b.y;
@@ -602,6 +635,158 @@ static void GroundLookup_Verify(const MapGroundSurface *ground)
              tFast * 1e6 / probes, tRay * 1e6 / probes, g->triCount, g->nx, g->nz);
 }
 
+typedef struct
+{
+    int key;
+    Shader shader;
+} GroundShaderVariantEntry;
+
+enum { GROUND_SHADER_CACHE_CAP = 32 };
+static GroundShaderVariantEntry s_groundVariantCache[GROUND_SHADER_CACHE_CAP] = {0};
+static int s_groundVariantCacheCount = 0;
+static int s_groundLoadedMask = -1;
+static int s_groundLoadedShadow = -1;
+
+static inline int Ground_GetActiveShadowQuality(void)
+{
+    const int quality = (int)GfxQuality_Get();
+    if (quality >= (int)GFX_ULTRA)
+        return 3;
+    if (quality >= (int)GFX_HIGH)
+        return 2;
+    if (quality >= (int)GFX_MED)
+        return 1;
+    return 0;
+}
+
+static inline int Ground_GetActiveBiomeMask(void)
+{
+    int mask = 0;
+    if (s_groundBiomeProfile.aridFactor > 0.005f)
+        mask |= 1;
+    if (s_groundBiomeProfile.volcanicFactor > 0.005f)
+        mask |= 2;
+    if (s_groundBiomeProfile.alpineFactor > 0.005f)
+        mask |= 4;
+    if (s_groundBiomeProfile.metallicFactor > 0.005f)
+        mask |= 8;
+    return mask;
+}
+
+static Shader Ground_GetOrLoadVariant(int biomeMask, int shadowQuality)
+{
+    const int masked = biomeMask & 15;
+    const int sq = shadowQuality & 3;
+    const int key = (masked << 2) | sq;
+    for (int i = 0; i < s_groundVariantCacheCount; i++)
+    {
+        if (s_groundVariantCache[i].key == key && s_groundVariantCache[i].shader.id != 0)
+            return s_groundVariantCache[i].shader;
+    }
+    char defines[160];
+    snprintf(defines, sizeof(defines),
+             "#define GROUND_BIOME_MASK %d\n#define MAP_SHADOW_FILTER_QUALITY %d\n",
+             masked, sq);
+#ifdef __ANDROID__
+    Shader sh = ResourceManager_LoadShaderVariant("maps/toolkit/shaders/ground_splat.vs",
+                                                  "maps/toolkit/shaders/ground_splat_mobile.fs",
+                                                  defines);
+#else
+    Shader sh = ResourceManager_LoadShaderVariant("maps/toolkit/shaders/ground_splat.vs",
+                                                  "maps/toolkit/shaders/ground_splat.fs",
+                                                  defines);
+#endif
+    if (sh.id != 0 && s_groundVariantCacheCount < GROUND_SHADER_CACHE_CAP)
+    {
+        s_groundVariantCache[s_groundVariantCacheCount++] = (GroundShaderVariantEntry){
+            .key = key, .shader = sh};
+    }
+    return sh;
+}
+
+static void Ground_BindActiveShader(Shader shader)
+{
+    groundShader = shader;
+    if (shader.id == 0 || s_groundShaderId == shader.id)
+        return;
+
+    shader.locs[SHADER_LOC_MATRIX_MODEL] =
+        GetShaderLocation(shader, "matModel");
+    shader.locs[SHADER_LOC_VERTEX_NORMAL] =
+        GetShaderLocationAttrib(shader, "vertexNormal");
+    shader.locs[SHADER_LOC_MAP_ROUGHNESS] =
+        GetShaderLocation(shader, "texGrassMaterial");
+    shader.locs[SHADER_LOC_MAP_EMISSION] =
+        GetShaderLocation(shader, "texSoilMaterial");
+    shader.locs[SHADER_LOC_MAP_SPECULAR] = GetShaderLocation(shader, "texGrass");
+    shader.locs[SHADER_LOC_MAP_NORMAL] = GetShaderLocation(shader, "texPath");
+    MapShadow_ConfigureShader(shader);
+
+    locIslandRect = GetShaderLocation(shader, "u_islandRect");
+    locIslandShape = GetShaderLocation(shader, "u_islandShape");
+    locLightDir = GetShaderLocation(shader, "lightDir");
+    locLightColor = GetShaderLocation(shader, "lightColor");
+    locAmbientColor = GetShaderLocation(shader, "ambientColor");
+    locViewPos = GetShaderLocation(shader, "viewPos");
+    locTime = GetShaderLocation(shader, "u_time");
+    locPathSegs = GetShaderLocation(shader, "u_pathSegs");
+    locPathSegCount = GetShaderLocation(shader, "u_pathSegCount");
+    locLakeParams = GetShaderLocation(shader, "u_lakeParams");
+    locGroundOffset = GetShaderLocation(shader, "u_groundOffset");
+    locGroundTiling = GetShaderLocation(shader, "tiling");
+    locGroundCloudNoise = GetShaderLocation(shader, "u_cloudNoise");
+    locGroundDetail = GetShaderLocation(shader, "u_groundDetail");
+    locGroundReliefSampler = GetShaderLocation(shader, "u_groundRelief");
+    locGroundReliefEnabled = GetShaderLocation(shader, "u_groundReliefEnabled");
+    locGroundDebrisSampler = GetShaderLocation(shader, "u_groundDebris");
+    locGroundDebrisEnabled = GetShaderLocation(shader, "u_groundDebrisEnabled");
+    locGroundRockSampler = GetShaderLocation(shader, "u_groundRock");
+    locGroundRockNormalSampler = GetShaderLocation(shader, "u_groundRockNormal");
+    locGroundRockEnabled = GetShaderLocation(shader, "u_groundRockEnabled");
+    locEcologyRect = GetShaderLocation(shader, "u_ecologyRect");
+    locEcologyEnabled = GetShaderLocation(shader, "u_ecologyEnabled");
+    locGroundCloudUV = GetShaderLocation(shader, "u_cloudUV");
+    locGroundCloudShape = GetShaderLocation(shader, "u_cloudShape");
+    locGroundCloudProjection = GetShaderLocation(shader, "u_cloudProjection");
+    locEcologySampler = GetShaderLocation(shader, "u_ecology");
+    locEcologyDistanceSampler = GetShaderLocation(shader, "u_ecologyDistance");
+    locThinShadowBoost = GetShaderLocation(shader, "u_shadowThinFeatureBoost");
+    locGroundWetness = GetShaderLocation(shader, "u_groundWetness");
+    locTexGrass = GetShaderLocation(shader, "texGrass");
+    locTexPath = GetShaderLocation(shader, "texPath");
+    locTexGrassMaterial = GetShaderLocation(shader, "texGrassMaterial");
+    locTexSoilMaterial = GetShaderLocation(shader, "texSoilMaterial");
+    locSeismicOriginDir = GetShaderLocation(shader, "u_seismicOriginDir");
+    locSeismicParams = GetShaderLocation(shader, "u_seismicParams");
+    locSeismicProfile = GetShaderLocation(shader, "u_seismicProfile");
+    locAridBiomeFactor = GetShaderLocation(shader, "u_aridBiomeFactor");
+    locStrataStrength = GetShaderLocation(shader, "u_strataStrength");
+    locAridGrusColor = GetShaderLocation(shader, "u_aridGrusColor");
+    locAridHardpanColor = GetShaderLocation(shader, "u_aridHardpanColor");
+    locAridLichenColor = GetShaderLocation(shader, "u_aridLichenColor");
+    locVolcanicBiomeFactor = GetShaderLocation(shader, "u_volcanicBiomeFactor");
+    locMagmaGlowStrength = GetShaderLocation(shader, "u_magmaGlowStrength");
+    locVolcanicAshColor = GetShaderLocation(shader, "u_volcanicAshColor");
+    locVolcanicScoriaColor = GetShaderLocation(shader, "u_volcanicScoriaColor");
+    locVolcanicSulfurColor = GetShaderLocation(shader, "u_volcanicSulfurColor");
+    locAlpineBiomeFactor = GetShaderLocation(shader, "u_alpineBiomeFactor");
+    locSnowSparkleStrength = GetShaderLocation(shader, "u_snowSparkleStrength");
+    locAlpineSnowColor = GetShaderLocation(shader, "u_alpineSnowColor");
+    locAlpinePermafrostColor = GetShaderLocation(shader, "u_alpinePermafrostColor");
+    locAlpineGlacialIceColor = GetShaderLocation(shader, "u_alpineGlacialIceColor");
+    locMetallicBiomeFactor = GetShaderLocation(shader, "u_metallicBiomeFactor");
+    locOreVeinStrength = GetShaderLocation(shader, "u_oreVeinStrength");
+    locGoldVeinColor = GetShaderLocation(shader, "u_goldVeinColor");
+    locSilverVeinColor = GetShaderLocation(shader, "u_silverVeinColor");
+    locIronSlateColor = GetShaderLocation(shader, "u_ironSlateColor");
+    VFXLight_RegisterShader(shader);
+
+    s_groundShaderId = shader.id;
+    s_groundStateShaderId = 0;
+    s_groundHabitatDirty = true;
+    s_groundBiomeDirty = true;
+}
+
 static MapGroundSurface SetupGroundMaterial(Mesh mesh, float width, float depth, float tileSize,
                                             const char *splatMapPath,
                                             const char *grassTexPath,
@@ -634,90 +819,14 @@ static MapGroundSurface SetupGroundMaterial(Mesh mesh, float width, float depth,
         SetTextureFilter(texPath, filterMode);
 
     // 2. Initialize Shader & cache all uniform locations once (re-bind if shader is reloaded)
-#ifdef __ANDROID__
-    groundShader = ResourceManager_LoadShader("maps/toolkit/shaders/ground_splat.vs",
-                                              "maps/toolkit/shaders/ground_splat_mobile.fs");
-#else
-    groundShader = ResourceManager_LoadShader("maps/toolkit/shaders/ground_splat.vs",
-                                              "maps/toolkit/shaders/ground_splat.fs");
-#endif
-    if (groundShader.id != 0 && s_groundShaderId != groundShader.id)
+    const int biomeMask = Ground_GetActiveBiomeMask();
+    const int shadowQuality = Ground_GetActiveShadowQuality();
+    groundShader = Ground_GetOrLoadVariant(biomeMask, shadowQuality);
+    if (groundShader.id != 0)
     {
-        groundShader.locs[SHADER_LOC_MATRIX_MODEL] =
-            GetShaderLocation(groundShader, "matModel");
-        groundShader.locs[SHADER_LOC_VERTEX_NORMAL] =
-            GetShaderLocationAttrib(groundShader, "vertexNormal");
-        groundShader.locs[SHADER_LOC_MAP_ROUGHNESS] =
-            GetShaderLocation(groundShader, "texGrassMaterial");
-        groundShader.locs[SHADER_LOC_MAP_EMISSION] =
-            GetShaderLocation(groundShader, "texSoilMaterial");
-        groundShader.locs[SHADER_LOC_MAP_SPECULAR] = GetShaderLocation(groundShader, "texGrass");
-        groundShader.locs[SHADER_LOC_MAP_NORMAL] = GetShaderLocation(groundShader, "texPath");
-        MapShadow_ConfigureShader(groundShader);
-
-        locIslandRect = GetShaderLocation(groundShader, "u_islandRect");
-        locIslandShape = GetShaderLocation(groundShader, "u_islandShape");
-        locLightDir = GetShaderLocation(groundShader, "lightDir");
-        locLightColor = GetShaderLocation(groundShader, "lightColor");
-        locAmbientColor = GetShaderLocation(groundShader, "ambientColor");
-        locViewPos = GetShaderLocation(groundShader, "viewPos");
-        locTime = GetShaderLocation(groundShader, "u_time");
-        locPathSegs = GetShaderLocation(groundShader, "u_pathSegs");
-        locPathSegCount = GetShaderLocation(groundShader, "u_pathSegCount");
-        locLakeParams = GetShaderLocation(groundShader, "u_lakeParams");
-        locGroundOffset = GetShaderLocation(groundShader, "u_groundOffset");
-        locGroundTiling = GetShaderLocation(groundShader, "tiling");
-        locGroundCloudNoise = GetShaderLocation(groundShader, "u_cloudNoise");
-        locGroundDetail = GetShaderLocation(groundShader, "u_groundDetail");
-        locGroundReliefSampler = GetShaderLocation(groundShader, "u_groundRelief");
-        locGroundReliefEnabled = GetShaderLocation(groundShader, "u_groundReliefEnabled");
-        locGroundDebrisSampler = GetShaderLocation(groundShader, "u_groundDebris");
-        locGroundDebrisEnabled = GetShaderLocation(groundShader, "u_groundDebrisEnabled");
-        locGroundRockSampler = GetShaderLocation(groundShader, "u_groundRock");
-        locGroundRockNormalSampler = GetShaderLocation(groundShader, "u_groundRockNormal");
-        locGroundRockEnabled = GetShaderLocation(groundShader, "u_groundRockEnabled");
-        locEcologyRect = GetShaderLocation(groundShader, "u_ecologyRect");
-        locEcologyEnabled = GetShaderLocation(groundShader, "u_ecologyEnabled");
-        locGroundCloudUV = GetShaderLocation(groundShader, "u_cloudUV");
-        locGroundCloudShape = GetShaderLocation(groundShader, "u_cloudShape");
-        locGroundCloudProjection = GetShaderLocation(groundShader, "u_cloudProjection");
-        locEcologySampler = GetShaderLocation(groundShader, "u_ecology");
-        locEcologyDistanceSampler = GetShaderLocation(groundShader, "u_ecologyDistance");
-        locThinShadowBoost = GetShaderLocation(groundShader, "u_shadowThinFeatureBoost");
-        locGroundWetness = GetShaderLocation(groundShader, "u_groundWetness");
-        locTexGrass = GetShaderLocation(groundShader, "texGrass");
-        locTexPath = GetShaderLocation(groundShader, "texPath");
-        locTexGrassMaterial = GetShaderLocation(groundShader, "texGrassMaterial");
-        locTexSoilMaterial = GetShaderLocation(groundShader, "texSoilMaterial");
-        locSeismicOriginDir = GetShaderLocation(groundShader, "u_seismicOriginDir");
-        locSeismicParams = GetShaderLocation(groundShader, "u_seismicParams");
-        locSeismicProfile = GetShaderLocation(groundShader, "u_seismicProfile");
-        locAridBiomeFactor = GetShaderLocation(groundShader, "u_aridBiomeFactor");
-        locStrataStrength = GetShaderLocation(groundShader, "u_strataStrength");
-        locAridGrusColor = GetShaderLocation(groundShader, "u_aridGrusColor");
-        locAridHardpanColor = GetShaderLocation(groundShader, "u_aridHardpanColor");
-        locAridLichenColor = GetShaderLocation(groundShader, "u_aridLichenColor");
-        locVolcanicBiomeFactor = GetShaderLocation(groundShader, "u_volcanicBiomeFactor");
-        locMagmaGlowStrength = GetShaderLocation(groundShader, "u_magmaGlowStrength");
-        locVolcanicAshColor = GetShaderLocation(groundShader, "u_volcanicAshColor");
-        locVolcanicScoriaColor = GetShaderLocation(groundShader, "u_volcanicScoriaColor");
-        locVolcanicSulfurColor = GetShaderLocation(groundShader, "u_volcanicSulfurColor");
-        locAlpineBiomeFactor = GetShaderLocation(groundShader, "u_alpineBiomeFactor");
-        locSnowSparkleStrength = GetShaderLocation(groundShader, "u_snowSparkleStrength");
-        locAlpineSnowColor = GetShaderLocation(groundShader, "u_alpineSnowColor");
-        locAlpinePermafrostColor = GetShaderLocation(groundShader, "u_alpinePermafrostColor");
-        locAlpineGlacialIceColor = GetShaderLocation(groundShader, "u_alpineGlacialIceColor");
-        locMetallicBiomeFactor = GetShaderLocation(groundShader, "u_metallicBiomeFactor");
-        locOreVeinStrength = GetShaderLocation(groundShader, "u_oreVeinStrength");
-        locGoldVeinColor = GetShaderLocation(groundShader, "u_goldVeinColor");
-        locSilverVeinColor = GetShaderLocation(groundShader, "u_silverVeinColor");
-        locIronSlateColor = GetShaderLocation(groundShader, "u_ironSlateColor");
-        VFXLight_RegisterShader(groundShader);
-
-        s_groundShaderId = groundShader.id;
-        s_groundStateShaderId = 0;
-        s_groundHabitatDirty = true;
-        s_groundBiomeDirty = true;
+        s_groundLoadedMask = biomeMask;
+        s_groundLoadedShadow = shadowQuality;
+        Ground_BindActiveShader(groundShader);
     }
 
     // 3. Assign Shader and Textures to Material
@@ -735,39 +844,7 @@ static MapGroundSurface SetupGroundMaterial(Mesh mesh, float width, float depth,
     if (groundShader.id != 0)
     {
         BeginShaderMode(groundShader);
-        int grassTexSlot = 1;
-        int pathTexSlot = 2;
-        int grassMaterialSlot = MATERIAL_MAP_ROUGHNESS;
-        int soilMaterialSlot = MATERIAL_MAP_EMISSION;
-        int cloudSlot = GROUND_CLOUD_TEXTURE_SLOT;
-        int reliefSlot = GROUND_RELIEF_TEXTURE_SLOT;
-        int debrisSlot = GROUND_DEBRIS_TEXTURE_SLOT;
-        int ecoSlot = GROUND_ECOLOGY_TEXTURE_SLOT;
-        int ecoDistSlot = GROUND_ECOLOGY_DIST_TEXTURE_SLOT;
-        int rockSlot = GROUND_ROCK_TEXTURE_SLOT;
-        int rockNormSlot = GROUND_ROCK_NORMAL_SLOT;
-        if (locTexGrass >= 0)
-            SetShaderValue(groundShader, locTexGrass, &grassTexSlot, SHADER_UNIFORM_INT);
-        if (locTexPath >= 0)
-            SetShaderValue(groundShader, locTexPath, &pathTexSlot, SHADER_UNIFORM_INT);
-        if (locTexGrassMaterial >= 0)
-            SetShaderValue(groundShader, locTexGrassMaterial, &grassMaterialSlot, SHADER_UNIFORM_INT);
-        if (locTexSoilMaterial >= 0)
-            SetShaderValue(groundShader, locTexSoilMaterial, &soilMaterialSlot, SHADER_UNIFORM_INT);
-        if (locGroundCloudNoise >= 0)
-            SetShaderValue(groundShader, locGroundCloudNoise, &cloudSlot, SHADER_UNIFORM_INT);
-        if (locGroundReliefSampler >= 0)
-            SetShaderValue(groundShader, locGroundReliefSampler, &reliefSlot, SHADER_UNIFORM_INT);
-        if (locGroundDebrisSampler >= 0)
-            SetShaderValue(groundShader, locGroundDebrisSampler, &debrisSlot, SHADER_UNIFORM_INT);
-        if (locEcologySampler >= 0)
-            SetShaderValue(groundShader, locEcologySampler, &ecoSlot, SHADER_UNIFORM_INT);
-        if (locEcologyDistanceSampler >= 0)
-            SetShaderValue(groundShader, locEcologyDistanceSampler, &ecoDistSlot, SHADER_UNIFORM_INT);
-        if (locGroundRockSampler >= 0)
-            SetShaderValue(groundShader, locGroundRockSampler, &rockSlot, SHADER_UNIFORM_INT);
-        if (locGroundRockNormalSampler >= 0)
-            SetShaderValue(groundShader, locGroundRockNormalSampler, &rockNormSlot, SHADER_UNIFORM_INT);
+        GROUND_UPLOAD_SAMPLER_SLOTS(groundShader);
         if (locGroundTiling >= 0)
             SetShaderValue(groundShader, locGroundTiling, tiling, SHADER_UNIFORM_VEC2);
         EndShaderMode();
@@ -1990,6 +2067,35 @@ void MapProp_SetGroundBiomeProfile(const MapGroundBiomeProfile *profile)
             .ironSlateColor = {0.22f, 0.24f, 0.28f}};
     }
     s_groundBiomeDirty = true;
+}
+
+void MapProp_PrepareGroundShader(MapGroundSurface *ground)
+{
+    if (!ground || !ground->ready || ground->model.materialCount < 1 || !ground->model.materials)
+        return;
+    const int wantedMask = Ground_GetActiveBiomeMask();
+    const int wantedShadow = Ground_GetActiveShadowQuality();
+    if (s_groundLoadedMask == wantedMask && s_groundLoadedShadow == wantedShadow &&
+        groundShader.id != 0 &&
+        ground->model.materials[0].shader.id == groundShader.id)
+    {
+        return;
+    }
+    const Shader next = Ground_GetOrLoadVariant(wantedMask, wantedShadow);
+    if (next.id == 0)
+        return;
+    s_groundLoadedMask = wantedMask;
+    s_groundLoadedShadow = wantedShadow;
+    Ground_BindActiveShader(next);
+    ground->model.materials[0].shader = next;
+    BeginShaderMode(next);
+    GROUND_UPLOAD_SAMPLER_SLOTS(next);
+    if (locGroundTiling >= 0)
+    {
+        const float tiling[2] = {ground->tiling.x, ground->tiling.y};
+        SetShaderValue(next, locGroundTiling, tiling, SHADER_UNIFORM_VEC2);
+    }
+    EndShaderMode();
 }
 
 void MapProp_BuildGroundRimCache(MapGroundRimCache *cache, const MapGroundSurface *ground,

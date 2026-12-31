@@ -38,7 +38,11 @@ void main()
     // Rolling Wind-Wave Crest Shimmer (Bach-Lau-Song.html asymmetric crest light + cool jade trough dip,
     // strictly zero when wind is calm and gated by lit luminance so shadows never glow).
     float windSheen = fragColor.a;
+#ifdef NATURE_NO_DEBUG
+    if (abs(windSheen) > 0.001) {
+#else
     if (abs(windSheen) > 0.001 && (u_gfxDebugView == 0 || u_gfxDebugView == 16 || u_gfxDebugView == 17) && (u_gfxDebugFlags & 2) == 0) {
+#endif
         float sunGate = smoothstep(0.04, 0.22, dot(lit, vec3(0.25, 0.60, 0.15)));
         if (windSheen > 0.0) {
             float waveCrest = windSheen * (0.62 + 0.38 * min(windSheen, 1.0)) * sunGate;
@@ -50,6 +54,7 @@ void main()
         }
     }
 
+#ifndef NATURE_NO_DEBUG
     if (u_gfxDebugView == 8) {
         int lod = int(floor(v_fadeAlpha + 0.5)) >> 2;
         lit = (lod == 0) ? vec3(0.15, 0.85, 0.25) : ((lod == 1) ? vec3(0.95, 0.82, 0.15) : vec3(0.92, 0.20, 0.18));
@@ -60,6 +65,7 @@ void main()
                      : ((tier == 3) ? vec3(0.96, 0.56, 0.14) : vec3(0.70)));
         lit = tierCol * (0.78 + 0.22 * clamp(v_macroPatch * 0.5 + 0.5, 0.0, 1.0));
     }
+#endif
 
     // Hardware Early-Z preserved: far tufts taper to substrate in VS and thin stochastically in C/Compute.
     finalColor = vec4(lit, 1.0);

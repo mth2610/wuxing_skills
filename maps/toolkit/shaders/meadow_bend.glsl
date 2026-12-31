@@ -9,12 +9,14 @@ void MeadowBendAt(inout vec3 spineCenter, vec3 rootLocal, vec3 rootWorld, vec2 b
     float h = bladeWindUV.y;
     waveShimmer = 0.0;
     float windCompliance = 1.0;
+#ifndef NATURE_NO_GRASS_STATE
     if ((u_grassStateParams.x + u_grassStateParams.y) > 0.0001 || u_grassBurnZoneCount > 0) {
         vec2 grassState = GrassEvaluateLocalState(rootWorld);
         if (dot(grassState, grassState) > 1e-5) {
             GrassApplyVertexMorphology(spineCenter, rootLocal, h, grassState, windCompliance);
         }
     }
+#endif
 
     float bladeSpanY = max(spineCenter.y - rootLocal.y, 0.0);
     float bladeHeightEst = max(bladeSpanY / max(h, 0.25), 0.10);

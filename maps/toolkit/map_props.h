@@ -155,6 +155,7 @@ MapGroundSurface MapProp_CreateGroundHeightmapEx(const char *heightmapPath, floa
                                                  const char *grassTexPath,
                                                  const char *pathTexPath);
 void MapProp_DrawGround(const MapGroundSurface *ground, Vector3 worldCenter);
+void MapProp_PrepareGroundShader(MapGroundSurface *ground);
 void MapProp_DrawGroundShadowCaster(MapGroundSurface *ground, Vector3 worldCenter,
                                     Shader depthShader);
 void MapProp_SetGroundTint(MapGroundSurface *ground, Color tint);

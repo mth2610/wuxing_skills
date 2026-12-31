@@ -1148,8 +1148,10 @@ void MapWorld_Draw(MapWorldRuntime *w)
         MapProp_DrawRockSystem(&w->rocks, false);
     if (w->ores.ready)
         MapProp_DrawOreSystem(&w->ores, t);
-    if (!(w->skipMask & MAP_SKIP_GROUND) && w->ground.ready)
+    if (!(w->skipMask & MAP_SKIP_GROUND) && w->ground.ready) {
+        MapProp_PrepareGroundShader(&w->ground);
         MapProp_DrawGround(&w->ground, w->mapCenter);
+    }
     if (w->debris.ready)
         MapProp_DrawDebrisSystem(&w->debris, camera.position);
     if (!(w->skipMask & MAP_SKIP_CLIFF) && w->cliff.ready)

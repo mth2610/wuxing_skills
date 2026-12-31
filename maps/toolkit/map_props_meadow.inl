@@ -2524,7 +2524,11 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
     if (!hasMainDraws)
         return;
 
-    Shader shader = meadow->parametric ? NatureParametric_Shader(false)
+    const bool noState = s_natureGrassCondition.dryness <= 0.0001f &&
+                         s_natureGrassCondition.scorch <= 0.0001f &&
+                         s_natureBurnZoneCount == 0;
+    const bool noDebug = (int)GfxDebug_GetView() == 0 && GfxDebug_GetShaderFlags() == 0;
+    Shader shader = meadow->parametric ? NatureParametric_VisibleShader(noState, noDebug)
                                        : Nature_GetShader(meadow->textured);
     if (shader.id == 0)
         return;

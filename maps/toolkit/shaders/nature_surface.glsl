@@ -333,9 +333,13 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
                          tipHeightMask);
     baseColor *= mix(vec3(1.0), macroTone, FastRamp(0.10, 0.86, h) * (1.0 - frostNeutral));
 
+#ifdef NATURE_NO_GRASS_STATE
+    const vec2 grassState = vec2(0.0);
+#else
     vec2 grassState = ((u_grassStateParams.x + u_grassStateParams.y) > 0.0001 || u_grassBurnZoneCount > 0)
         ? GrassEvaluateLocalState(worldPosition)
         : vec2(0.0);
+#endif
     float dryness = grassState.x;
     float scorch  = grassState.y;
     float specScale = 1.0;
@@ -356,6 +360,7 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
         baseColor *= midrib * vein * marginLift;
     }
 
+#ifndef NATURE_NO_GRASS_STATE
     if (dryness > 0.001 || scorch > 0.001) {
         float wiltWeight = clamp(dryness * 1.85, 0.0, 1.0);
         float senescenceMask = clamp(wiltWeight * (0.58 + 0.52 * h + 0.22 * absU), 0.0, 1.0);
@@ -412,6 +417,7 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
             specScale *= (1.0 + 0.85 * wetAmt);
         }
     }
+#endif
 
     // Lift root darkness smoothly across near-to-far so camera movement never shifts grass value
     float distRootLift = FastRamp(12.0, 42.0, distToCam);
@@ -436,8 +442,10 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
 
     // Soft botanical root AO (~0.87 floor) keeps lush jade troughs while preserving real cast shadows.
     float rootAO = mix(mix(mix(0.87, 0.93, reflected), 0.93, distRootLift), 1.0, smoothstep(0.0, 0.34, h));
+#ifndef NATURE_NO_DEBUG
     if ((u_gfxDebugFlags & 1) != 0) rootAO = 1.0;
     if (u_gfxDebugView == 17) baseColor = vec3(0.5);
+#endif
     ambient *= 1.0 - lush * (0.02 + 0.04 * (1.0 - h) * (1.0 - distRootLift * 0.65));
     vec3 indirectLit = baseColor * ambient * rootAO;
     vec3 lit = indirectLit;
@@ -536,6 +544,12 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
     if (distSq < 1225.0) {
         lit += VFXLights_Accumulate(worldPosition, n, baseColor);
     }
+#ifdef NATURE_NO_DEBUG
+    if (u_aerialHaze.a > 0.001 && distSq > 3136.0) {
+        lit = Environment_ApplyAerialPerspective(
+            lit, distToCam, worldPosition.y, u_aerialHaze.rgb, u_aerialHaze.a * 0.78, 0.0);
+    }
+#else
     if (u_aerialHaze.a > 0.001 && distSq > 3136.0 && u_gfxDebugView != 17) {
         lit = Environment_ApplyAerialPerspective(
             lit, distToCam, worldPosition.y, u_aerialHaze.rgb, u_aerialHaze.a * 0.78, 0.0);
@@ -551,5 +565,6 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
         if (u_gfxDebugView == 9) return vec3(rootAO);
         if (u_gfxDebugView == 10) return vec3(warmShift, h, clamp(macroPatch * 0.5 + 0.5, 0.0, 1.0));
     }
+#endif
     return lit;
 }
