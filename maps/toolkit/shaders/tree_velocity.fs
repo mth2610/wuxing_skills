@@ -41,7 +41,7 @@ void main()
 
     if (fragTexCoord.x >= 0.0) {
         float alpha = textureGrad(u_treeFoliageAtlas, fragTexCoord, uvDx, uvDy).a;
-        float cutoff = mix(0.38, 0.30, clamp(v_distSq * (1.0 / 4900.0), 0.0, 1.0));
+        float cutoff = mix(0.42, 0.34, clamp(v_distSq * (1.0 / 4900.0), 0.0, 1.0));
         if (alpha < cutoff)
             discard;
     }

@@ -110,9 +110,9 @@ void main()
     bool isFoliage = (fragTexCoord.x >= 0.0);
     if (isFoliage) {
         vec4 tex = textureGrad(u_treeFoliageAtlas, fragTexCoord, uvDx, uvDy);
-        if (tex.a < 0.32)
+        if (tex.a < 0.36)
             discard;
-        albedo *= tex.rgb;
+        albedo *= clamp((tex.rgb - 0.5) * 1.20 + 0.5, 0.04, 1.24);
         float hueShift = (v_instPhase - 0.5) * 0.14;
         albedo *= vec3(1.0 + hueShift, 1.0 + hueShift * 0.25, 1.0 - hueShift);
         if (dryness > 0.02) {
@@ -179,7 +179,7 @@ void main()
         tex = textureGrad(u_treeFoliageAtlas, fragTexCoord, uvDx, uvDy);
         // Alpha-coverage-preserving mipmaps hold silhouette density cleanly across mips.
         // Near-camera fade-out keeps walking through canopies free of smeared opaque cards.
-        float cutoff = mix(0.38, 0.30, clamp(distSq * (1.0 / 4900.0), 0.0, 1.0));
+        float cutoff = mix(0.42, 0.34, clamp(distSq * (1.0 / 4900.0), 0.0, 1.0));
         float nearFade = 1.0 - smoothstep(0.20, 1.90, distSq);
         if (tex.a < cutoff + nearFade * 0.56)
             discard;
@@ -213,7 +213,8 @@ void main()
 
 #if !defined(TREE_PASS_BARK)
     if (isFoliage) {
-        albedo *= tex.rgb;
+        // Boost internal leaf/vein contrast so individual blades separate crisply inside overlapping shoots.
+        albedo *= clamp((tex.rgb - 0.5) * 1.24 + 0.5, 0.04, 1.25);
 
         // Per-tree botanical chlorophyll shift (Dai_Ngan-style multi-age canopy diversity).
         float treeShift = (v_instPhase - 0.5) * 0.14;
@@ -427,10 +428,11 @@ void main()
         hemi = mix(hemi, max(hemi * 0.68, shIrr), 0.38);
     }
     if (isFoliage) {
-        // Cool sky-lit shadow ambient vs warm sun key separation (Dai_Ngan foliage tonal contrast).
-        vec3 grade = mix(vec3(0.88, 0.96, 1.07), vec3(1.13, 1.04, 0.82), directVis);
-        hemi *= mix(vec3(0.88, 0.96, 1.06), vec3(1.0), directVis);
-        albedo *= mix(vec3(1.0), grade, 0.45);
+        // Cool underside vs warm sun-facing wing separation (sharpens V-folded shoot 3D volume).
+        float skyFace = smoothstep(-0.35, 0.65, N.y);
+        vec3 grade = mix(vec3(0.84, 0.96, 1.07), vec3(1.14, 1.04, 0.78), clamp(directVis * 0.65 + skyFace * 0.35, 0.0, 1.0));
+        hemi *= mix(vec3(0.86, 0.96, 1.07), vec3(1.0), directVis);
+        albedo *= mix(vec3(1.0), grade, 0.52);
     }
     if ((u_gfxDebugFlags & 1) != 0) ao = 1.0;
     if (u_gfxDebugView == 17) albedo = vec3(0.5);
