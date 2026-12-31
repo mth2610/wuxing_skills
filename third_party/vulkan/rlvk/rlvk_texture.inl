@@ -669,6 +669,7 @@ static void rlvkDrawMeshInternal(int offset, int count, bool indexed, int instan
                 u32 chunk = commandCount < limit ? commandCount : limit;
                 vk.CmdDrawIndexedIndirect(cmdBuffer, RLVK.bufferSlots[indirectSsboId].buffer,
                                           (VkDeviceSize)indirectOffsetBytes, chunk, stride);
+                rlvkPassDraw(0, 0, 0, true);
                 if (rlvkDebugFlag("RLVK_PROFILE", &s_dbgProfile))
                 {
                     s_profileOps.indirectCalls++;
@@ -679,10 +680,16 @@ static void rlvkDrawMeshInternal(int offset, int count, bool indexed, int instan
             }
         }
         else
+        {
             vk.CmdDrawIndexed(cmdBuffer, count, (instances > 0) ? instances : 1, offset, 0, 0);
+            rlvkPassDraw(count, count / 3, (instances > 0) ? instances : 1, false);
+        }
     }
     else if (indirectSsboId == 0)
+    {
         vk.CmdDraw(cmdBuffer, count, (instances > 0) ? instances : 1, offset, 0);
+        rlvkPassDraw(count, count / 3, (instances > 0) ? instances : 1, false);
+    }
 }
 
 static void rlvkDrawMesh(int offset, int count, bool indexed, int instances)

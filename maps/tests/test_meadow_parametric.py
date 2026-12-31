@@ -84,6 +84,8 @@ static int unexpectedGpuCall(int unused,...) { (void)unused; abort(); }
 #define rlLoadShaderBuffer(...) unexpectedGpuCall(0,__VA_ARGS__)
 #define rlUnloadShaderBuffer(...) unexpectedGpuCall(0,__VA_ARGS__)
 #define rlUpdateShaderBuffer(...) unexpectedGpuCall(0,__VA_ARGS__)
+#define MapProfile_Enabled() false
+#define rlReadShaderBuffer(...) unexpectedGpuCall(0,__VA_ARGS__)
 #define rlBindShaderBuffer(...) unexpectedGpuCall(0,__VA_ARGS__)
 #define rlEnableShader(...) unexpectedGpuCall(0,__VA_ARGS__)
 #define rlDisableShader() unexpectedGpuCall(0)
@@ -475,7 +477,8 @@ def main():
     source += "\n" + compact[:compact.index("static Shader s_natureParametricShader")]
     source += compact[compact.index("static unsigned int s_meadowCullProg"):compact.index("static int s_natureWorldOffsetLoc")]
     source += compact[compact.index("static const NatureParametricMeadow *s_activeParametricMeadow"):compact.index("static Vector3 s_activeParametricOffset")]
-    source += compact[compact.index("static float NatureParametric_Rank"):compact.index("static Shader NatureParametric_Shader")]
+    rank = compact.index("static float NatureParametric_Rank")
+    source += compact[rank:compact.index("static void NatureParametric_PopulatePassLocs", rank)]
     source += compact[compact.index("static bool NatureParametric_BuildTemplate"):compact.index("static void NatureParametric_BindReceivers")]
     source += compact[compact.index("static void NatureParametric_SortChunksFrontToBack"):compact.index("static void NatureParametric_DrawChunk")]
     source += "\n" + function(nature, "MapProp_PrepareMeadow")

@@ -727,6 +727,16 @@ Batch indexed indirect records only when all commands share a VAO, pipeline
 and descriptors. Use zero firstInstance. The backend splits calls at the
 device limit and submits single commands when multi-draw is unavailable.
 
+With `RLVK_PASS_MARK=1`, each `VKPASS` interval also emits `VKGEOM` after
+120 `frame_end` calls. Divide each total by that label's `hits` for a mean
+per occurrence. `draws` counts Vulkan draw calls including `indirect`.
+`vertices` counts submitted references (indices on indexed draws) and
+`triangles` counts input triangles. Both include instance multiplicity for
+direct draws. Indirect geometry is unknown and excluded from these two
+totals. No readback is performed. The elapsed times include serialized waits.
+Unset the variable entirely for ordinary frame pacing measurements.
+Guard with `python3 scripts/test_rlvk_pass_geometry.py`.
+
 ## 8. What remains
 
 ### 8.1 Confirm in-game — **DONE (2026-07-17, user-confirmed)**
@@ -1812,3 +1822,4 @@ platform hooks. GL-vs-Vulkan stays a build-time choice per binary (both define t
 | 2026-11-30 | Codex | §7.36 active-frame resource retirement | `rlvk_platform.inl`, `rlvk_core.inl`, `tests/rlvk_runtime_test.c`, five map startup captures | Ground-truth |
 | 2026-12-02 | Codex | §7.37 indirect buffer reuse | `rlvk_compute.inl`, `rlvk_core.inl`, two-submit synchronization probe | Ground-truth |
 | 2026-12-26 | Codex | §7.38–39 portable bindings, pass timing, compute cache and indirect batches | `rlvk_pipeline.inl`, `rlvk_rendergraph.inl`, `rlvk_compute.inl`, `rlvk_texture.inl`, runtime and visual tests | Ground-truth |
+| 2027-01-01 | Codex | §7.39 pass geometry totals | `rlvk_renderpass.inl`, `rlvk_core.inl`, `rlvk_compute.inl`, `rlvk_texture.inl` | Ground-truth |

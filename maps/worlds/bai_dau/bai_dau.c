@@ -10,6 +10,7 @@
 #include "core/resource_manager.h"
 #include "maps/map_manager.h"
 #include "maps/toolkit/map_props.h"
+#include "maps/toolkit/map_profile.h"
 #include "maps/toolkit/map_foliage_grid.h"
 #include "maps/toolkit/map_patch_vfs.h"
 #include "maps/toolkit/map_world_stream.h"
@@ -3217,6 +3218,7 @@ void DrawLamKinhMap(void)
     const bool useBaked = (!s_anyArchLoaded && s_villageStatic.shader.id != 0);
 
     const MapSurfaceLightingState surfaceState = MapLighting_GetSurfaceState(&s_lighting);
+    MapProfile_Mark("map_setup");
 
     // Front-to-back opaque ordering for hardware Early-Z / Hi-Z occlusion:
     // 1. Solid foreground village architecture, landmark trees, and rocks.
@@ -3225,7 +3227,9 @@ void DrawLamKinhMap(void)
     } else {
         DrawVillageDistantProxy(eye);
     }
+    MapProfile_Mark("map_village");
     MapWorldStream_DrawOpaque(&s_worldStream, eye, &surfaceState);
+    MapProfile_Mark("map_stream");
 
     BeginVillageReceiver(s_landmarkSurface, false);
     for (int i = 0; i < LANDMARK_COUNT; ++i) {
@@ -3236,12 +3240,14 @@ void DrawLamKinhMap(void)
             MapProp_DrawLandmarkTree(tree, PhaseColor(WHITE), s_landmarkSurface.shader, (Shader){0}, false);
     }
     if (s_landmarkSurface.shader.id) EndShaderMode();
+    MapProfile_Mark("map_landmarks");
 
     if (s_roadRocks.ready && eye.x > 130 && eye.x < 2390)
         MapProp_DrawRockSystem(&s_roadRocks, false);
     if (s_roadShrubs.ready && !(skip & MAP_SKIP_FLORA))
         MapProp_DrawShrubSystem(&s_roadShrubs, origin, s_time, (Vector2){0.77f, 0.41f}, 0.12f);
     if (inFloraRange) MapProp_DrawRockSystem(&s_villageRocks, false);
+    MapProfile_Mark("map_rocks");
 
     // 2. Opaque meadow/flora/rice (already sorted front-to-back) before terrain so Early-Z
     //    culls covered terrain fragments underneath dense grass carpets.
@@ -3250,8 +3256,10 @@ void DrawLamKinhMap(void)
         if (s_rice.ready && !(skip & (MAP_SKIP_MEADOW | MAP_SKIP_FLORA)))
             MapProp_DrawMeadow(&s_rice, origin, s_time, s_flora.windDirection, kRiceWind);
     }
+    MapProfile_Mark("map_rice");
     if (!(skip & (MAP_SKIP_MEADOW | MAP_SKIP_FLORA)))
         MapFoliageGrid_Draw(&s_worldFoliage, eye, s_time, (Vector2){0.77f, 0.41f}, 0.074f);
+    MapProfile_Mark("map_grid");
 
     // 3. Village paddy dikes and local terrain (rivers render transparently after terrain).
     if (inVillageRange) {
@@ -3267,6 +3275,7 @@ void DrawLamKinhMap(void)
     DrawVillageMesh(s_terrain, tint, s_villageTerrain.shader);
     if (s_villageTerrain.shader.id) EndShaderMode();
     if (inVillageRange && s_pondWaterSurf.ready) MapProp_DrawWaterBed(&s_pondWaterSurf, s_time);
+    MapProfile_Mark("map_ground");
 
     // 4. Surfaces that blend over local terrain (cake-yard alpha apron, dynamic props, debris decals).
     if (inVillageRange) {
@@ -3276,11 +3285,14 @@ void DrawLamKinhMap(void)
                                            &surfaceState, s_villageDebug, useBaked);
         s_villageReceivesShadow = false;
     }
+    MapProfile_Mark("map_overlay");
     if (inFloraRange) MapProp_DrawDebrisSystem(&s_groundDebris, eye);
+    MapProfile_Mark("map_debris");
 
     // 5. Forest canopies before distant DEM hills and sky so canopies Early-Z occlude background mountains.
     if (s_forest.ready && !(skip & MAP_SKIP_TREES))
         MapProp_DrawTreeSystem(&s_forest, s_time, (Vector2){0.77f, 0.41f}, 0.22f);
+    MapProfile_Mark("map_trees");
 
     // 6. Distant terrain silhouette & front-to-back regional DEM tiles.
     if (!s_region.heights) {
@@ -3292,18 +3304,22 @@ void DrawLamKinhMap(void)
         MapWorldStream_DrawTerrainPatches(&s_worldStream, eye, 7800.0f, tint, s_villageRegion.shader, s_terrainGrain);
         if (s_villageRegion.shader.id) EndShaderMode();
     }
+    MapProfile_Mark("map_region");
 
     // Feathered road shoulders blend against the regional terrain.
     if (s_region.heights) DrawApproach();
+    MapProfile_Mark("map_road");
 
     // 7. Sky dome last: depth-tested at far plane so Early-Z rejects every occluded pixel.
     if (!(skip & MAP_SKIP_SKY))
         MapProp_DrawSkyDome(&s_sky);
+    MapProfile_Mark("map_sky");
 }
 
 void DrawTransparentLamKinhMap(void)
 {
     const unsigned int skip = MapProp_GetSkipMask();
+    MapProfile_Mark("map_pre_water");
     if (s_ready && !(skip & MAP_SKIP_WATER)) {
         const Vector3 eye = s_cameraValid ? s_camera.position : s_focus;
         if (s_regionalRiverSurf.ready) MapProp_DrawWaterOverlay(&s_regionalRiverSurf, s_time);
@@ -3316,6 +3332,7 @@ void DrawTransparentLamKinhMap(void)
         }
         MapWorldStream_DrawTransparent(&s_worldStream, eye);
     }
+    MapProfile_Mark("map_water");
     if (!s_cameraValid || Vector3LengthSqr(s_focus) > 156.0f * 156.0f) return;
     static const Vector2 locations[] = {
         {-65.0f, -42.0f}, {-59.0f, -26.0f}, {-53.0f, -15.0f}, {-66.0f, 5.0f},

@@ -1143,17 +1143,21 @@ void MapWorld_Draw(MapWorldRuntime *w)
     if (!w || !w->ready || !w->config) return;
     const MapWorldConfig *cfg = w->config;
     const float t = (float)fmod(MapProp_GetRenderTime(), 3600.0);
+    MapProfile_Mark("map_setup");
 
     if (!(w->skipMask & MAP_SKIP_ROCKS) && w->rocks.ready)
         MapProp_DrawRockSystem(&w->rocks, false);
     if (w->ores.ready)
         MapProp_DrawOreSystem(&w->ores, t);
+    MapProfile_Mark("map_rocks");
     if (!(w->skipMask & MAP_SKIP_GROUND) && w->ground.ready) {
         MapProp_PrepareGroundShader(&w->ground);
         MapProp_DrawGround(&w->ground, w->mapCenter);
     }
+    MapProfile_Mark("map_ground");
     if (w->debris.ready)
         MapProp_DrawDebrisSystem(&w->debris, camera.position);
+    MapProfile_Mark("map_debris");
     if (!(w->skipMask & MAP_SKIP_CLIFF) && w->cliff.ready)
         MapProp_DrawCliffSkirt(&w->cliff, camera);
     if (!(w->skipMask & MAP_SKIP_WATER)) {
@@ -1162,14 +1166,18 @@ void MapWorld_Draw(MapWorldRuntime *w)
         if (w->terrainIce.ready)
             MapProp_DrawIceSurface(&w->terrainIce, t);
     }
+    MapProfile_Mark("map_cliff");
     if (!(w->skipMask & MAP_SKIP_FLORA) && w->flora.ready)
         MapProp_DrawFloraSystemWithSkipMask(&w->flora, w->skipMask);
     if (w->trees.ready && !(w->skipMask & MAP_SKIP_TREES))
         MapProp_DrawTreeSystem(&w->trees, w->flora.time, w->flora.windDirection, w->flora.windStrength);
+    MapProfile_Mark("map_trees");
     if (!(w->skipMask & MAP_SKIP_CLOUDSEA) && w->cloudSea.ready)
         MapProp_DrawCloudSea(&w->cloudSea, w->mapCenter, cfg->cloudSeaY * w->scaleY);
+    MapProfile_Mark("map_clouds");
     if (!(w->skipMask & MAP_SKIP_SKY) && w->sky.ready)
         MapProp_DrawSkyDome(&w->sky);
+    MapProfile_Mark("map_sky");
 }
 
 void MapWorld_DrawTransparent(MapWorldRuntime *w)
@@ -1178,12 +1186,14 @@ void MapWorld_DrawTransparent(MapWorldRuntime *w)
     const float t = (float)fmod(MapProp_GetRenderTime(), 3600.0);
     if (!(w->skipMask & MAP_SKIP_CLOUDSEA) && w->cloudSea.ready)
         MapProp_DrawIslandMist(&w->cloudSea, w->mapCenter);
+    MapProfile_Mark("map_pre_water");
     if (!(w->skipMask & MAP_SKIP_WATER)) {
         if (w->coastalSea.ready)
             MapProp_DrawWaterOverlay(&w->coastalSea, t);
         if (w->terrainWater.ready)
             MapProp_DrawWaterOverlay(&w->terrainWater, t);
     }
+    MapProfile_Mark("map_water");
     if (w->fluff.ready && !(w->skipMask & MAP_SKIP_FLUFF))
         MapProp_DrawFluffSystem(&w->fluff, camera);
     if (w->config->initialSnowIntensity > 0.0f || MapProp_GetSnow() > 0.001f)

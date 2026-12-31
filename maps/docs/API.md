@@ -315,6 +315,7 @@ void MapProp_UnloadSkyDome(MapSkyDome *sky);
 2. **MapDebrisSystem** (ground masks and physical debris)
    - `MapProp_SetGroundDebrisMap` binds the macro mask on slot 9 (`map_props_ground.inl`). In `ground_splat.fs`, G is scree and B is rock contact. R/A hold litter/moss, laterite/hardpan, volcanic heat/crust, frost/ice or gold/silver according to biome.
    - `MapProp_CreateDebrisSystemEx(items, count, config)` accepts a DEM ground and centre or a `sampleSurface` callback. Set `scaleXZ` for unscaled baked coordinates. The toolkit keeps sizes in metres, seats each optional chip separately, skips misses and steep slopes, and rejects submerged points when `dem` is provided. White and unset colours select the seeded palette. The original `MapProp_CreateDebrisSystem` remains available (`map_props_debris.inl`).
+   - `MapProp_DrawDebrisSystem` submits up to 256 original, type-local texture IDs per draw. CPU culling skips woken items, distant centres and spheres wholly outside the camera frustum. The sphere includes mesh stretch, contact offset and active seismic displacement. The contact pass uses the existing 22 m limit. The shader still applies the exact distance test and fade. Keep `DEBRIS_BATCH_SIZE` in sync with the 64 `ivec4` uniforms in `debris_instanced.vs`. Run `python3 maps/tests/test_debris.py` after changing placement, bounds or batching.
    - `debris_instanced.vs` reads two RGBA32F texels per item carrying XYZ/yaw and scale/RGB24/normal XZ. `debris.fs` shades leaf, stone, wood and moss independently of grass.
    - For a desktop interactive bed, call `MapProp_EnableDebrisInteraction(&system)` after storing the system at its final address. Keep it there until `MapProp_UnloadDebrisSystem`. Waking grains leave the resting draw. Android keeps static geometry. Draw with `MapProp_DrawDebrisSystem(&system, camera.position)`. Use `WUXING_MAP_SKIP=debris` at creation to isolate the 3D layer (`map_props_debris.inl`).
 
@@ -600,6 +601,23 @@ void MapManager_SetWaterShadowSpot(int slot, Vector3 worldPos, float radius, flo
 - **Metallic Biome Modes**: `MapGroundBiomeProfile.metallicFactor` / `oreVeinStrength`, `MapProp_SetRockMetallicMode`, and `MapProp_SetCliffMetallicMode` render hydrothermal gold/silver veins and placer crystal glint across terrain, boulders, and cliffs.
 - `MapProp_SnapShadowFocus`: Snaps camera target onto a regular grid (e.g. 0.5m) for stable directional shadow cascades.
 - `MapProp_GetSkipMask`: Reads `WUXING_MAP_SKIP` (and `WUXING_SONGQUAO_SKIP`) for subtractive GPU profiling.
+
+### Profiling map draws on Vulkan
+
+Use separate runs for delivered frames and pass attribution. The normal mode measures delivered frame times. Diagnostic mode drains the queue at each marker and reports the final complete 120-frame window. Even an empty group includes synchronization cost.
+
+```bash
+bash scripts/profile_song_quao.sh /tmp/song_fps center grazing panorama
+bash scripts/profile_bai_dau.sh /tmp/bai_fps field replay
+WUXING_PROFILE_MAP=1 WUXING_PROFILE_MAP_INDIRECT=1 bash scripts/profile_song_quao.sh /tmp/song_trace center
+WUXING_PROFILE_MAP=1 bash scripts/profile_bai_dau.sh /tmp/bai_trace field
+python3 scripts/summarize_map_passes.py /tmp/song_trace/center.log /tmp/bai_trace/field.log
+```
+
+The wrappers enable `RLVK_PASS_MARK=1` and default to 245 frames in map diagnostic mode. For a direct game launch, set both `RLVK_PASS_MARK=1` and `WUXING_PROFILE_MAP=1`. Unset both for normal FPS runs. The map labels split `MapWorld_Draw` and `DrawLamKinhMap` by group. Water belongs to the transparent stage. `map_pre_water` and `map_pre_velocity` include preceding work since the last mark. `map_vel_meadow` measures the grass motion-vector draws.
+
+`VKGEOM` counts direct vertex references and triangles multiplied by instance count. Draw totals include indirect commands. `WUXING_PROFILE_MAP_INDIRECT=1` adds one synchronous readback on the first compute dispatch of each meadow buffer. The separate `MAP_INDIRECT` records describe that one view only. Buffer IDs can be reused across map loads.
+
 
 ---
 
@@ -1300,6 +1318,7 @@ Cloud noise uses a separate ResourceManager mipmapped trilinear/repeat variant. 
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2027-01-01 | Codex | Debris visibility and map profiling | `map_props_debris.inl`, `debris_instanced.vs`, `map_profile.h`, `map_world.inl`, `bai_dau.c`, `scripts/summarize_map_passes.py` | Ground-truth |
 | 2026-12-31 | Codex | Meadow compute fields, near template and velocity queues | `map_props_meadow_parametric.inl`, `meadow_cull.comp`, `map_props_nature.inl`, `main.c` | Ground-truth |
 | 2026-12-31 | Codex | §1b Ground displacement query | `map_manager.h`, `map_manager.c`, `default_arena.c` | Ground-truth |
 | 2026-12-21 | Codex | §1b Đồ Bàn, gates and Champa kit | `map_earthwork.c`, `do_ban.c`, `map_champa_kit.c`, `test_do_ban.py`, site and museum references above | Ground-truth and inferred reconstruction |

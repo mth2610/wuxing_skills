@@ -24,8 +24,16 @@ export RLVK_PROFILE="${RLVK_PROFILE:-1}"
 export RLVK_UNCAPPED_PRESENT="${RLVK_UNCAPPED_PRESENT:-1}"
 if [[ "${WUXING_PROFILE_PASS_MARK:-0}" == "1" ]]; then
     export RLVK_PASS_MARK=1
+elif [[ "${RLVK_PASS_MARK:-0}" == "0" ]]; then
+    unset RLVK_PASS_MARK
 fi
 
+# WUXING_PROFILE_MAP=1 splits geometry and timing by group. Leave a full
+# second 120-frame window after shader compilation and optional ID readback.
+if [[ "${WUXING_PROFILE_MAP:-0}" == "1" ]]; then
+    export RLVK_PASS_MARK=1
+    WUXING_PROFILE_WARMUP="${WUXING_PROFILE_WARMUP:-245}"
+fi
 WARMUP="${WUXING_PROFILE_WARMUP:-130}"
 START_FRAME="${WUXING_PROFILE_START_FRAME:-65}"
 SECONDS_BUDGET="${WUXING_PROFILE_SECONDS:-0}"
@@ -69,16 +77,20 @@ if [[ "${#logs[@]}" -eq 0 ]]; then
     exit 2
 fi
 
-python3 scripts/summarize_frame_profile.py --metric delivered "${logs[@]}"
+if [[ "${WUXING_PROFILE_MAP:-0}" == "1" ]]; then
+    python3 scripts/summarize_map_passes.py "${logs[@]}"
+else
+    python3 scripts/summarize_frame_profile.py --metric delivered "${logs[@]}"
+fi
 
-if [[ "${WUXING_PROFILE_PASS_MARK:-0}" == "1" ]]; then
+if [[ "${WUXING_PROFILE_PASS_MARK:-0}" == "1" && "${WUXING_PROFILE_MAP:-0}" != "1" ]]; then
     python3 - "${logs[@]}" <<'EOF'
 import os, re, sys
 for path in sys.argv[1:]:
     txt = open(path).read()
     blocks = txt.split("VKPASS drained ")
     if len(blocks) < 2: continue
-    lines = blocks[-1].splitlines()[:15]
+    lines = blocks[-1].splitlines()
     tot = lines[0].split()[0]
     parts = []
     for l in lines[1:]:

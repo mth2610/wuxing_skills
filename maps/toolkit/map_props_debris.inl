@@ -269,6 +269,7 @@ void MapProp_EnableDebrisInteraction(MapDebrisSystem *debris)
 static int s_debrisContactLoc = -1;
 static int s_debrisStyleLoc = -1;
 static Shader s_debrisInstancedShader = {0};
+static int s_debrisIdsLoc = -1;
 static int s_debrisInstTexLoc = -1;
 static int s_debrisDrawDistSqLoc = -1;
 static bool s_debrisInstShaderLoaded = false;
@@ -286,6 +287,7 @@ static Shader Debris_GetInstancedShader(void)
             s_debrisInstancedShader.locs[SHADER_LOC_COLOR_DIFFUSE] = GetShaderLocation(s_debrisInstancedShader, "colDiffuse");
             s_debrisContactLoc = GetShaderLocation(s_debrisInstancedShader, "u_contactType");
             s_debrisStyleLoc = GetShaderLocation(s_debrisInstancedShader, "u_debrisStyle");
+            s_debrisIdsLoc = GetShaderLocation(s_debrisInstancedShader, "u_debrisIds");
             s_debrisInstTexLoc = GetShaderLocation(s_debrisInstancedShader, "u_debrisInstanceTex");
             s_debrisDrawDistSqLoc = GetShaderLocation(s_debrisInstancedShader, "u_debrisDrawDistSq");
             VFXLight_RegisterShader(s_debrisInstancedShader);
@@ -293,6 +295,45 @@ static Shader Debris_GetInstancedShader(void)
         }
     }
     return s_debrisInstancedShader;
+}
+
+// Preserve texture indices (including Debris_Wake holes) and alpha draw order.
+// A bounded uniform list avoids changing instance textures inside the render pass.
+enum { DEBRIS_BATCH_SIZE = 64 * 4 };
+
+static int Debris_GatherIds(const MapDebrisPlacement *items, int count, int *cursor,
+                            Vector3 eye, float distanceSq, const MapPropViewFrustum *frustum,
+                            float seismic, int *ids)
+{
+    int n = 0;
+    while (*cursor < count && n < DEBRIS_BATCH_SIZE) {
+        const int id = (*cursor)++;
+        const MapDebrisPlacement *p = &items[id];
+        if (p->scale <= 0.0f) continue;
+        const Vector3 delta = Vector3Subtract(p->position, eye);
+        if (Vector3DotProduct(delta, delta) > distanceSq * 1.00001f) continue;
+        // Mesh and contact extents including 1.18x stretch, projected sun offset
+        // and seat bias. Plane rotation and distance fading cannot grow the sphere.
+        const float radius = 0.20f * p->scale + 0.002f + seismic;
+        if (MapProp_FrustumCullsSphere(frustum, p->position, radius)) continue;
+        ids[n++] = id;
+    }
+    return n;
+}
+
+static void Debris_DrawVisible(const MapDebrisSystem *debris, int type, int vertices,
+                               Vector3 eye, float distanceSq, const MapPropViewFrustum *frustum,
+                               float seismic)
+{
+    const MapDebrisPlacement *items = debris->placements;
+    for (int t = 0; t < type; ++t) items += debris->instanceCounts[t];
+    int ids[DEBRIS_BATCH_SIZE] = {0};
+    int cursor = 0, n;
+    while ((n = Debris_GatherIds(items, debris->instanceCounts[type], &cursor, eye,
+                                 distanceSq, frustum, seismic, ids)) > 0) {
+        SetShaderValueV(s_debrisInstancedShader, s_debrisIdsLoc, ids, SHADER_UNIFORM_IVEC4, (n + 3) / 4);
+        rlDrawVertexArrayInstanced(0, vertices, n);
+    }
 }
 
 void MapProp_DrawDebrisSystem(const MapDebrisSystem *debris, Vector3 cameraPosition)
@@ -304,8 +345,11 @@ void MapProp_DrawDebrisSystem(const MapDebrisSystem *debris, Vector3 cameraPosit
     Shader instShader = Debris_GetInstancedShader();
     if (instShader.id != 0 && instShader.id != rlGetShaderIdDefault() &&
         instShader.locs && instShader.locs[SHADER_LOC_MATRIX_MVP] >= 0 &&
-        s_debrisInstTexLoc >= 0 && s_debrisDrawDistSqLoc >= 0)
+        s_debrisInstTexLoc >= 0 && s_debrisIdsLoc >= 0 && s_debrisDrawDistSqLoc >= 0)
     {
+        MapPropViewFrustum view;
+        const MapPropViewFrustum *frustum = MapProp_BuildViewFrustum(&view) ? &view : NULL;
+        const float seismic = Nature_CasterSeismicAmplitude();
         Nature_BeginWindReceiverShader(instShader);
         // Direct instanced draws bypass DrawMesh's material upload. Instance
         // and vertex colors already contain the full debris tint.
@@ -354,7 +398,7 @@ void MapProp_DrawDebrisSystem(const MapDebrisSystem *debris, Vector3 cameraPosit
             rlActiveTextureSlot(0);
             rlEnableTexture(debris->instanceTextures[t].id);
             if (!rlEnableVertexArray(mesh->vaoId)) continue;
-            rlDrawVertexArrayInstanced(0, mesh->vertexCount, debris->instanceCounts[t]);
+            Debris_DrawVisible(debris, t, mesh->vertexCount, cameraPosition, maxDistSq, frustum, seismic);
             rlDisableVertexArray();
             drawn[t] = true;
         }
@@ -373,7 +417,7 @@ void MapProp_DrawDebrisSystem(const MapDebrisSystem *debris, Vector3 cameraPosit
                 rlActiveTextureSlot(0);
                 rlEnableTexture(debris->instanceTextures[t].id);
                 if (!rlEnableVertexArray(debris->contactQuad.vaoId)) continue;
-                rlDrawVertexArrayInstanced(0,6,debris->instanceCounts[t]);
+                Debris_DrawVisible(debris, t, 6, cameraPosition, contactDistSq, frustum, seismic);
                 rlDisableVertexArray();
             }
             EndBlendMode();

@@ -987,4 +987,5 @@ void rlLoadDrawQuad(void)
     rlvkFlushSet0(cmdBuffer);
     rlvkProfileDraw();
     vk.CmdDraw(cmdBuffer, 4, 1, 0, 0);
+    rlvkPassDraw(4, 2, 1, false);
 }

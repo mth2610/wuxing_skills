@@ -81,6 +81,7 @@ typedef struct
     unsigned int indirectSsbo;
     int gpuBlockCulling;
     bool gpuCullReady;
+    bool profileSampled;
     Vector4 gpuRootMinReach, gpuRootMax;
 } NatureParametricMeadow;
 
@@ -1534,6 +1535,21 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
         const int groupCount = (data->tuftCount + NATURE_GPU_CULL_GROUP_SIZE - 1) / NATURE_GPU_CULL_GROUP_SIZE;
         rlComputeShaderDispatch((unsigned int)groupCount, 1u, 1u);
         rlDisableShader();
+        // First submitted dispatch only. Keep GPU readback out of ordinary timings.
+        if (!data->profileSampled) {
+            data->profileSampled = true;
+            const char *sample = MapProfile_Enabled() ? getenv("WUXING_PROFILE_MAP_INDIRECT") : NULL;
+            if (sample && sample[0] == '1') {
+                unsigned int commands[4 * 5] = {0};
+                rlReadShaderBuffer(data->indirectSsbo, commands, bandCount * 5u * sizeof(unsigned int), 0);
+                for (int band = 0; band < bandCount; ++band) {
+                    if (!data->bandCount[band]) continue;
+                    const unsigned int count = commands[band * 5 + 1];
+                    TraceLog(LOG_INFO, "MAP_INDIRECT snapshot buffer=%u tufts=%d band=%d instances=%u indices=%u",
+                             data->indirectSsbo, data->tuftCount, band, count, commands[band * 5]);
+                }
+            }
+        }
 
         return;
     }

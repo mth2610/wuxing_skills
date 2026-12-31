@@ -11,6 +11,7 @@ uniform mat4 mvp;
 uniform vec3 u_viewPos;
 uniform sampler2D u_debrisInstanceTex;
 uniform float u_debrisDrawDistSq;
+uniform ivec4 u_debrisIds[64];
 uniform int u_contactType;
 uniform vec3 u_lightDir;
 
@@ -23,7 +24,8 @@ flat out int material;
 
 void main()
 {
-    ivec2 address = ivec2((gl_InstanceID & 255)*2, gl_InstanceID >> 8);
+    int id = u_debrisIds[gl_InstanceID >> 2][gl_InstanceID & 3];
+    ivec2 address = ivec2((id & 255)*2, id >> 8);
     vec4 pose = texelFetch(u_debrisInstanceTex, address, 0);
     vec4 data = texelFetch(u_debrisInstanceTex, address + ivec2(1,0), 0);
     vec3 toCam = pose.xyz - u_viewPos;

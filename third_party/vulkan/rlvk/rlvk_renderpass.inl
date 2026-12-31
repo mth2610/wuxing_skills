@@ -1093,15 +1093,34 @@ static void rlvkFlushFrame(void)
 // time. The frame total is inflated (pipeline serialized) — read the ratios, not the sum.
 // Call between passes; an open FBO scope is closed and reopened by rlvkFlushFrame. A mark labelled
 // "frame_end" every 120th hit prints the averaged table and resets it.
-#define RLVK_PASS_MARK_MAX 32
+#define RLVK_PASS_MARK_MAX 64
+typedef struct rlvkPassGeometry
+{
+    u64 draws, indirect, vertices, triangles;
+} rlvkPassGeometry;
+
+static int s_dbgMark = -1;
+static rlvkPassGeometry s_markGeometry;
+
+// Count commands actually emitted. Indexed vertices are submitted references,
+// not unique vertices or VS invocations. Never stall to read indirect buffers.
+static inline void rlvkPassDraw(u32 vertices, u32 triangles, u32 instances, bool indirect)
+{
+    if (s_dbgMark != 1) return;
+    s_markGeometry.draws++;
+    s_markGeometry.indirect += indirect;
+    s_markGeometry.vertices += (u64)vertices * instances;
+    s_markGeometry.triangles += (u64)triangles * instances;
+}
+
 void rlvkPassMark(const char *label)
 {
-    static int s_dbgMark = -1;
     static struct
     {
-        char name[24];
+        char name[48];
         f64 sumMs;
         u32 hits;
+        rlvkPassGeometry geometry;
     } s_marks[RLVK_PASS_MARK_MAX];
     static int s_markCount = 0;
     static u32 s_endHits = 0;
@@ -1129,8 +1148,15 @@ void rlvkPassMark(const char *label)
         {
             s_marks[i].sumMs += now - s_last;
             s_marks[i].hits++;
+            s_marks[i].geometry.draws += s_markGeometry.draws;
+            s_marks[i].geometry.indirect += s_markGeometry.indirect;
+            s_marks[i].geometry.vertices += s_markGeometry.vertices;
+            s_marks[i].geometry.triangles += s_markGeometry.triangles;
         }
     }
+    // The first mark and frame_start establish boundaries. Discard only
+    // out-of-interval geometry there, retaining all measured label totals.
+    s_markGeometry = (rlvkPassGeometry){0};
     if (strcmp(label, "frame_end") == 0 && ++s_endHits >= 120)
     {
         f64 total = 0.0;
@@ -1141,6 +1167,11 @@ void rlvkPassMark(const char *label)
         {
             f64 ms = s_marks[i].sumMs / (s_marks[i].hits ? s_marks[i].hits : 1);
             TRACELOG(RL_LOG_WARNING, "VKPASS %-16s %7.3f ms %5.1f%%", s_marks[i].name, ms, total > 0.0 ? 100.0 * ms / total : 0.0);
+            TRACELOG(RL_LOG_WARNING, "VKGEOM %s hits=%u draws=%llu indirect=%llu vertices=%llu triangles=%llu",
+                     s_marks[i].name, s_marks[i].hits, (unsigned long long)s_marks[i].geometry.draws,
+                     (unsigned long long)s_marks[i].geometry.indirect, (unsigned long long)s_marks[i].geometry.vertices,
+                     (unsigned long long)s_marks[i].geometry.triangles);
+            s_marks[i].geometry = (rlvkPassGeometry){0};
             s_marks[i].sumMs = 0.0;
             s_marks[i].hits = 0;
         }

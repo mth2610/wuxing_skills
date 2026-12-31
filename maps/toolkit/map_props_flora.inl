@@ -1379,21 +1379,25 @@ void MapProp_DrawFloraSystemWithSkipMask(MapFloraSystem *flora, unsigned int ski
             MapProp_DrawMeadow(&flora->pampasMeadow, (Vector3){0}, flora->time,
                                flora->windDirection, 0.088f);
     }
+    MapProfile_Mark("map_meadow");
     if (flora->coLauCount > 0 && flora->coLauField.ready)
     {
         MapProp_DrawCoLauField(&flora->coLauField, (Vector3){0}, flora->time,
                                flora->windDirection, flora->windStrength);
     }
+    MapProfile_Mark("map_reeds");
     if (flora->flowerClusterCount > 0 && flora->flowerFields)
     {
         MapProp_DrawFlowerFieldBatch(flora->flowerFields, flora->flowerClusterCount,
                                      (Vector3){0}, flora->time, flora->windDirection, 0.075f);
     }
+    MapProfile_Mark("map_flowers");
     if (flora->shrubs.ready)
     {
         MapProp_DrawShrubSystem(&flora->shrubs, (Vector3){0}, flora->time,
                                 flora->windDirection, flora->windStrength);
     }
+    MapProfile_Mark("map_shrubs");
 }
 
 void MapProp_DrawFloraSystem(MapFloraSystem *flora)

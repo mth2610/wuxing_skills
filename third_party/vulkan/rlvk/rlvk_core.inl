@@ -721,9 +721,16 @@ void rlDrawRenderBatch(rlRenderBatch *batch)
                     }
                     rlvkProfileDraw();
                     if ((drawCall->mode == RL_LINES) || (drawCall->mode == RL_TRIANGLES))
+                    {
                         vk.CmdDraw(cmdBuffer, drawCall->vertexCount, 1, vertexOffset, 0);
+                        rlvkPassDraw(drawCall->vertexCount, drawCall->mode == RL_LINES ? 0 : drawCall->vertexCount / 3, 1, false);
+                    }
                     else // RL_QUADS -> 2 triangles per quad via the index buffer
-                        vk.CmdDrawIndexed(cmdBuffer, drawCall->vertexCount / 4 * 6, 1, vertexOffset / 4 * 6, 0, 0);
+                    {
+                        u32 indices = drawCall->vertexCount / 4 * 6;
+                        vk.CmdDrawIndexed(cmdBuffer, indices, 1, vertexOffset / 4 * 6, 0, 0);
+                        rlvkPassDraw(indices, indices / 3, 1, false);
+                    }
                     if (dbgDrawSite)
                     {
                         fprintf(stderr, "[DRAW] post\n");

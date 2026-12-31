@@ -12,6 +12,9 @@ placement = source[source.index("static float Debris_Random"):source.index("MapD
 creation = source[source.index("MapDebrisSystem MapProp_CreateDebrisSystemEx"):source.index("    Shader shader = Nature_GetShader")]
 wake = source[source.index("static void Debris_Wake"):source.index("#endif",source.index("static void Debris_Wake"))]
 
+gather = source[source.index("enum { DEBRIS_BATCH_SIZE"):source.index("static void Debris_DrawVisible")]
+assert "ivec4 u_debrisIds[64]" in (TOOLKIT / "shaders/debris_instanced.vs").read_text()
+
 stubs = r"""
 #include "raylib.h"
 #include <assert.h>
@@ -26,6 +29,10 @@ stubs = r"""
 #define MemAlloc malloc
 #define MemFree free
 #define MAP_SKIP_DEBRIS 4
+typedef int MapPropViewFrustum;
+static bool MapProp_FrustumCullsSphere(const MapPropViewFrustum *f, Vector3 p, float radius) {
+    return f && p.x < -radius;
+}
 typedef int Model;
 typedef int MapGroundSurface;
 typedef struct { int vertexCount, written, vertices; Vector3 p[600],normal[600]; } Mesh;
@@ -69,6 +76,7 @@ static void checkMesh(Mesh m) {
     assert(m.written==m.vertexCount && m.vertexCount%3==0);
     float low=10, high=-10;
     for(int i=0;i<m.vertexCount;i++) {
+        assert(Vector3DotProduct(m.p[i],m.p[i])*1.18f*1.18f <= 0.20f*0.20f);
         assert(fabsf(Vector3DotProduct(m.normal[i],m.normal[i])-1)<1e-4f);
         low=fminf(low,m.p[i].y); high=fmaxf(high,m.p[i].y);
         if (i%3==2) {
@@ -81,6 +89,28 @@ static void checkMesh(Mesh m) {
     assert(low<=0.0011f && high>0.005f);
 }
 int main(void) {
+    MapPropViewFrustum view=1;
+    MapDebrisPlacement items[520]={0};
+    int cursor=0, ids[DEBRIS_BATCH_SIZE];
+    assert(DEBRIS_BATCH_SIZE==256);
+    for (int i=0; i<520; ++i) items[i].scale=1;
+    items[0].scale=0;
+    items[1].position.x=-0.19f;
+    items[2].position.x=-0.30f;
+    items[3].position.x=22.0f;
+    items[4].position.x=22.1f;
+    items[5].position.y=81.0f;
+    assert(Debris_GatherIds(items,520,&cursor,(Vector3){0},484,&view,0,ids)==256);
+    assert(ids[0]==1 && ids[1]==3 && ids[2]==6 && ids[255]==259);
+    assert(Debris_GatherIds(items,520,&cursor,(Vector3){0},484,&view,0,ids)==256);
+    assert(ids[0]==260 && ids[255]==515);
+    assert(Debris_GatherIds(items,520,&cursor,(Vector3){0},484,&view,0,ids)==4);
+    assert(ids[0]==516 && ids[3]==519);
+    assert(!Debris_GatherIds(items,520,&cursor,(Vector3){0},484,&view,0,ids));
+    cursor=0;
+    assert(Debris_GatherIds(items,6,&cursor,(Vector3){0},75*75,&view,0.2f,ids)==4);
+    cursor=0;
+    assert(Debris_GatherIds(items,6,&cursor,(Vector3){0},75*75,NULL,0,ids)==4);
     checkMesh(Debris_BuildLeafMesh());
     checkMesh(Debris_BuildTwigMesh());
     checkMesh(Debris_BuildDomeMesh(MAP_DEBRIS_PEBBLE));
@@ -131,7 +161,7 @@ int main(void) {
 """
 
 def test_debris():
-    program = stubs + types + placement + creation + "    return debris;\n}\n" + wake + checks
+    program = stubs + types + placement + creation + "    return debris;\n}\n" + wake + gather + checks
     with tempfile.TemporaryDirectory(prefix="debris-test-") as tmp:
         exe = Path(tmp) / "test"
         subprocess.run(["cc", "-std=c99", "-Icore/tests/stubs", "-I.", "-x", "c", "-",

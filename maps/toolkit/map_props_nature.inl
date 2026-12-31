@@ -3271,9 +3271,12 @@ bool MapProp_HasDynamicVelocityDraws(void)
 
 void MapProp_DrawDynamicVelocityPass(Matrix currViewProjNoJitter, Matrix prevViewProjNoJitter)
 {
+    MapProfile_Mark("map_pre_velocity");
     for (int i = 0; i < s_velMeadowCount; ++i)
         NatureParametric_DrawVelocity(&s_velMeadowQueue[i], currViewProjNoJitter, prevViewProjNoJitter);
+    MapProfile_Mark("map_vel_meadow");
     for (int i = 0; i < s_velCoLauCount; ++i)
         CoLau_DrawVelocity(&s_velCoLauQueue[i], currViewProjNoJitter, prevViewProjNoJitter);
     Tree_DrawDynamicVelocityPass(currViewProjNoJitter, prevViewProjNoJitter);
+    MapProfile_Mark("map_vel_other");
 }

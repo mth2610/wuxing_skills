@@ -8,6 +8,12 @@ if [[ ! -x "$BIN" ]]; then
     exit 1
 fi
 
+# WUXING_PROFILE_MAP=1 splits geometry and timing by group. Leave a full
+# second 120-frame window after shader compilation and optional ID readback.
+if [[ "${WUXING_PROFILE_MAP:-0}" == "1" ]]; then
+    export RLVK_PASS_MARK=1
+    WUXING_PROFILE_WARMUP="${WUXING_PROFILE_WARMUP:-245}"
+fi
 WARMUP="${WUXING_PROFILE_WARMUP:-105}"
 START_FRAME="${WUXING_PROFILE_START_FRAME:-65}"
 OUT_DIR="${1:-/tmp/song_quao_profile}"
@@ -69,5 +75,9 @@ if (( ${#logs[@]} == 0 )); then
     printf 'No matching Sông Quao views for %s\n' "$filter" >&2
     exit 1
 fi
-python3 scripts/summarize_frame_profile.py --metric delivered "${logs[@]}"
+if [[ "${WUXING_PROFILE_MAP:-0}" == "1" ]]; then
+    python3 scripts/summarize_map_passes.py "${logs[@]}"
+else
+    python3 scripts/summarize_frame_profile.py --metric delivered "${logs[@]}"
+fi
 printf 'Logs and frame captures at %s\n' "$OUT_DIR"
