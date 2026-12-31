@@ -117,6 +117,7 @@ typedef struct
 {
     unsigned int program, bounds, ids, commands;
     Vector4 patchMin, patchMax;
+    const Vector4 *roots;
 } Culling;
 
 static void SetUniform(Culling cull, const char *name, const void *values, int type, int count)
@@ -126,6 +127,7 @@ static void SetUniform(Culling cull, const char *name, const void *values, int t
     rlSetUniform(location, values, type, count);
 }
 
+static float maxWarpError, maxHabitatError;
 static void Dispatch(Culling cull, int count, int useBlocks, Vector3 camera, Vector3 offset,
                      Vector4 bands, float drawDistance, float margin, float yaw, float fullCurveDistance,
                      unsigned char *result)
@@ -144,7 +146,7 @@ static void Dispatch(Culling cull, int count, int useBlocks, Vector3 camera, Vec
     };
     const unsigned int initial[20] = {42, 0, 0, 0, 0, 24, 0, 0, 0, 0, 9, 0, 0, 0, 0, 63, 0, 0, 0, 0};
     unsigned int commands[20];
-    static unsigned int ids[MAX_TUFTS * 4 + 1];
+    static unsigned int ids[MAX_TUFTS * 6 + 1];
     memset(ids, 0xff, sizeof(ids));
     rlUpdateShaderBuffer(cull.ids, ids, sizeof(ids), 0);
     rlUpdateShaderBuffer(cull.commands, initial, sizeof(initial), 0);
@@ -177,17 +179,30 @@ static void Dispatch(Culling cull, int count, int useBlocks, Vector3 camera, Vec
         assert(bandCount <= (unsigned int)count);
         assert(!bandCount || (mask & (1u << lod)));
         commands[lod * 5 + 1] = 0;
-        const unsigned int *band = ids + lod * stride;
+        const unsigned int *band = ids + (2 + lod) * stride;
         for (unsigned int i = 0; i < bandCount; i++)
         {
             assert(band[i] < (unsigned int)count);
             assert(result[band[i]] == 255);
             result[band[i]] = (unsigned char)lod;
+            const Vector4 t = cull.roots[band[i]];
+            const float x = t.x + offset.x, z = t.z + offset.z;
+            const float warp = sinf(x*.085f + z*.062f)*.55f + cosf(z*.125f - x*.071f + 1.4f)*.45f;
+            const float habitat = .5f + .25f*sinf(.085f*x + .055f*z)
+                + .175f*sinf(-.065f*x + .12f*z + 1.8f) + .075f*sinf(.18f*x - .14f*z + .6f);
+            float fields[2];
+            memcpy(fields, ids + 2*band[i], sizeof(fields));
+            assert(isfinite(fields[0]) && isfinite(fields[1]));
+            maxWarpError = fmaxf(maxWarpError, fabsf(fields[0] - (1.0f + warp*.14f)));
+            maxHabitatError = fmaxf(maxHabitatError, fabsf(fields[1] - habitat));
         }
         for (unsigned int i = bandCount; i < stride; i++)
             assert(band[i] == UINT32_MAX);
     }
-    assert(ids[MAX_TUFTS * 4] == UINT32_MAX);
+    for (int id = 0; id < MAX_TUFTS; ++id)
+        if (id >= count || result[id] == 255)
+            assert(ids[2*id] == UINT32_MAX && ids[2*id+1] == UINT32_MAX);
+    assert(ids[MAX_TUFTS * 6] == UINT32_MAX);
     assert(memcmp(commands, initial, sizeof(initial)) == 0);
 }
 
@@ -211,11 +226,12 @@ int main(int argc, char **argv)
     free(shaderSource);
 
     static Vector4 bounds[MAX_TUFTS + 2 * GROUPS];
+    cull.roots = bounds;
     static MapMeadowPlacement placements[MAX_TUFTS];
     static int order[MAX_TUFTS];
     static unsigned char flat[MAX_TUFTS], hierarchical[MAX_TUFTS], split[MAX_TUFTS], splitFlat[MAX_TUFTS];
     cull.bounds = rlLoadShaderBuffer(sizeof(bounds), NULL, RL_DYNAMIC_COPY);
-    cull.ids = rlLoadShaderBuffer((MAX_TUFTS * 4 + 1) * sizeof(unsigned int), NULL, RL_DYNAMIC_COPY);
+    cull.ids = rlLoadShaderBuffer((MAX_TUFTS * 6 + 1) * sizeof(unsigned int), NULL, RL_DYNAMIC_COPY);
     cull.commands = rlLoadShaderBuffer(20 * sizeof(unsigned int), NULL, RL_DYNAMIC_COPY);
     assert(cull.bounds && cull.ids && cull.commands);
 
@@ -299,6 +315,10 @@ int main(int argc, char **argv)
         assert(flat[i] == 0);
         assert(hierarchical[i] == (i < GROUP ? 255 : 0));
     }
+    fprintf(stderr, "Max errors warp=%g habitat=%g\n", maxWarpError, maxHabitatError);
+    // Shader sine/cosine differ from libm. Bound the stored values to
+    // 15 fractional bits, and keep the ID and command checks exact.
+    assert(maxWarpError < 1e-5f && maxHabitatError < 1.0f/32768.0f);
     assert(reduced > 0);
     printf("PASS: %d near roots moved to the reduced curve mesh without changing visibility\n", reduced);
     printf("PASS: %d Vulkan flat/block pairs, selector verified, exact tuft sets [LOD0=%u LOD1=%u LOD2=%u culled=%u]\n",

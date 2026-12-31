@@ -18,6 +18,7 @@ Documents the **Post-Processing** module (`post_process/post_fx.h` and `post_pro
 | `PostFX_SetMapProfile(profile)` / `PostFX_ClearMapProfile()` | `post_process/post_fx.h` | Activates or clears a map-scoped post-processing profile without mutating global `PostFXConfig`. Clearing the profile also invalidates temporal AA history. |
 | `TAA_NextFrame(camera, width, height)` | `post_process/taa.h` | Configures full-motion TAA (4-sample zero-mean RGSS 2×2 jitter, camera-cut detection, stationary fast-path, depth request) before scene rendering. |
 | `TAA_Resolve(currHdr)` | `post_process/taa.h` | Accumulates HDR color (exact-texel native sampling, pixel-own `ndc.z=0` camera reprojection, 5-tap Catmull-Rom motion fetch, subpixel-resample blur compensation, clip-distance anti-ghosting, depth-interval disocclusion, 3×3 YCoCg clip). Returns source when inactive/unready. |
+| `SceneTargets_BeginVelocityPass()` / `SceneTargets_EndVelocityPass()` | `post_process/scene_targets.h` | Draw against read-only scene depth. Write UV velocity to output 0 and flags (green = reactivity) to output 1. The separate geometry prepass keeps its normal, velocity and flags outputs at 0, 1 and 2. |
 | `SMAA_Init` / `SMAA_Resize` / `SMAA_Resolve` / `SMAA_Shutdown` | `post_process/smaa.h` | Analytical 3-pass SMAA 1x (color+luma local-contrast edge detection, exact Jimenez trapezoid area search with 90° corner preservation, directional neighborhood blending) with zero external LUTs and bit-exact interior texture preservation. |
 | `PostFX_SetSMAAEnabled(enabled)` / `PostFX_IsSMAAEnabled()` | `post_process/post_fx.h` | Toggles SMAA 1x morphological AA (env override `WUXING_SMAA=0|1`). |
 | `PostFX_RadialBurst(pos, str, dur)` | `post_process/post_fx.h` | Triggers a transient screen-space burst/shockwave centered at a 3D world position. |
@@ -190,6 +191,7 @@ step. Both were observed in play.
 
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-31 | Codex | Velocity pass attachment contract | scene_targets.h | Ground-truth |
 | 2026-12-24 | Codex | Map AO radius, native depth request and gamut compression | post_fx.h, post_fx.c, gtao.c, scene_targets.c, shaders/gtao.fs, shaders/post_process.fs | Ground-truth |
 | 2026-12-12 | Codex | Profile occlusion, depth resolution and HDR response | post_fx.c, gtao.c, gtao.h, exposure.fs, post_process.fs | Ground-truth |
 | 2026-12-12 | Codex | Optional highlight protection | post_fx.h, scene_targets.c | Ground-truth |

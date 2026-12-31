@@ -33,6 +33,29 @@ const int BLOCK_REJECT = -3;
 const int BLOCK_PARTIAL = -2;
 const int BLOCK_INSIDE = -1;
 
+// One writer per visible atlas ID. Cache only world-space terms: the list
+// can survive small camera movements, but the vertex distance must stay live.
+const uint TUFT_WORDS = 2u;
+float TuftDistanceScale(vec2 p)
+{
+    float warp = sin(p.x * 0.085 + p.y * 0.062) * 0.55 +
+                 cos(p.y * 0.125 - p.x * 0.071 + 1.4) * 0.45;
+    return 1.0 + warp * 0.14;
+}
+
+void EmitTuft(uint id, uint lod, uint slot, vec2 root, float scale)
+{
+    vec2 p = root + u_worldOffset.xz;
+    if (scale == 0.0) scale = TuftDistanceScale(p);
+    // MeadowHabitat in meadow_palette.glsl, also checked by the GPU fixture.
+    float w1 = sin(dot(p, vec2(0.085, 0.055))) * 0.5 + 0.5;
+    float w2 = sin(dot(p, vec2(-0.065, 0.12)) + 1.8) * 0.5 + 0.5;
+    float w3 = sin(dot(p, vec2(0.18, -0.14)) + 0.6) * 0.5 + 0.5;
+    b_visibleIds[TUFT_WORDS * id] = floatBitsToUint(scale);
+    b_visibleIds[TUFT_WORDS * id + 1u] = floatBitsToUint(w1 * 0.50 + w2 * 0.35 + w3 * 0.15);
+    b_visibleIds[(TUFT_WORDS + lod) * u_bandStride + slot] = id;
+}
+
 // Deterministic rank: preserve the legacy hash and IGN distribution.
 float TuftRank(vec2 root)
 {
@@ -104,7 +127,7 @@ int ClassifyBlock()
     return BLOCK_INSIDE;
 }
 
-int ClassifyTuft(vec4 t, bool testFrustum)
+int ClassifyTuft(vec4 t, bool testFrustum, inout float scale)
 {
     vec3 d = t.xyz - u_lodCam;
     vec3 hd = vec3(d.x, d.y * 0.35, d.z);
@@ -125,10 +148,8 @@ int ClassifyTuft(vec4 t, bool testFrustum)
     if (!hasFade && !hasLod) return 0;
 
     // Keep the original floating-point distance expression (and world-space warp).
-    vec2 wp = t.xz + u_worldOffset.xz;
-    float macroNoise = sin(wp.x * 0.085 + wp.y * 0.062) * 0.55 +
-                       cos(wp.y * 0.125 - wp.x * 0.071 + 1.4) * 0.45;
-    float dist = max(0.0, sqrt(rawDistSq) * (1.0 + macroNoise * 0.14));
+    scale = TuftDistanceScale(t.xz + u_worldOffset.xz);
+    float dist = max(0.0, sqrt(rawDistSq) * scale);
     float distSq = dist * dist;
     if (hasFade && distSq > u_drawDistSq) return -1;
 
@@ -184,15 +205,17 @@ void main()
         if (lid == 0u) s_lodBase[0] = atomicAdd(b_cmds[uint(blockLod) * 5u + 1u], liveCount);
         barrier();
         if (lid < liveCount)
-            b_visibleIds[uint(blockLod) * u_bandStride + s_lodBase[0] + lid] = id;
+            EmitTuft(id, uint(blockLod), s_lodBase[0] + lid, b_tufts[id].xz, 0.0);
         return;
     }
 
     int lod = -1;
+    float scale = 0.0;
+    vec4 tuft;
     uint localSlot = 0u;
     if (lid < liveCount) {
-        vec4 tuft = b_tufts[id];
-        lod = blockLod == 0 ? 0 : ClassifyTuft(tuft, blockLod == BLOCK_PARTIAL);
+        tuft = b_tufts[id];
+        lod = blockLod == 0 ? 0 : ClassifyTuft(tuft, blockLod == BLOCK_PARTIAL, scale);
         // Only subdivide the existing near set. A stable threshold per root
         // spreads the change in curvature without thinning or blending blades.
         if (lod == 0 && splitNear) {
@@ -212,6 +235,6 @@ void main()
     barrier();
 
     if (lod >= 0) {
-        b_visibleIds[uint(lod) * u_bandStride + s_lodBase[lod] + localSlot] = id;
+        EmitTuft(id, uint(lod), s_lodBase[lod] + localSlot, tuft.xz, scale);
     }
 }

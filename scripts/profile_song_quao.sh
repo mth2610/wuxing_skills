@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Usage: bash scripts/profile_song_quao.sh OUT [center grazing ...]
 BIN="./build/wuxing"
 if [[ ! -x "$BIN" ]]; then
     printf 'Binary not found at %s. Please build first.\n' "$BIN" >&2
@@ -11,6 +12,15 @@ WARMUP="${WUXING_PROFILE_WARMUP:-105}"
 START_FRAME="${WUXING_PROFILE_START_FRAME:-65}"
 OUT_DIR="${1:-/tmp/song_quao_profile}"
 mkdir -p "$OUT_DIR"
+shift || true
+filter="$*"
+# The backend checks presence, so even RLVK_PASS_MARK=0 drains every pass.
+if [[ "${RLVK_PASS_MARK:-0}" == "0" ]]; then
+    unset RLVK_PASS_MARK
+else
+    printf 'Serialized pass diagnostics enabled. Exclude this run from FPS comparisons.\n' >&2
+    if (( WARMUP < 121 )); then WARMUP=121; fi
+fi
 
 export WUXING_TUNING="${WUXING_TUNING:-none}"
 export WUXING_GFX_QUALITY="${WUXING_GFX_QUALITY:-3}"
@@ -25,6 +35,7 @@ export WUXING_VEGETATION_SHADOW_TRACE="${WUXING_VEGETATION_SHADOW_TRACE:-1}"
 logs=()
 measure_pass() {
     local label=$1 skip=$2 origin=$3 eye=$4
+    if [[ -n "$filter" && " $filter " != *" $label "* ]]; then return; fi
     local log="$OUT_DIR/$label.log"
     if ! env WUXING_MAP=song_quao WUXING_SONGQUAO_SKIP="$skip" "$BIN" \
         --benchmark-visible --profile-start-frame "$START_FRAME" --warmup "$WARMUP" \
@@ -54,5 +65,9 @@ measure_pass flowers "" "101.12,3.4,171" "104,6.8,177"
 measure_pass shore "" "139.4,2.65,171.7" "137,5,176"
 measure_pass panorama "" "94,5.35,150" "20,78,30"
 
-python3 scripts/summarize_frame_profile.py "${logs[@]}"
+if (( ${#logs[@]} == 0 )); then
+    printf 'No matching Sông Quao views for %s\n' "$filter" >&2
+    exit 1
+fi
+python3 scripts/summarize_frame_profile.py --metric delivered "${logs[@]}"
 printf 'Logs and frame captures at %s\n' "$OUT_DIR"

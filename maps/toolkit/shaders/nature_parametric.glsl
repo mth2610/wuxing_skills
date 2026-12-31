@@ -23,6 +23,8 @@ layout(std430, binding = 0) readonly buffer VisibleTuftSsbo {
     uint b_visibleTuftIds[];
 };
 uniform int u_gpuIndirect;
+// World-space distance multiplier and habitat, keyed by atlas ID.
+vec2 s_tuftFields = vec2(0.0);
 #endif
 #endif
 
@@ -44,6 +46,8 @@ int NatureTuftId()
 #ifdef NATURE_GPU_INDIRECT_CAPABLE
     if (u_gpuIndirect != 0) {
         s_cachedTuftId = int(b_visibleTuftIds[u_visibleTuftOffset + gl_InstanceID]);
+        int base = 2 * s_cachedTuftId;
+        s_tuftFields = uintBitsToFloat(uvec2(b_visibleTuftIds[base], b_visibleTuftIds[base + 1]));
         return s_cachedTuftId;
     }
 #endif
@@ -94,6 +98,9 @@ float NatureHybridDist(vec3 worldRoot, vec3 camPos)
     vec3 diff = worldRoot - camPos;
     vec3 hd = vec3(diff.x, diff.y * 0.35, diff.z);
     float rawDist = sqrt(dot(hd, hd));
+#ifdef NATURE_GPU_INDIRECT_CAPABLE
+    if (u_gpuIndirect != 0) return rawDist * s_tuftFields.x;
+#endif
     // Match meadow_cull.comp rather than shifting the cosine phase.
     float macroNoise = sin(worldRoot.x * 0.085 + worldRoot.z * 0.062) * 0.55 +
                        cos(worldRoot.z * 0.125 - worldRoot.x * 0.071 + 1.4) * 0.45;
@@ -477,7 +484,13 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     // so LOD2 -> terrain handoff is seamless with zero dark isolated speckles at the meadow rim.
     if (green && !isReed) {
         vec2 habitatXZ = (clump.xyz + u_worldOffset).xz;
-        vec3 groundCanopyMatch = clamp(MeadowCanopyColor(MeadowHabitat(habitatXZ)) * 1.18, 0.0, 1.0);
+        float habitat;
+#ifdef NATURE_GPU_INDIRECT_CAPABLE
+        if (u_gpuIndirect != 0) habitat = s_tuftFields.y;
+        else
+#endif
+            habitat = MeadowHabitat(habitatXZ);
+        vec3 groundCanopyMatch = clamp(MeadowCanopyColor(habitat) * 1.18, 0.0, 1.0);
         float groundMatchW = clamp(midCohesion * 0.22 + smoothstep(0.08, 0.85, fadeProgress) * 0.78, 0.0, 0.92);
         smoothCol = mix(smoothCol, groundCanopyMatch, groundMatchW);
     }

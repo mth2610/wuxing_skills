@@ -294,6 +294,9 @@ void SceneTargets_UnbindSoftParticleDepth(int textureSlot);
 bool      SceneTargets_HasGBuffer(void);
 bool      SceneTargets_BeginPrePass(Camera3D camera);
 void      SceneTargets_EndPrePass(void);
+// After SceneTargets_End(), draw against shared scene depth without writing it.
+// This pass writes UV velocity at location 0 and flags (green = reactivity) at 1.
+// The geometry prepass above keeps its separate normal/velocity/flags layout.
 bool      SceneTargets_BeginVelocityPass(void);
 void      SceneTargets_EndVelocityPass(void);
 bool      SceneTargets_PrePassPopulatedThisFrame(void);

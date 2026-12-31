@@ -907,6 +907,10 @@ int main(int argc, char **argv) {
   setenv("TMPDIR", "/data/data/com.mth2610.wuxing/cache", 1);
 #endif
   InitWindow(screenWidth, screenHeight, "Avatar: True 3D Element Testbed");
+  if (!IsWindowReady()) {
+      fprintf(stderr, "Window initialization failed. Cannot initialize the renderer.\n");
+      return 1;
+  }
   if (!headlessMode) {
       BeginDrawing();
       ClearBackground((Color){10, 12, 18, 255});
@@ -3357,7 +3361,8 @@ int main(int argc, char **argv) {
     SceneTargets_SnapshotDepth(); // soft particles: snapshot this frame's depth for next frame's sampling
     {
         const GfxDebugView dbgView = GfxDebug_Get()->view;
-        const bool runDynVel = TAA_IsEnabled() || dbgView == GFX_DEBUG_VELOCITY || dbgView == GFX_DEBUG_REPROJ_HISTORY;
+        const bool inspectVelocity = dbgView == GFX_DEBUG_VELOCITY || dbgView == GFX_DEBUG_REPROJ_HISTORY;
+        const bool runDynVel = inspectVelocity || (TAA_IsEnabled() && MapProp_HasDynamicVelocityDraws());
         Matrix currVP, prevVP;
         if (runDynVel && SceneTargets_GetCameraMatrices(&currVP, &prevVP) && SceneTargets_BeginVelocityPass()) {
 #if defined(GRAPHICS_API_VULKAN) || defined(WUXING_USE_VULKAN)

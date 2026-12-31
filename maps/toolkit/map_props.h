@@ -2442,6 +2442,7 @@ void MapMist_Unload(MapMistSystem *sys);
 
 // Dynamic vegetation TAA motion-vector pass (recorded automatically during visible draws)
 void MapProp_BeginVelocityFrame(void);
+bool MapProp_HasDynamicVelocityDraws(void);
 void MapProp_DrawDynamicVelocityPass(Matrix currViewProjNoJitter, Matrix prevViewProjNoJitter);
 
 #endif // MAP_PROPS_H

@@ -17,6 +17,8 @@
 #define NATURE_VISIBLE_ID_ROW_TEXELS 256
 // Keep in sync with meadow_cull.comp's local_size_x.
 #define NATURE_GPU_CULL_GROUP_SIZE 64
+// Two float lanes per atlas ID precede the compact ID lists in meadow_cull.comp.
+#define NATURE_GPU_TUFT_WORDS 2
 // Smooth 7cm camera movement threshold prevents visible 15cm LOD popping steps while walking
 #define NATURE_CAMERA_EPSILON_SQ 0.0049f
 #define NATURE_CAMERA_FORWARD_COS_EPSILON 0.99985f
@@ -1112,7 +1114,8 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
                         style.growthForm == MAP_MEADOW_GROWTH_GRASS && style.fullCurveDistance > 0.0f &&
                         isfinite(style.fullCurveDistance);
                     const unsigned int bands = splitCurves ? 4u : 3u;
-                    data->visibleIdsSsbo = rlLoadShaderBuffer((unsigned int)((size_t)count * bands * sizeof(unsigned int)), NULL, RL_DYNAMIC_COPY);
+                    const size_t words = (size_t)count * (NATURE_GPU_TUFT_WORDS + bands);
+                    data->visibleIdsSsbo = rlLoadShaderBuffer((unsigned int)(words * sizeof(unsigned int)), NULL, RL_DYNAMIC_COPY);
                     data->indirectSsbo = rlLoadShaderBuffer(5u * bands * sizeof(unsigned int), NULL, RL_DYNAMIC_COPY);
                     data->gpuCullReady = (data->tuftBoundsSsbo != 0 && data->visibleIdsSsbo != 0 && data->indirectSsbo != 0);
                 }
@@ -1466,7 +1469,7 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
         {
             const int mesh = band == NATURE_CURVE_BAND ? NATURE_CURVE_TEMPLATE : band;
             initCmds[band * 5] = (unsigned int)data->templates[mesh].indexCount;
-            data->bandBase[band] = band * data->tuftCount;
+            data->bandBase[band] = (NATURE_GPU_TUFT_WORDS + band) * data->tuftCount;
         }
         const unsigned int outputs[] = {data->indirectSsbo, data->visibleIdsSsbo};
         rlvkShaderBuffersPrepareWrite(outputs, sizeof(outputs) / sizeof(outputs[0]));

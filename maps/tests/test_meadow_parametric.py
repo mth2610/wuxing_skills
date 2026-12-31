@@ -138,7 +138,7 @@ Texture2D LoadTextureFromImage(Image image) {
     for(int texel=0;texel<image.width*image.height;texel+=5)
         if(pixels[texel*4+3]>0) descriptors++;
     // Every source root is retained, including minX=.01 rounding-sensitive root.
-    assert(descriptors==expectedTufts*5 || descriptors==expectedTufts*12);
+    assert(descriptors==expectedTufts*5 || descriptors==expectedTufts*13);
     liveTextures++;
     return (Texture2D){.id=(unsigned int)liveTextures,.width=image.width,.height=image.height};
 }
@@ -228,8 +228,8 @@ int main(void) {
 
     // Execute production GLSL canonical reconstruction against independent
     // CPU-authoring LOD descriptors, preserving far and shadow silhouettes.
-    const int parityBlades[4]={5,3,2,2};
-    const float parityWidths[4]={1,powf(5.f/3,.35f)*1.06f,powf(2.5f,.35f)*1.12f,powf(2.5f,.35f)*1.06f};
+    const int parityBlades[4]={5,3,2,3};
+    const float parityWidths[4]={1,powf(5.f/3,.52f)*1.14f,powf(2.5f,.52f)*1.24f,powf(5.f/3,.52f)*1.14f};
     for(int form=0;form<2;form++) for(int sample=0;sample<64;sample++) for(int lod=0;lod<4;lod++) for(int blade=0;blade<parityBlades[lod];blade++) {
         style.growthForm=form ? MAP_MEADOW_GROWTH_GRASS : MAP_MEADOW_GROWTH_AUTO;
         style.botanicalVariation=(float)(sample%3)*0.5f;
@@ -404,8 +404,8 @@ int main(void) {
     assert(NatureParametric_Create(&meadow,roots,3,style));
     data=meadow.parametric;
     assert(!data->canonical && liveTextures==2);
-    const int lodBlades[4]={5,3,2,2},lodSegments[4]={3,3,1,1};
-    const float lodWidths[4]={1,powf(5.f/3,.48f),powf(2.5f,.56f)*1.18f,powf(2.5f,.54f)*1.25f};
+    const int lodBlades[4]={5,3,2,3},lodSegments[4]={3,2,1,2};
+    const float lodWidths[4]={1,powf(5.f/3,.48f),powf(2.5f,.56f)*1.18f,powf(5.f/3,.54f)*1.25f};
     for(int lod=0;lod<4;lod++) for(int c=0;c<meadow.chunkCount;c++) for(int b=0;b<lodBlades[lod];b++) {
         NatureBladeDescriptor desc=Nature_DescribeMeadowBlade(&roots[c],c,b,style,lodBlades[lod],lodSegments[lod],lodWidths[lod]);
         assert(desc.isReed==(roots[c].height>0.95f));
@@ -468,7 +468,8 @@ def main():
     for name in ("NatureBladeDescriptor", "NatureClumpContext", "NatureFrustumCache"):
         source += "\n" + typedef(nature, name)
     source += "\nstatic NatureFrustumCache s_natureFrustumCache;\n"
-    for name in ("Nature_PrepareClumpContext", "Nature_ResolveBladeBounds", "Nature_DescribeMeadowBladeCtx",
+    for name in ("Nature_ResolveGrassTier", "Nature_ResolveTierSpec",
+                 "Nature_PrepareClumpContext", "Nature_ResolveBladeBounds", "Nature_DescribeMeadowBladeCtx",
                  "Nature_DescribeMeadowBlade", "Nature_RefreshFrustumCache", "Nature_IsChunkVisibleFast"):
         source += "\n" + function(nature, name)
     source += "\n" + compact[:compact.index("static Shader s_natureParametricShader")]
@@ -525,6 +526,8 @@ def validate_shaders():
         work = pathlib.Path(directory)
         for version in ("330", "300 es"):
             for name, stage in (("nature_lit_parametric_gl.vs", "vert"),
+                                ("nature_velocity_parametric_gl.vs", "vert"),
+                                ("nature_velocity.fs", "frag"),
                                 ("nature_shadow_parametric.vs", "vert"),
                                 ("nature_shadow.vs", "vert"),
                                 ("nature_opaque.fs", "frag"), ("nature_shadow.fs", "frag")):
@@ -535,9 +538,17 @@ def validate_shaders():
                 shader = work / f"{name}.{stage}"
                 shader.write_text(text)
                 subprocess.run([validator, "-S", stage, str(shader)], check=True)
-            subprocess.run([validator, "-l", str(work / "nature_shadow.vs.vert"),
-                            str(work / "nature_shadow.fs.frag")], check=True)
-    print("PASS: production meadow shaders compile GLSL330 and GLES300, and expanded shadow shaders link")
+            for vertex, fragment in (("nature_shadow", "nature_shadow"),
+                                     ("nature_shadow_parametric", "nature_shadow"),
+                                     ("nature_lit_parametric_gl", "nature_opaque"),
+                                     ("nature_velocity_parametric_gl", "nature_velocity")):
+                subprocess.run([validator, "-l", str(work / f"{vertex}.vs.vert"),
+                                str(work / f"{fragment}.fs.frag")], check=True)
+        for name in ("nature_lit_parametric.vs", "nature_velocity_parametric.vs"):
+            shader = work / f"{name}.vert"
+            shader.write_text(expand(ROOT / "maps/toolkit/shaders" / name))
+            subprocess.run([validator, "-S", "vert", str(shader)], check=True)
+    print("PASS: meadow GLSL330/GLES300 links and GLSL430 indirect vertex shaders")
 
 
 if __name__ == "__main__":

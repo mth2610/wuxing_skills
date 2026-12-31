@@ -3261,12 +3261,6 @@ typedef struct
 
 enum { TREE_VEL_MAX_SYSTEMS = 16 };
 static TreeVelEntry s_velTreeQueue[TREE_VEL_MAX_SYSTEMS];
-static int s_velTreeCount = 0;
-
-static void Tree_BeginVelocityFrame(void)
-{
-    s_velTreeCount = 0;
-}
 
 static Shader Tree_GetVelShader(void)
 {
@@ -3497,6 +3491,7 @@ typedef struct
 {
     Texture2D textures[MAP_TREE_ARCHETYPE_COUNT];
     BoundingBox *blocks[MAP_TREE_ARCHETYPE_COUNT];
+    unsigned char *casterLods[MAP_TREE_ARCHETYPE_COUNT];
     NatureCasterMeshBounds meshBounds[MAP_TREE_ARCHETYPE_COUNT][2];
 } TreeShadowState;
 
@@ -3854,6 +3849,8 @@ MapTreeSystem MapProp_CreateTreeSystem(const MapTreePlacement *placements, int c
                     // Cover per-instance asymmetric elliptical crown flex (1.14x).
                     shadow->meshBounds[a][lod - 1].radiusXZ *= 1.15f;
                 }
+                if (shadow->textures[a].id)
+                    shadow->casterLods[a] = MemAlloc((unsigned int)typeCount);
                 if (shadow->textures[a].id && typeCount >= TREE_SHADOW_BLOCK_SIZE)
                 {
                     const int blocks = 1 + (typeCount - 1) / TREE_SHADOW_BLOCK_SIZE;
@@ -4666,6 +4663,10 @@ void MapProp_DrawTreeSystemShadowCasters(const MapTreeSystem *sys, Shader depthS
                 rlEnableTexture(shadow->textures[a].id);
                 const float flutterPad = (Tree_HasGeometricFoliage(a) ? bladeFlutterPad : 0.28f);
                 const int count = sys->instanceCounts[a];
+                // Both split passes have identical bounds. Only replay this capture's
+                // classifications if bark used the same light-space instance list.
+                unsigned char *lods = shadow->casterLods[a];
+                const bool reuse = !barkPass && useSplitBark && s_treeShadowBarkLocBaseOffset >= 0 && lods;
                 if (pass == (useSplitBark ? 0 : 1))
                     candidates += (unsigned int)count;
                 int first = 0;
@@ -4673,15 +4674,18 @@ void MapProp_DrawTreeSystemShadowCasters(const MapTreeSystem *sys, Shader depthS
                 int step;
                 for (int i = 0; i <= count; i += step)
                 {
-                    const bool skip = i < count && shadow->blocks[a] && i % TREE_SHADOW_BLOCK_SIZE == 0 &&
-                        Tree_CasterBlockCulled(&frustum, shadow->blocks[a][i / TREE_SHADOW_BLOCK_SIZE],
-                                               maxBend, seismicAmplitude, flutterPad);
+                    const bool skip = i < count && (reuse ? lods[i] == 255 :
+                        (shadow->blocks[a] && i % TREE_SHADOW_BLOCK_SIZE == 0 &&
+                         Tree_CasterBlockCulled(&frustum, shadow->blocks[a][i / TREE_SHADOW_BLOCK_SIZE],
+                                                maxBend, seismicAmplitude, flutterPad)));
                     step = skip ? TREE_SHADOW_BLOCK_SIZE : 1;
                     if (skip && pass == (useSplitBark ? 0 : 1))
                         blockRejected += (unsigned int)(count - i < step ? count - i : step);
-                    const int lod = i < count && !skip ? Tree_ClassifyCaster(sys->allTexels[a] + (size_t)i * 8u,
+                    const int lod = i < count && !skip ? (reuse ? lods[i] : Tree_ClassifyCaster(sys->allTexels[a] + (size_t)i * 8u,
                         shadow->meshBounds[a], &frustum, camera.position, lodDistanceSq,
-                        maxBend, seismicAmplitude, flutterPad) : 0;
+                        maxBend, seismicAmplitude, flutterPad)) : 0;
+                    if (barkPass && lods && i < count)
+                        lods[i] = skip ? 255 : (unsigned char)lod;
                     if (lod == runLod)
                         continue;
                     if (runLod != 0)
@@ -4880,6 +4884,8 @@ void MapProp_UnloadTreeSystem(MapTreeSystem *sys)
             UnloadTexture(shadow->textures[a]);
         if (shadow && shadow->blocks[a])
             MemFree(shadow->blocks[a]);
+        if (shadow && shadow->casterLods[a])
+            MemFree(shadow->casterLods[a]);
         if (sys->modelLoaded[a])
         {
             for (int lod = 0; lod < 4; lod++)

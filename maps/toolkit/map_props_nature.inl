@@ -3245,14 +3245,14 @@ static float Nature_ResolveVelPrevTime(const void *key, float currTime)
     return currTime;
 }
 
-static void Tree_BeginVelocityFrame(void);
+static int s_velTreeCount = 0;
 static void Tree_DrawDynamicVelocityPass(Matrix currViewProjNoJitter, Matrix prevViewProjNoJitter);
 
 void MapProp_BeginVelocityFrame(void)
 {
     s_velMeadowCount = 0;
     s_velCoLauCount = 0;
-    Tree_BeginVelocityFrame();
+    s_velTreeCount = 0;
     s_velFrameSerial++;
     if (s_velFrameSerial == 0)
         s_velFrameSerial = 1;
@@ -3263,6 +3263,11 @@ void MapProp_BeginVelocityFrame(void)
 #include "maps/toolkit/map_props_flowers.inl"
 #include "maps/toolkit/map_props_colau.inl"
 #include "maps/toolkit/map_props_water.inl"
+
+bool MapProp_HasDynamicVelocityDraws(void)
+{
+    return s_velMeadowCount > 0 || s_velCoLauCount > 0 || s_velTreeCount > 0;
+}
 
 void MapProp_DrawDynamicVelocityPass(Matrix currViewProjNoJitter, Matrix prevViewProjNoJitter)
 {

@@ -67,20 +67,24 @@ static Matrix s_softReprojection;
 static RenderTexture2D s_sceneSnapshot;
 static bool s_sceneSnapshotRequested = false;
 
-// --- AAA Phase 2: Thin G-Buffer MRT (RT0=Normal+RM RGBA16F, RT1=Velocity R16G16F, RT2=Flags RGBA8) ---
+// The geometry prepass writes normal/velocity/flags. Dynamic motion only needs
+// the last two textures and shares them without touching the normal attachment.
 static unsigned int s_gbufferFbo = 0;
+static unsigned int s_velocityFbo = 0;
 static Texture2D s_gbNormalRM = {0};
 static Texture2D s_gbVelocity = {0};
 static Texture2D s_gbFlags = {0};
-static bool s_gbufferReady = false;
 static bool s_gbufferAllocFailed = false;
+static bool s_velocityAllocFailed = false;
 static bool s_inPrePass = false;
 static bool s_prePassPopulated = false;
+static uint64_t s_prePassFrame = 0;
 static bool s_velocityPopulated = false;
 static Shader s_prePassShader = {0};
 static Shader s_prePassSkinnedShader = {0};
 static Shader s_velClearShader = {0};
 static bool s_prePassShadersTried = false;
+static bool s_velClearShaderTried = false;
 static Matrix s_currViewProjNoJitter;
 static Matrix s_prevViewProjNoJitter;
 static bool s_hasCameraMatrices = false;
@@ -88,15 +92,16 @@ static bool s_hasPrevCameraMatrices = false;
 
 static void SceneTargets_DestroyGBuffer(void)
 {
+  if (s_velocityFbo) rlUnloadFramebuffer(s_velocityFbo);
   if (s_gbufferFbo) rlUnloadFramebuffer(s_gbufferFbo);
   if (s_gbNormalRM.id) rlUnloadTexture(s_gbNormalRM.id);
   if (s_gbVelocity.id) rlUnloadTexture(s_gbVelocity.id);
   if (s_gbFlags.id) rlUnloadTexture(s_gbFlags.id);
-  s_gbufferFbo = 0;
+  s_gbufferFbo = s_velocityFbo = 0;
   s_gbNormalRM = s_gbVelocity = s_gbFlags = (Texture2D){0};
-  s_gbufferReady = false;
-  s_gbufferAllocFailed = false;
+  s_gbufferAllocFailed = s_velocityAllocFailed = false;
   s_prePassPopulated = false;
+  s_prePassFrame = 0;
   s_velocityPopulated = false;
 }
 
@@ -553,7 +558,7 @@ void SceneTargets_Unload(void)
   if (ShaderValid(s_prePassSkinnedShader)) UnloadShader(s_prePassSkinnedShader);
   if (ShaderValid(s_velClearShader)) UnloadShader(s_velClearShader);
   s_prePassShader = s_prePassSkinnedShader = s_velClearShader = (Shader){0};
-  s_prePassShadersTried = false;
+  s_prePassShadersTried = s_velClearShaderTried = false;
   s_hasCameraMatrices = s_hasPrevCameraMatrices = false;
   cameraDepthCopyShader = (Shader){0};
   s_cameraDepthShaderTried = false;
@@ -582,6 +587,10 @@ void SceneTargets_Begin(void)
   s_sceneCameraValid = false;
   s_softReprojectionMode = 0;
   ++s_frameSerial;
+  // An optional geometry prepass precedes Begin. Otherwise, never sample a
+  // previous frame's motion when this frame has no dynamic velocity writers.
+  s_prePassPopulated = s_prePassPopulated && s_prePassFrame == s_frameSerial;
+  s_velocityPopulated = s_prePassPopulated;
 }
 
 void SceneTargets_End(void)
@@ -641,16 +650,18 @@ void SceneTargets_EndWorldRefraction(void)
   rlViewport(0, 0, GetRenderWidth(), GetRenderHeight());
 }
 
-static bool SceneTargets_EnsureGBuffer(void)
+static bool SceneTargets_EnsureGBuffer(bool velocityOnly)
 {
-  if (s_gbufferReady && s_gbufferFbo && s_gbNormalRM.width == s_targetWidth && s_gbNormalRM.height == s_targetHeight)
-    return true;
-  if (s_gbufferAllocFailed || s_sceneSamples > 1 || !TargetValid(renderTex) || !renderTex.depth.id)
+  unsigned int *target = velocityOnly ? &s_velocityFbo : &s_gbufferFbo;
+  bool *allocationFailed = velocityOnly ? &s_velocityAllocFailed : &s_gbufferAllocFailed;
+  if (s_gbVelocity.id && (s_gbVelocity.width != s_targetWidth || s_gbVelocity.height != s_targetHeight))
+    SceneTargets_DestroyGBuffer();
+  if (*target) return true;
+  if (*allocationFailed || s_sceneSamples > 1 || !TargetValid(renderTex) || !renderTex.depth.id)
     return false;
   if (GfxQuality_Get() < GFX_HIGH && !GfxSettings_NeedsGBuffer())
     return false;
 
-  SceneTargets_DestroyGBuffer();
   int w = s_targetWidth, h = s_targetHeight;
   int normFmt = s_hdrActive ? RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16 : RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
 #if defined(GRAPHICS_API_VULKAN)
@@ -661,53 +672,56 @@ static bool SceneTargets_EnsureGBuffer(void)
   int flagFmt = RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
 
   unsigned int fbo = rlLoadFramebuffer();
-  if (!fbo) { s_gbufferAllocFailed = true; return false; }
+  if (!fbo) { *allocationFailed = true; return false; }
 
-  unsigned int tNorm = rlLoadTexture(NULL, w, h, normFmt, 1);
-  unsigned int tVel  = rlLoadTexture(NULL, w, h, velFmt, 1);
-  unsigned int tFlag = rlLoadTexture(NULL, w, h, flagFmt, 1);
-  if (!tNorm || !tVel || !tFlag) {
-    if (tNorm) rlUnloadTexture(tNorm);
-    if (tVel)  rlUnloadTexture(tVel);
-    if (tFlag) rlUnloadTexture(tFlag);
-    rlUnloadFramebuffer(fbo);
-    s_gbufferAllocFailed = true;
-    return false;
-  }
+  const bool allocateMotion = !s_gbVelocity.id;
+  unsigned int tNorm = velocityOnly ? 0 : rlLoadTexture(NULL, w, h, normFmt, 1);
+  unsigned int tVel  = allocateMotion ? rlLoadTexture(NULL, w, h, velFmt, 1) : s_gbVelocity.id;
+  unsigned int tFlag = allocateMotion ? rlLoadTexture(NULL, w, h, flagFmt, 1) : s_gbFlags.id;
+  if ((!velocityOnly && !tNorm) || !tVel || !tFlag) goto failed;
 
   rlEnableFramebuffer(fbo);
-  rlFramebufferAttach(fbo, tNorm, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
-  rlFramebufferAttach(fbo, tVel,  RL_ATTACHMENT_COLOR_CHANNEL1, RL_ATTACHMENT_TEXTURE2D, 0);
-  rlFramebufferAttach(fbo, tFlag, RL_ATTACHMENT_COLOR_CHANNEL2, RL_ATTACHMENT_TEXTURE2D, 0);
+  if (!velocityOnly)
+    rlFramebufferAttach(fbo, tNorm, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
+  rlFramebufferAttach(fbo, tVel, velocityOnly ? RL_ATTACHMENT_COLOR_CHANNEL0 : RL_ATTACHMENT_COLOR_CHANNEL1,
+                      RL_ATTACHMENT_TEXTURE2D, 0);
+  rlFramebufferAttach(fbo, tFlag, velocityOnly ? RL_ATTACHMENT_COLOR_CHANNEL1 : RL_ATTACHMENT_COLOR_CHANNEL2,
+                      RL_ATTACHMENT_TEXTURE2D, 0);
   rlFramebufferAttach(fbo, renderTex.depth.id, RL_ATTACHMENT_DEPTH,
                       s_depthTextureActive ? RL_ATTACHMENT_TEXTURE2D : RL_ATTACHMENT_RENDERBUFFER, 0);
-  rlActiveDrawBuffers(3);
+  rlActiveDrawBuffers(velocityOnly ? 2 : 3);
   bool complete = rlFramebufferComplete(fbo);
   rlDisableFramebuffer();
 
-  if (!complete) {
-    rlUnloadTexture(tNorm);
-    rlUnloadTexture(tVel);
-    rlUnloadTexture(tFlag);
-    rlUnloadFramebuffer(fbo);
-    s_gbufferAllocFailed = true;
-    TraceLog(LOG_WARNING, "SceneTargets: Thin G-Buffer MRT FBO incomplete (%dx%d)", w, h);
-    return false;
-  }
+  if (!complete) goto failed;
 
-  s_gbufferFbo = fbo;
-  s_gbNormalRM = (Texture2D){.id = tNorm, .width = w, .height = h, .mipmaps = 1, .format = normFmt};
-  s_gbVelocity = (Texture2D){.id = tVel,  .width = w, .height = h, .mipmaps = 1, .format = velFmt};
-  s_gbFlags    = (Texture2D){.id = tFlag, .width = w, .height = h, .mipmaps = 1, .format = flagFmt};
-  SetTextureFilter(s_gbNormalRM, TEXTURE_FILTER_POINT);
-  SetTextureWrap(s_gbNormalRM, TEXTURE_WRAP_CLAMP);
-  SetTextureFilter(s_gbVelocity, TEXTURE_FILTER_POINT);
-  SetTextureWrap(s_gbVelocity, TEXTURE_WRAP_CLAMP);
-  SetTextureFilter(s_gbFlags, TEXTURE_FILTER_POINT);
-  SetTextureWrap(s_gbFlags, TEXTURE_WRAP_CLAMP);
-  s_gbufferReady = true;
-  TraceLog(LOG_INFO, "SceneTargets: Thin G-Buffer MRT ready (%dx%d, 3 RTs + shared depth)", w, h);
+  *target = fbo;
+  if (!velocityOnly) {
+    s_gbNormalRM = (Texture2D){.id = tNorm, .width = w, .height = h, .mipmaps = 1, .format = normFmt};
+    SetTextureFilter(s_gbNormalRM, TEXTURE_FILTER_POINT);
+    SetTextureWrap(s_gbNormalRM, TEXTURE_WRAP_CLAMP);
+  }
+  if (allocateMotion) {
+    s_gbVelocity = (Texture2D){.id = tVel, .width = w, .height = h, .mipmaps = 1, .format = velFmt};
+    s_gbFlags = (Texture2D){.id = tFlag, .width = w, .height = h, .mipmaps = 1, .format = flagFmt};
+    SetTextureFilter(s_gbVelocity, TEXTURE_FILTER_POINT);
+    SetTextureWrap(s_gbVelocity, TEXTURE_WRAP_CLAMP);
+    SetTextureFilter(s_gbFlags, TEXTURE_FILTER_POINT);
+    SetTextureWrap(s_gbFlags, TEXTURE_WRAP_CLAMP);
+  }
+  TraceLog(LOG_INFO, "SceneTargets: %s MRT ready (%dx%d, %d RTs + shared depth)",
+           velocityOnly ? "Velocity" : "Thin G-Buffer", w, h, velocityOnly ? 2 : 3);
   return true;
+
+failed:
+  rlUnloadFramebuffer(fbo);
+  if (tNorm) rlUnloadTexture(tNorm);
+  if (allocateMotion && tVel) rlUnloadTexture(tVel);
+  if (allocateMotion && tFlag) rlUnloadTexture(tFlag);
+  *allocationFailed = true;
+  TraceLog(LOG_WARNING, "SceneTargets: %s MRT allocation failed (%dx%d)",
+           velocityOnly ? "Velocity" : "Thin G-Buffer", w, h);
+  return false;
 }
 
 static void SceneTargets_EnsurePrePassShaders(void)
@@ -730,13 +744,11 @@ static void SceneTargets_EnsurePrePassShaders(void)
     s_prePassSkinnedShader.locs[SHADER_LOC_COLOR_DIFFUSE] = GetShaderLocation(s_prePassSkinnedShader, "colDiffuse");
     s_prePassSkinnedShader.locs[SHADER_LOC_VERTEX_TANGENT] = GetShaderLocationAttrib(s_prePassSkinnedShader, "vertexTangent");
   }
-  s_velClearShader = LoadShader("core/shaders/vel_clear.vs", "core/shaders/vel_clear.fs");
-  if (!ShaderValid(s_velClearShader)) s_velClearShader = (Shader){0};
 }
 
 bool SceneTargets_HasGBuffer(void)
 {
-  return s_gbufferReady && s_prePassPopulated && s_gbNormalRM.id != 0;
+  return s_gbufferFbo && s_prePassPopulated && s_gbNormalRM.id != 0;
 }
 
 bool SceneTargets_PrePassPopulatedThisFrame(void)
@@ -750,7 +762,7 @@ bool SceneTargets_BeginPrePass(Camera3D camera)
   s_prePassPopulated = false;
   s_velocityPopulated = false;
   if (s_inScenePass || s_inPrePass || s_worldRefraction) return false;
-  if (!SceneTargets_EnsureGBuffer()) return false;
+  if (!SceneTargets_EnsureGBuffer(false)) return false;
   SceneTargets_EnsurePrePassShaders();
 
   rlDrawRenderBatchActive();
@@ -775,6 +787,7 @@ void SceneTargets_EndPrePass(void)
   rlViewport(0, 0, GetRenderWidth(), GetRenderHeight());
   s_inPrePass = false;
   s_prePassPopulated = true;
+  s_prePassFrame = s_frameSerial + 1;
   s_velocityPopulated = true;
 }
 
@@ -782,13 +795,17 @@ bool SceneTargets_BeginVelocityPass(void)
 {
   s_velocityPopulated = false;
   if (s_inScenePass || s_inPrePass || s_worldRefraction || !s_sceneFinished) return false;
-  if (!SceneTargets_EnsureGBuffer()) return false;
-  SceneTargets_EnsurePrePassShaders();
+  if (!SceneTargets_EnsureGBuffer(true)) return false;
+  if (!s_velClearShaderTried) {
+    s_velClearShaderTried = true;
+    s_velClearShader = LoadShader("core/shaders/vel_clear.vs", "core/shaders/vel_clear.fs");
+    if (!ShaderValid(s_velClearShader)) s_velClearShader = (Shader){0};
+  }
   if (!ShaderValid(s_velClearShader)) return false;
 
   rlDrawRenderBatchActive();
-  rlEnableFramebuffer(s_gbufferFbo);
-  rlActiveDrawBuffers(3);
+  rlEnableFramebuffer(s_velocityFbo);
+  rlActiveDrawBuffers(2);
   rlViewport(0, 0, s_targetWidth, s_targetHeight);
   // Preserve renderTex.depth (LOAD_OP_LOAD) and zero-clear MRT color targets via 1 fullscreen quad.
   rlDisableDepthTest();
