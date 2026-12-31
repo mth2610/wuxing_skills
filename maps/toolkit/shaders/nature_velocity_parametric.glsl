@@ -28,6 +28,7 @@ out float v_reactive;
 
 #define NATURE_VISIBLE_TUFT_LOD
 #include "maps/toolkit/shaders/meadow_palette.glsl"
+#include "maps/toolkit/shaders/meadow_wave.glsl"
 #include "maps/toolkit/shaders/nature_parametric.glsl"
 #include "maps/toolkit/shaders/meadow_bend.glsl"
 
@@ -91,18 +92,18 @@ void main()
 
         vec3 currSpine = baseSpine;
         vec2 currBend;
-        float currDisp, currMax;
+        float currDisp, currMax, currShim;
         MeadowBendAt(currSpine, rootLocal, rootWorld, bladeWindUV,
                      u_time, u_interactionMap, u_interactionCenter, u_interactionEnabled,
-                     currBend, currDisp, currMax);
+                     currBend, currDisp, currMax, currShim);
         currLocal = ExpandRibbonForBend(currSpine, currBend, currDisp, h);
 
         vec3 prevSpine = baseSpine;
         vec2 prevBend;
-        float prevDisp, prevMax;
+        float prevDisp, prevMax, prevShim;
         MeadowBendAt(prevSpine, rootLocal, rootWorld, bladeWindUV,
                      u_prevTime, u_prevInteractionMap, u_prevInteractionCenter, u_prevInteractionEnabled,
-                     prevBend, prevDisp, prevMax);
+                     prevBend, prevDisp, prevMax, prevShim);
         prevLocal = ExpandRibbonForBend(prevSpine, prevBend, prevDisp, h);
     }
 

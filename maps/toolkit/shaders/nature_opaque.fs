@@ -35,15 +35,19 @@ void main()
     vec3 lit = GrassShade(albedo, fragPosition, baseNormal, fragHeight,
                           uNorm, v_lightSpace, v_staticLightSpace, v_macroPatch);
 
-    // Rolling Wind-Wave Crest Illumination (sunlit golden-jade ripple on sweeping gusts,
-    // gated by local lit luminance so shadowed grass beneath buildings/trees never glows).
+    // Rolling Wind-Wave Crest Shimmer (Bach-Lau-Song.html asymmetric crest light + cool jade trough dip,
+    // strictly zero when wind is calm and gated by lit luminance so shadows never glow).
     float windSheen = fragColor.a;
-    if (windSheen > 0.001 && (u_gfxDebugView == 0 || u_gfxDebugView == 16 || u_gfxDebugView == 17) && (u_gfxDebugFlags & 2) == 0) {
-        float archMask = smoothstep(0.16, 0.52, fragHeight) * (1.0 - smoothstep(0.78, 0.98, fragHeight));
-        float sunGate = smoothstep(0.05, 0.24, dot(lit, vec3(0.25, 0.60, 0.15)));
-        float waveRipple = windSheen * (0.45 + 0.55 * windSheen) * archMask * sunGate;
-        lit = lit * (1.0 + waveRipple * 0.10)
-            + u_lightColor * (vec3(0.16, 0.20, 0.08) * (waveRipple * 0.22));
+    if (abs(windSheen) > 0.001 && (u_gfxDebugView == 0 || u_gfxDebugView == 16 || u_gfxDebugView == 17) && (u_gfxDebugFlags & 2) == 0) {
+        float sunGate = smoothstep(0.04, 0.22, dot(lit, vec3(0.25, 0.60, 0.15)));
+        if (windSheen > 0.0) {
+            float waveCrest = windSheen * (0.62 + 0.38 * min(windSheen, 1.0)) * sunGate;
+            lit = lit * (1.0 + waveCrest * 0.26)
+                + u_lightColor * (vec3(0.28, 0.33, 0.16) * (waveCrest * 0.36));
+        } else {
+            float trough = min(-windSheen, 0.35) * sunGate;
+            lit *= mix(vec3(1.0), vec3(0.76, 0.90, 0.94), trough * 1.15);
+        }
     }
 
     if (u_gfxDebugView == 8) {

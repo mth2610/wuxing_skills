@@ -257,6 +257,8 @@ static int s_cullCurveRangeLoc = -1;
 static bool s_meadowCullTried = false;
 static int s_natureWorldOffsetLoc[2] = {-1, -1};
 static int s_natureWindFieldDetailLoc[2] = {-1, -1};
+static int s_natureWindWaveLoc[2] = {-1, -1};
+static int s_natureWindWaveEnabledLoc[2] = {-1, -1};
 
 // Cache trạng thái batch parametric trong mỗi lượt vẽ để tránh upload lại MVP, Texture & VAO cho từng chunk
 static const NatureParametricMeadow *s_activeParametricMeadow = NULL;
@@ -387,6 +389,8 @@ static Shader NatureParametric_Shader(bool shadow)
         s_natureWorldOffsetLoc[pass] = GetShaderLocation(*shader, "u_worldOffset");
         s_natureCompactLoc[pass] = GetShaderLocation(*shader, "u_compactTuftSubmission");
         s_natureWindFieldDetailLoc[pass] = GetShaderLocation(*shader, "u_windFieldDetail");
+        s_natureWindWaveLoc[pass] = GetShaderLocation(*shader, "u_windWaveMap");
+        s_natureWindWaveEnabledLoc[pass] = GetShaderLocation(*shader, "u_windWaveEnabled");
         static const char *samplers[4] = {"u_windCacheMap", "u_interactionMap", "shadowMap", "staticShadowMap"};
         for (int i = 0; i < 4; i++)
             s_natureReceiverSamplerLoc[pass][i] = GetShaderLocation(*shader, samplers[i]);
@@ -1004,8 +1008,8 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
         style.bladesPerClump >= 3 ? 2 : style.bladesPerClump,
         style.bladesPerClump >= 4 ? 3 : style.bladesPerClump};
     const int segments[4] = {
-        (style.bladeSegments >= 4) ? 6 : style.bladeSegments,
-        style.bladeSegments >= 2 ? 3 : 1,
+        (style.bladeSegments >= 4) ? 4 : style.bladeSegments,
+        style.bladeSegments >= 2 ? 2 : 1,
         1,
         style.bladeSegments >= 2 ? 2 : 1};
 
@@ -1119,7 +1123,7 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
     // GPU indirect reads IDs from its SSBO; legacy submission needs no ID list.
     // Allocate CPU compaction storage only after the GPU capability check.
     if (data->gpuCullReady) {
-        if (splitCurves && NatureParametric_BuildTemplate(&data->templates[NATURE_CURVE_TEMPLATE], blades[0], 3))
+        if (splitCurves && NatureParametric_BuildTemplate(&data->templates[NATURE_CURVE_TEMPLATE], blades[0], 2))
         {
             data->fullCurveDistance = style.fullCurveDistance;
             TraceLog(LOG_INFO, "MEADOW_CURVES: tufts=%d vertices=%d/%d blades=%d range=%.2f",
@@ -1229,6 +1233,17 @@ static void NatureParametric_BindReceivers(Shader shader, bool shadow)
         rlEnableTexture(textures[i] ? textures[i] : defaultTexId);
         SetShaderValue(shader, s_natureReceiverSamplerLoc[pass][i], &units[i], SHADER_UNIFORM_INT);
     }
+    const Texture2D waveTex = Nature_GetWindWaveTexture();
+    const int waveEn = (waveTex.id != 0) ? 1 : 0;
+    if (s_natureWindWaveEnabledLoc[pass] >= 0)
+        SetShaderValue(shader, s_natureWindWaveEnabledLoc[pass], &waveEn, SHADER_UNIFORM_INT);
+    if (s_natureWindWaveLoc[pass] >= 0)
+    {
+        int u7 = 7;
+        rlActiveTextureSlot(u7);
+        rlEnableTexture(waveTex.id ? waveTex.id : defaultTexId);
+        SetShaderValue(shader, s_natureWindWaveLoc[pass], &u7, SHADER_UNIFORM_INT);
+    }
     rlActiveTextureSlot(0);
     s_activeParametricMeadow = NULL;
     s_activeParametricPass = -1;
@@ -1245,8 +1260,8 @@ static void NatureParametric_EndReceivers(void)
         rlDisableVertexArray();
         s_activeParametricVao = 0;
     }
-    static const int usedUnits[6] = {0, 1, 2, 4, 5, 6};
-    for (int i = 0; i < 6; i++)
+    static const int usedUnits[7] = {0, 1, 2, 4, 5, 6, 7};
+    for (int i = 0; i < 7; i++)
     {
         rlActiveTextureSlot(usedUnits[i]);
         rlDisableTexture();
@@ -1938,6 +1953,7 @@ static int s_natureVelTuftCamLoc = -1, s_natureVelFadeLoc = -1;
 static int s_natureVelVisIdsLoc = -1, s_natureVelVisOffLoc = -1, s_natureVelGpuIndLoc = -1;
 static int s_natureVelBladeOffLoc = -1, s_natureVelTuftOffLoc = -1;
 static int s_natureVelWindCacheLoc = -1, s_natureVelInterMapLoc = -1;
+static int s_natureVelWaveLoc = -1, s_natureVelWaveEnLoc = -1;
 
 static Shader NatureParametric_VelShader(void)
 {
@@ -1979,6 +1995,8 @@ static Shader NatureParametric_VelShader(void)
         s_natureVelTuftOffLoc = GetShaderLocation(s_natureVelShader, "u_chunkTuftOffset");
         s_natureVelWindCacheLoc = GetShaderLocation(s_natureVelShader, "u_windCacheMap");
         s_natureVelInterMapLoc = GetShaderLocation(s_natureVelShader, "u_interactionMap");
+        s_natureVelWaveLoc = GetShaderLocation(s_natureVelShader, "u_windWaveMap");
+        s_natureVelWaveEnLoc = GetShaderLocation(s_natureVelShader, "u_windWaveEnabled");
         s_natureVelShader.locs[SHADER_LOC_VERTEX_POSITION] = GetShaderLocationAttrib(s_natureVelShader, "vertexPosition");
         s_natureVelShader.locs[SHADER_LOC_MATRIX_MVP] = GetShaderLocation(s_natureVelShader, "mvp");
         (void)Nature_GetCachedLocs(s_natureVelShader);
@@ -2033,6 +2051,19 @@ static void NatureParametric_DrawVelocity(const NatureVelMeadowEntry *entry,
         rlActiveTextureSlot(u3);
         rlEnableTexture(s_naturePrevInteractionTexture.id ? s_naturePrevInteractionTexture.id : defTex);
         SetShaderValue(shader, s_natureVelPrevInterMapLoc, &u3, SHADER_UNIFORM_INT);
+    }
+    {
+        const Texture2D waveTex = Nature_GetWindWaveTexture();
+        const int waveEn = (waveTex.id != 0) ? 1 : 0;
+        if (s_natureVelWaveEnLoc >= 0)
+            SetShaderValue(shader, s_natureVelWaveEnLoc, &waveEn, SHADER_UNIFORM_INT);
+        if (s_natureVelWaveLoc >= 0)
+        {
+            int u7 = 7;
+            rlActiveTextureSlot(u7);
+            rlEnableTexture(waveTex.id ? waveTex.id : defTex);
+            SetShaderValue(shader, s_natureVelWaveLoc, &u7, SHADER_UNIFORM_INT);
+        }
     }
 
     if (s_natureVelTuftBandsLoc >= 0) SetShaderValue(shader, s_natureVelTuftBandsLoc, &entry->tuftBands, SHADER_UNIFORM_VEC4);
@@ -2155,8 +2186,8 @@ static void NatureParametric_DrawVelocity(const NatureVelMeadowEntry *entry,
         if (activeVao != 0) rlDisableVertexArray();
     }
 
-    static const int usedUnits[5] = {0, 1, 2, 3, 6};
-    for (int u = 0; u < 5; ++u)
+    static const int usedUnits[6] = {0, 1, 2, 3, 6, 7};
+    for (int u = 0; u < 6; ++u)
     {
         rlActiveTextureSlot(usedUnits[u]);
         rlDisableTexture();

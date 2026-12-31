@@ -417,10 +417,10 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
     float distRootLift = FastRamp(12.0, 42.0, distToCam);
     float rootBlend = (1.0 - FastRamp(0.0, 0.28, h)) * mix(0.24, 0.12, distRootLift);
     baseColor = mix(baseColor, rootSubstrateTone, rootBlend);
-    // Natural earthy sage/olive chroma discipline (~0.88x saturation, avoiding neon-plastic blades).
+    // Keep natural earthy-jade vibrancy without over-muting into flat olive-grey.
     float bladeLuma = dot(baseColor, vec3(0.2126, 0.7152, 0.0722));
     float lush = (1.0 - frostNeutral) * (1.0 - max(dryness, scorch));
-    baseColor = mix(baseColor, vec3(bladeLuma), lush * (0.11 + 0.04 * distRootLift));
+    baseColor = mix(baseColor, vec3(bladeLuma), lush * (0.045 + 0.03 * distRootLift));
 
     vec3 skyAmbient = clamp(u_ambientColor * vec3(1.18, 1.24, 1.10), 0.0, 1.0);
     vec3 groundBounce = clamp(u_ambientColor * mix(u_groundBounceTint, vec3(0.66, 0.72, 0.80), frostNeutral), 0.0, 1.0);
@@ -434,9 +434,8 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
     float skyExposure = (n.y * 0.5 + 0.5) * mix(0.34, 0.92, smoothstep(0.04, 0.76, h));
     vec3 ambient = mix(ambientGround, skyAmbient, skyExposure);
 
-    // Soft botanical root AO (~0.84 floor) grounds tufts smoothly without turning overhead
-    // views into dark bristle dots against the sunlit ground bed.
-    float rootAO = mix(mix(mix(0.84, 0.92, reflected), 0.92, distRootLift), 1.0, smoothstep(0.0, 0.36, h));
+    // Soft botanical root AO (~0.87 floor) keeps lush jade troughs while preserving real cast shadows.
+    float rootAO = mix(mix(mix(0.87, 0.93, reflected), 0.93, distRootLift), 1.0, smoothstep(0.0, 0.34, h));
     if ((u_gfxDebugFlags & 1) != 0) rootAO = 1.0;
     if (u_gfxDebugView == 17) baseColor = vec3(0.5);
     ambient *= 1.0 - lush * (0.02 + 0.04 * (1.0 - h) * (1.0 - distRootLift * 0.65));

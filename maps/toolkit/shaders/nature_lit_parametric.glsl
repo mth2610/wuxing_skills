@@ -31,6 +31,7 @@ out float v_fadeAlpha;
 
 #define NATURE_VISIBLE_TUFT_LOD
 #include "maps/toolkit/shaders/meadow_palette.glsl"
+#include "maps/toolkit/shaders/meadow_wave.glsl"
 #include "maps/toolkit/shaders/nature_parametric.glsl"
 #include "maps/toolkit/shaders/meadow_bend.glsl"
 
@@ -79,18 +80,16 @@ void main()
         vec3 spineCenter = local - s_cachedSide * (s_cachedHalfWidth * vertexPosition.x);
 
         vec2 windBend;
-        float dispLen, maxAllowedBend;
-        MeadowBend(spineCenter, rootLocal, rootWorld, bladeWindUV, windBend, dispLen, maxAllowedBend);
-        if (u_geometryLod < 2) {
-            // 3D Gram-Schmidt ribbon orthogonalization for near/mid blades
-            // Exact derivative of rootMask = 0.42*h + 0.58*h*h.
+        float dispLen, maxAllowedBend, waveShimmer;
+        MeadowBend(spineCenter, rootLocal, rootWorld, bladeWindUV, windBend, dispLen, maxAllowedBend, waveShimmer);
+        if (u_geometryLod == 0 && dispLen > 0.025) {
+            // 3D Gram-Schmidt ribbon orthogonalization only on actively bending hero near blades.
             float dMaskDh = 0.42 + 1.16 * h;
             vec3 rawBentTan = s_cachedTangent + vec3(windBend.x * dMaskDh, -dispLen * 0.40, windBend.y * dMaskDh);
             vec3 bentTangent = rawBentTan * inversesqrt(max(dot(rawBentTan, rawBentTan), 1e-8));
             vec3 bentSide = s_cachedSide - bentTangent * dot(s_cachedSide, bentTangent);
             float bsLenSq = dot(bentSide, bentSide);
             bentSide = (bsLenSq > 1e-5) ? (bentSide * inversesqrt(bsLenSq)) : s_cachedSide;
-            // Re-enforce view-facing assist after wind bending so swayed tips never turn edge-on.
             vec3 toCamBend = (spineCenter + u_worldOffset) - u_viewPos;
             vec3 viewSideBend = cross(bentTangent, toCamBend);
             float vsbLenSq = dot(viewSideBend, viewSideBend);
@@ -113,12 +112,12 @@ void main()
         bentNormal.xz += windBend * (0.95 * h);
         bentNormal.y  += dispLen * 0.45;
 
-        float archSheenMask = smoothstep(0.16, 0.52, h) * (1.0 - smoothstep(0.78, 0.98, h));
+        // Combine asymmetric LUT grazing crest shimmer with local wind deflection energy.
+        // Taper extreme tip so sweeping gusts form velvety canopy waves, not subpixel tip sparkles.
+        float archSheenMask = smoothstep(0.14, 0.48, h) * (1.0 - smoothstep(0.74, 0.96, h) * 0.55);
         float rootMaskEst = max(h * (0.42 + 0.58 * h), 0.05);
         float gustNorm = clamp(dispLen / max(maxAllowedBend * rootMaskEst, 0.001), 0.0, 1.0);
-        // Live wind-driven sweeping wave sheen (strictly 0 when dispLen == 0)
-        float liveWave = smoothstep(0.08, 0.65, gustNorm);
-        windSheen = liveWave * archSheenMask;
+        windSheen = (waveShimmer * 0.92 + smoothstep(0.10, 0.68, gustNorm) * 0.18) * archSheenMask;
     }
 
     // Physical seismic ground wave displacement: only perturb normal when wave is active

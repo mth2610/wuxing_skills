@@ -1,9 +1,13 @@
-// Both the visible ribbon, its shadow, and the TAA velocity pass use this deformed centreline.
+// Shared meadow deformation for visible ribbon, shadow caster, and TAA velocity pass.
+// Uses asymmetric wind-gust wave LUT (u_windWaveMap) and arc-length-conserved circular-arc
+// vertical projection ported from Bach-Lau-Song.html. Strictly zero when Core Wind is zero.
 void MeadowBendAt(inout vec3 spineCenter, vec3 rootLocal, vec3 rootWorld, vec2 bladeWindUV,
                   float evalTime, sampler2D interMap, vec2 interCenter, int interEnabled,
-                  out vec2 windBend, out float dispLen, out float maxAllowedBend)
+                  out vec2 windBend, out float dispLen, out float maxAllowedBend,
+                  out float waveShimmer)
 {
     float h = bladeWindUV.y;
+    waveShimmer = 0.0;
     float windCompliance = 1.0;
     if ((u_grassStateParams.x + u_grassStateParams.y) > 0.0001 || u_grassBurnZoneCount > 0) {
         vec2 grassState = GrassEvaluateLocalState(rootWorld);
@@ -14,38 +18,50 @@ void MeadowBendAt(inout vec3 spineCenter, vec3 rootLocal, vec3 rootWorld, vec2 b
 
     float bladeSpanY = max(spineCenter.y - rootLocal.y, 0.0);
     float bladeHeightEst = max(bladeSpanY / max(h, 0.25), 0.10);
-    // Keep basal stems rooted in their 360-deg rosette while upper blades flex supplely in wind,
-    // preventing uniform tilted-pin parallel combing across overhead camera views.
+    // Keep basal stems rooted in their 360-deg rosette while upper blades flex supplely.
     float rootMask = h * h * (0.68 + 0.32 * h);
-    // Correlated per-clump (~1.5 m) + per-blade stiffness diversity: stiff mature clumps resist
-    // while tender young shoots bow deeper, all following one coherent global wind direction.
     vec2 clumpCell = floor(rootWorld.xz * 0.65);
     float clumpStiffHash = fract(52.9829189 * fract(dot(clumpCell, vec2(0.06711056, 0.00583715))));
     float bladeStiffHash = fract(bladeWindUV.x * 13.37 + rootWorld.x * 0.17 + rootWorld.z * 0.11);
     float bladeStiffness = mix(0.56, 1.32, clumpStiffHash * 0.62 + bladeStiffHash * 0.38);
     maxAllowedBend = min(
         max(u_interactionMaxBend * u_natureWindResponse.w * windCompliance, 0.001),
-        bladeHeightEst * 0.44);
+        bladeHeightEst * 0.48);
 
     windBend = NatureVegetationWindBend(
         rootWorld, bladeWindUV, evalTime, u_windStrength * windCompliance * bladeStiffness, maxAllowedBend);
 
-    // Sculpt broad rolling wind-gust waves along the live Core Wind vector so calm troughs relax upright
-    // into radiating rosettes while sweeping crests bow into luminous waves. Zero when Core Wind is zero.
+    // Modulate rolling gust waves strictly along live Core Wind (zero motion & shimmer when wind is zero).
     float rawWindSq = dot(windBend, windBend);
     if (rawWindSq > 1e-8) {
-        vec2 wDir = windBend * inversesqrt(rawWindSq);
+        float rawWindLen = sqrt(rawWindSq);
+        vec2 wDir = windBend / rawWindLen;
         vec2 wPerp = vec2(-wDir.y, wDir.x);
-        float waveCoord = dot(rootWorld.xz, wDir) * 0.22 - evalTime * (0.85 + 0.30 * min(u_windStrength, 2.0))
-                        + (clumpStiffHash - 0.5) * 1.15;
-        float crossCoord = dot(rootWorld.xz, wPerp) * 0.13;
-        float gustWave = 0.5 + 0.5 * sin(waveCoord + 1.35 * sin(crossCoord + 0.6));
-        float crossFlutter = (clumpStiffHash - 0.5) * 0.44;
-        windBend = (windBend + wPerp * (sqrt(rawWindSq) * crossFlutter)) * mix(0.14, 0.82, gustWave * gustWave);
+        if (u_windWaveEnabled != 0) {
+            float waveSpeed = clamp(length(u_windBaseVelocity.xz), 1.8, 7.5);
+            vec4 gust = MeadowSampleGustWave(rootWorld.xz, wDir, evalTime, waveSpeed);
+            // Stalk responds with R, tips trail behind with G, leeward eddies swirl with A.
+            float lag = clamp(0.10 + 0.73 * h, 0.0, 1.0);
+            float pressure = mix(gust.r, gust.g, lag);
+            float gustGain = mix(0.22, 1.38, pressure);
+            float eddy = (gust.a - 0.5) * 0.52 + (clumpStiffHash - 0.5) * 0.24;
+            windBend = (wDir * gustGain + wPerp * eddy) * rawWindLen;
+            // Drive crest shimmer from physical deflection ratio so gentle maps (windStrength~0.09)
+            // still show sweeping Bach-Lau-Song wave ribbons while zero wind gives strictly 0.
+            float physWindAct = clamp(rawWindLen / max(bladeHeightEst * 0.16, 0.05), 0.0, 1.15);
+            waveShimmer = clamp((gust.b - 0.24) * 1.35 * physWindAct, -0.24, 1.10);
+        } else {
+            float waveCoord = dot(rootWorld.xz, wDir) * 0.22 - evalTime * (0.85 + 0.30 * min(u_windStrength, 2.0))
+                            + (clumpStiffHash - 0.5) * 1.15;
+            float crossCoord = dot(rootWorld.xz, wPerp) * 0.13;
+            float gustWave = 0.5 + 0.5 * sin(waveCoord + 1.35 * sin(crossCoord + 0.6));
+            float crossFlutter = (clumpStiffHash - 0.5) * 0.44;
+            windBend = (windBend + wPerp * (rawWindLen * crossFlutter)) * mix(0.14, 0.82, gustWave * gustWave);
+            waveShimmer = (gustWave * gustWave - 0.22) * clamp(u_windStrength * windCompliance, 0.0, 1.0);
+        }
     }
 
     float trampleAmt = 0.0;
-    // Local blast impulses and trample map only apply to close/mid grass (LOD 0 & LOD 1)
     if (u_geometryLod < 2) {
         windBend += NatureDominantWindImpact(rootWorld) * (u_natureWindResponse.w * windCompliance);
 
@@ -64,28 +80,31 @@ void MeadowBendAt(inout vec3 spineCenter, vec3 rootLocal, vec3 rootWorld, vec2 b
         }
     }
 
-    float effectiveMaxBend = maxAllowedBend * (1.0 + 0.28 * trampleAmt);
+    float effectiveMaxBend = maxAllowedBend * (1.0 + 0.30 * trampleAmt);
     float rawBendSq = dot(windBend, windBend);
     float rawBendLen = 0.0;
     if (rawBendSq > effectiveMaxBend * effectiveMaxBend) {
-        // Clamp using squared length; no sqrt + separate division.
         windBend *= effectiveMaxBend * inversesqrt(rawBendSq);
         rawBendLen = effectiveMaxBend;
     } else if (rawBendSq > 1e-10) {
         rawBendLen = sqrt(rawBendSq);
     }
 
+    // Arc-length-conserved circular-arc projection (zero trig, prevents linear blade stretching).
     vec2 dispXZ = windBend * rootMask;
     dispLen = rawBendLen * rootMask;
-    float bendRatio = clamp(dispLen / bladeHeightEst, 0.0, 0.72);
-    spineCenter.xz += dispXZ;
-    spineCenter.y   = rootLocal.y + bladeSpanY * (1.0 - (0.32 + 0.26 * trampleAmt) * bendRatio * h);
+    float bendAngle = clamp(rawBendLen / bladeHeightEst, 0.0, 1.05) * (1.0 + 0.32 * trampleAmt);
+    float hScale, zScale;
+    MeadowCircularArcFactors(h, bendAngle * bendAngle, hScale, zScale);
+    spineCenter.xz += dispXZ * mix(1.0, zScale / max(h * 0.5, 0.05), 0.35);
+    spineCenter.y   = rootLocal.y + bladeSpanY * clamp(hScale * (1.0 - 0.16 * trampleAmt * h), 0.42, 1.0);
 }
 
 void MeadowBend(inout vec3 spineCenter, vec3 rootLocal, vec3 rootWorld, vec2 bladeWindUV,
-                out vec2 windBend, out float dispLen, out float maxAllowedBend)
+                out vec2 windBend, out float dispLen, out float maxAllowedBend,
+                out float waveShimmer)
 {
     MeadowBendAt(spineCenter, rootLocal, rootWorld, bladeWindUV,
                  u_time, u_interactionMap, u_interactionCenter, u_interactionEnabled,
-                 windBend, dispLen, maxAllowedBend);
+                 windBend, dispLen, maxAllowedBend, waveShimmer);
 }

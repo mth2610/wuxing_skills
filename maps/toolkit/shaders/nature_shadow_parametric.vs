@@ -20,6 +20,7 @@ uniform int u_interactionEnabled;
 out vec2 fragTexCoord;
 
 #define NATURE_BLADE_POSITION_ONLY
+#include "maps/toolkit/shaders/meadow_wave.glsl"
 #include "maps/toolkit/shaders/nature_parametric.glsl"
 #include "maps/toolkit/shaders/meadow_bend.glsl"
 
@@ -57,8 +58,8 @@ void main()
     if (h > 0.0001) {
         vec3 spineCenter = local - s_cachedSide * (s_cachedHalfWidth * vertexPosition.x);
         vec2 windBend;
-        float dispLen, maxAllowedBend;
-        MeadowBend(spineCenter, rootLocal, rootWorld, bladeWindUV, windBend, dispLen, maxAllowedBend);
+        float dispLen, maxAllowedBend, waveShimmer;
+        MeadowBend(spineCenter, rootLocal, rootWorld, bladeWindUV, windBend, dispLen, maxAllowedBend, waveShimmer);
         local = spineCenter + s_cachedSide * (s_cachedHalfWidth * vertexPosition.x);
     }
 

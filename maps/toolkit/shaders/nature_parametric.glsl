@@ -370,12 +370,15 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     float fadeAlpha = 1.0;
     float fadeProgress = 0.0;
 #ifdef NATURE_VISIBLE_TUFT_LOD
-    // Pitch-adaptive ribbon fullness: mild overhead support prevents thin needles without
-    // turning oblique hillside views into a rigid woven mesh.
+    // Pitch-adaptive ribbon fullness + subtle distance optical-coverage compensation (Bach-Lau-Song.html)
+    // so thinning midground blades coalesce into velvety silk waves instead of prickly stipple.
     if (!isReed && !isSeedhead) {
         vec3 camViewDir = toCamVec * inversesqrt(max(dot(toCamVec, toCamVec), 1e-6));
         float steepPitch = smoothstep(0.32, 0.82, abs(camViewDir.y));
         halfWidth *= mix(1.0, 1.16 - 0.16 * t, steepPitch);
+        float gap = max(0.0, distToCam - 4.0);
+        float distFill = min(1.52, 0.92 + 0.08 * (1.0 + 0.025 * gap * gap));
+        halfWidth *= distFill;
     }
     // Preserve slender, cleanly tapered grass silhouettes at distance without
     // letting narrow shoots snap into subpixel wires or broad square fans.
@@ -460,11 +463,15 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     float upperMix = smoothstep(0.30, 0.90, t);
     vec3 gradCol = mix(mix(rootNorm, viridianMid, lowerMix), tipNorm, upperMix);
 
-    // Softer root darkening avoids stark black-to-neon vertical contrast across foreground tufts,
-    // and lifts fully to 1.0 through perimeterFade so shrinking outer blades never turn into dark dots.
-    float baseOcclusion = mix(mix(0.87, 0.95, midCohesion), 1.0, smoothstep(0.0, 0.34, t));
+    // Softer root darkening keeps lush shaded jade troughs instead of dark muddy speckles,
+    // plus subtle sunlit chartreuse-gold tip warmth inspired by Bach-Lau-Song.html.
+    float baseOcclusion = mix(mix(0.90, 0.96, midCohesion), 1.0, smoothstep(0.0, 0.34, t));
     baseOcclusion = mix(baseOcclusion, 1.0, smoothstep(0.05, 0.75, fadeProgress));
-    vec3 smoothCol = clamp(gradCol * (baseOcclusion * bladeTone), 0.0, 1.0);
+    vec3 smoothCol = gradCol * (baseOcclusion * bladeTone);
+    if (green && !isReed) {
+        smoothCol += vec3(0.068, 0.074, 0.036) * (t * t) * (0.45 + 0.55 * bladeHash);
+    }
+    smoothCol = clamp(smoothCol, 0.0, 1.0);
 #ifdef NATURE_VISIBLE_TUFT_LOD
     // Harmonize fading outer blades directly onto the shared MeadowCanopyColor ground value
     // so LOD2 -> terrain handoff is seamless with zero dark isolated speckles at the meadow rim.

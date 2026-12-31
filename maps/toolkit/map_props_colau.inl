@@ -1,27 +1,21 @@
 // ============================================================================
-// 3D Cỏ Lau (Pampas Plume / Silvergrass) GPU Instanced Flora Pipeline
-// Dual-LOD Template Architecture:
-// - LOD 0: 56 strands (296 vertices, 192 triangles)
-// - LOD 1: 24 strands (129 vertices, 84 triangles)
-// Features: Camera-facing strand ribbon expansion, backscattering SSS,
-// Kajiya-Kay fiber specular, Frustum + Early-Z sorting, and lightweight shadow pass.
+// Bach Lau (Silky Pampas / Silvergrass) GPU Instanced Flora Pipeline
+// Upgraded from Bach-Lau-Song.html:
+//   - Single 12-vertex / 8-triangle ribbon template (down from 316v/192t -> 24x fewer tris)
+//   - Procedural 4-variant RGBA8 mipmapped silky feather atlas (128x1024, R=shade, A=alpha,
+//     G/B=fine mid-distance clump leaves) mirrored per seed for 8 distinct silhouettes
+//   - Circular-arc tangent-rolled bending + shared asymmetric gust-wave LUT (u_windWaveMap)
+//   - Zero-discard tapered light-facing shadow caster (8 tris vs 84 tris)
 // ============================================================================
 
 #include <limits.h>
 
-#define CO_LAU_HIGH_STRANDS 56
-#define CO_LAU_LOW_STRANDS 24
-#define CO_LAU_SEGMENTS 2
-#define CO_LAU_HIGH_CYL_FACETS 4
-#define CO_LAU_HIGH_CYL_RINGS 3
-#define CO_LAU_LOW_CYL_FACETS 3
-#define CO_LAU_LOW_CYL_RINGS 2
-#define CO_LAU_BASE_HEIGHT 1.65f
-#define CO_LAU_PLUME_Y0 0.95f
-#define CO_LAU_PLUME_LEN 0.70f
+#define CO_LAU_SILK_W 256
+#define CO_LAU_SILK_H 512
+#define CO_LAU_SILK_VARIANTS 4
 
 static Mesh s_coLauMesh = {0};
-static Mesh s_coLauLodMesh = {0};
+static Texture2D s_coLauSilkAtlas = {0};
 static bool s_coLauTemplateReady = false;
 static Shader s_coLauShader = {0};
 static Shader s_coLauShadowShader = {0};
@@ -29,44 +23,163 @@ static unsigned int s_coLauCachedShaderId[2] = {0, 0};
 static int s_coLauInstanceTexLoc[2] = {-1, -1};
 static int s_coLauLodStrideLoc[2] = {-1, -1};
 static int s_coLauWorldOffsetLoc[2] = {-1, -1};
+static int s_coLauWindWaveLoc[2] = {-1, -1};
+static int s_coLauWindWaveEnabledLoc[2] = {-1, -1};
+static int s_coLauSilkAtlasLoc = -1;
 static int s_coLauShadowLightDirLoc = -1;
 
-static inline float CoLau_Mulberry32(unsigned int *state)
+static inline float CoLau_Rand01(unsigned int *seed)
 {
-    unsigned int a = *state;
-    a += 0x6D2B79F5u;
-    *state = a;
-    unsigned int t = a ^ (a >> 15);
-    t = t * (1u | a);
-    t = (t + (t ^ (t >> 7)) * (61u | t)) ^ t;
-    return (float)((t ^ (t >> 14)) & 0xFFFFFFFFu) * (1.0f / 4294967296.0f);
+    *seed = (*seed) * 1664525u + 1013904223u;
+    return (float)(*seed) * (1.0f / 4294967296.0f);
 }
 
-static inline float CoLau_StemCurveX(float y, float invH)
+static inline float CoLau_Sat(float v)
 {
-    float normY = y * invH;
-    if (normY < 0.0f)
-        normY = 0.0f;
-    else if (normY > 1.0f)
-        normY = 1.0f;
-    // Gentle organic stem bow; cluster fountain yaw + per-stem arch + live wind provide varied lean angles.
-    return 0.18f * normY * normY * (0.55f + 0.45f * normY);
+    return (v < 0.0f) ? 0.0f : ((v > 1.0f) ? 1.0f : v);
 }
 
-static inline float CoLau_StemCurveZ(float y)
+static inline float CoLau_Smooth(float a, float b, float x)
 {
-    float s, c;
-    Nature_FastSinCos(y * 1.6f, &s, &c);
-    return 0.06f * s;
+    float t = CoLau_Sat((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
 }
 
-static inline float CoLau_Envelope(float u)
+static void CoLau_DrawSilkLine(unsigned char *cell, float x, float y,
+                               float dx, float dy, float bend,
+                               float size, float light, float opacity)
 {
-    float clamped = (u > 0.0f) ? ((u < 1.0f) ? u : 1.0f) : 0.0f;
-    float uShaped = powf(clamped, 0.72f);
-    float s, c;
-    Nature_FastSinCos(3.14159265f * uShaped, &s, &c);
-    return 0.015f + 0.118f * powf(fmaxf(0.0f, s), 0.80f);
+    int steps = (int)ceilf(1.8f * (fabsf(dx) + fabsf(dy)));
+    if (steps < 1)
+        steps = 1;
+    const float invSteps = 1.0f / (float)steps;
+
+    for (int i = 0; i <= steps; i++)
+    {
+        float t = (float)i * invSteps;
+        float u = x + (dx + bend * (1.0f - t)) * t;
+        float v = y + dy * t;
+        if (v < 0.0f || v >= (float)CO_LAU_SILK_H)
+            continue;
+        float k = size * (1.0f - 0.89f * t);
+        int py = (int)floorf(v) * CO_LAU_SILK_W;
+        int jStart = (int)floorf(u - k - 1.0f);
+        int jEnd = (int)floorf(u + k + 1.0f);
+        if (jStart < 0) jStart = 0;
+        if (jEnd >= CO_LAU_SILK_W) jEnd = CO_LAU_SILK_W - 1;
+
+        for (int j = jStart; j <= jEnd; j++)
+        {
+            float f = CoLau_Sat(k + 0.6f - fabsf((float)j - u)) * opacity;
+            if (f <= 0.0001f)
+                continue;
+            size_t p = (size_t)(py + j) * 4u;
+            float oldA = (float)cell[p + 3] * (1.0f / 255.0f);
+            float alpha = f + oldA * (1.0f - f);
+            if (alpha > 0.001f)
+            {
+                float rNew = (light * 255.0f * f + (float)cell[p + 0] * oldA * (1.0f - f)) / alpha;
+                cell[p + 0] = (unsigned char)lroundf(rNew < 0.0f ? 0.0f : (rNew > 255.0f ? 255.0f : rNew));
+                cell[p + 3] = (unsigned char)lroundf(alpha * 255.0f);
+            }
+        }
+    }
+}
+
+static bool CoLau_BuildSilkAtlas(void)
+{
+    const size_t cellPixels = (size_t)CO_LAU_SILK_W * (size_t)CO_LAU_SILK_H;
+    const size_t cellBytes = cellPixels * 4u;
+    const size_t atlasBytes = cellBytes * (size_t)CO_LAU_SILK_VARIANTS;
+    unsigned char *atlas = (unsigned char *)RL_CALLOC(atlasBytes, 1);
+    if (!atlas)
+        return false;
+
+    const float cx = (float)CO_LAU_SILK_W * 0.5f;
+    const float maxH = (float)CO_LAU_SILK_H;
+
+    for (int n = 0; n < CO_LAU_SILK_VARIANTS; n++)
+    {
+        unsigned char *cell = atlas + (size_t)n * cellBytes;
+        unsigned int r = 4243u + (unsigned int)n * 339u;
+
+        // Graceful tapered central rachis spine (bottom y=0 collar -> wispy apex y=496).
+        const float spineBend = (CoLau_Rand01(&r) - 0.5f) * 14.0f;
+        CoLau_DrawSilkLine(cell, cx, 0.0f, spineBend * 0.5f, maxH - 16.0f, spineBend, 3.2f, 0.44f, 0.96f);
+
+        // Layered airy pampas/phragmites plumes constrained strictly inside a tapered flame-spindle
+        // envelope (both base & tip endpoints clamped to envW so apex tapers to a delicate wispy point).
+        const int branches = 76 + 10 * n;
+        for (int i = 0; i < branches; i++)
+        {
+            const float s = (CoLau_Rand01(&r) > 0.5f) ? 1.0f : -1.0f;
+            const float b = powf(CoLau_Rand01(&r), 1.08f);
+            const float y0 = 14.0f + b * (maxH - 72.0f);
+            const float uBase = y0 / maxH;
+            const float rachisX = cx + (spineBend * 0.5f + spineBend * (1.0f - uBase)) * uBase;
+
+            const float dy = (56.0f + 80.0f * CoLau_Rand01(&r)) * (1.0f - 0.52f * uBase);
+            const float uTip = CoLau_Sat((y0 + dy) / maxH);
+            const float envS0 = sinf(3.14159265f * powf(CoLau_Sat(uBase), 0.72f));
+            const float envS1 = sinf(3.14159265f * powf(uTip, 0.72f));
+            const float envW = 4.0f + 98.0f * powf(fmaxf(0.0f, 0.55f * envS0 + 0.45f * envS1), 0.92f)
+                             * (1.0f - 0.42f * CoLau_Smooth(0.68f, 1.0f, uTip));
+
+            const float reach = envW * (0.38f + 0.64f * CoLau_Rand01(&r));
+            const float dx = s * reach;
+            const float bend = dx * (0.16f + 0.34f * CoLau_Rand01(&r));
+            // Luminous silky barbules: gentle recessed core -> bright silvery-ivory outer wisps.
+            const float light = 0.48f + 0.34f * uBase + 0.18f * CoLau_Rand01(&r);
+            CoLau_DrawSilkLine(cell, rachisX, y0, dx, dy, bend, 1.9f, light, 0.90f);
+
+            for (int j = 0; j < 7; j++)
+            {
+                const float t = 0.14f + 0.70f * CoLau_Rand01(&r);
+                const float bx = rachisX + (dx + bend * (1.0f - t)) * t;
+                const float by = y0 + dy * t;
+                const float bdx = dx * (0.16f + 0.32f * CoLau_Rand01(&r));
+                const float bdy = dy * (0.28f + 0.40f * CoLau_Rand01(&r));
+                const float bbend = s * (3.0f + 10.0f * CoLau_Rand01(&r));
+                const float bsize = 0.70f + 0.95f * CoLau_Rand01(&r);
+                const float bl = (light + 0.24f > 1.0f) ? 1.0f : (light + 0.24f);
+                CoLau_DrawSilkLine(cell, bx, by, bdx, bdy, bbend, bsize, bl, 0.64f);
+            }
+        }
+
+        // Bake radial translucency weight in B (0 at delicate outer wisps, 1 at inner body)
+        // and fill empty transparent RGB with neutral bright ivory (245) to prevent dark mip halos.
+        for (int y = 0; y < CO_LAU_SILK_H; y++)
+        {
+            const float fy = (float)y / maxH;
+            for (int x = 0; x < CO_LAU_SILK_W; x++)
+            {
+                const size_t p = ((size_t)y * (size_t)CO_LAU_SILK_W + (size_t)x) * 4u;
+                const float distX = fabsf((float)x - cx) / cx;
+                const float coreW = CoLau_Sat(1.0f - distX * 1.45f) * (1.0f - 0.55f * fy);
+                cell[p + 2] = (unsigned char)lroundf(coreW * 255.0f);
+                if (cell[p + 3] == 0)
+                    cell[p + 0] = 245;
+            }
+        }
+    }
+
+    Image img = {
+        .data = atlas,
+        .width = CO_LAU_SILK_W,
+        .height = CO_LAU_SILK_H * CO_LAU_SILK_VARIANTS,
+        .mipmaps = 1,
+        .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8,
+    };
+    s_coLauSilkAtlas = LoadTextureFromImage(img);
+    RL_FREE(atlas);
+
+    if (s_coLauSilkAtlas.id == 0)
+        return false;
+
+    GenTextureMipmaps(&s_coLauSilkAtlas);
+    SetTextureFilter(s_coLauSilkAtlas, TEXTURE_FILTER_TRILINEAR);
+    SetTextureWrap(s_coLauSilkAtlas, TEXTURE_WRAP_CLAMP);
+    return true;
 }
 
 static void CoLau_UnloadTemplate(void)
@@ -76,226 +189,62 @@ static void CoLau_UnloadTemplate(void)
         UnloadMesh(s_coLauMesh);
         s_coLauMesh = (Mesh){0};
     }
-    if (s_coLauLodMesh.vaoId != 0)
+    if (s_coLauSilkAtlas.id != 0)
     {
-        UnloadMesh(s_coLauLodMesh);
-        s_coLauLodMesh = (Mesh){0};
+        UnloadTexture(s_coLauSilkAtlas);
+        s_coLauSilkAtlas = (Texture2D){0};
     }
     s_coLauTemplateReady = false;
 }
 
-static inline void CoLau_SetVertex(
-    Mesh *mesh, int idx,
-    Vector3 pos, Vector2 uv, Vector3 normal, Vector3 tangent, float isStrand, float rd, float rad)
+static bool CoLau_BuildTemplateMesh(Mesh *outMesh)
 {
-    mesh->vertices[idx * 3 + 0] = pos.x;
-    mesh->vertices[idx * 3 + 1] = pos.y;
-    mesh->vertices[idx * 3 + 2] = pos.z;
-
-    mesh->texcoords[idx * 2 + 0] = uv.x;
-    mesh->texcoords[idx * 2 + 1] = uv.y;
-
-    mesh->normals[idx * 3 + 0] = normal.x;
-    mesh->normals[idx * 3 + 1] = normal.y;
-    mesh->normals[idx * 3 + 2] = normal.z;
-
-    mesh->tangents[idx * 4 + 0] = tangent.x;
-    mesh->tangents[idx * 4 + 1] = tangent.y;
-    mesh->tangents[idx * 4 + 2] = tangent.z;
-    mesh->tangents[idx * 4 + 3] = isStrand;
-
-    mesh->texcoords2[idx * 2 + 0] = rd;
-    mesh->texcoords2[idx * 2 + 1] = rad;
-}
-
-static bool CoLau_BuildTemplateMesh(Mesh *outMesh, int strands, int cylFacets, int cylRings, float radiusBoost)
-{
-    int maxVerts = (cylRings + 1) * cylFacets + strands * 5;
-    int maxIndices = cylRings * cylFacets * 6 + strands * 9;
+    // 6 pairs = 12 vertices, 4 quads = 8 triangles = 24 indices.
+    // Rows 0..2: stem [0, 0.335, 0.60], isPlume = 0.0
+    // Rows 3..5: plume [0.58, 0.80, 1.0], isPlume = 1.0 (slight 2cm overlap hides collar seam)
+    static const float kRowsY[6] = {0.0f, 0.335f, 0.60f, 0.58f, 0.80f, 1.0f};
+    static const float kRowsPlume[6] = {0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f};
+    static const unsigned short kIndices[24] = {
+        0, 1, 2, 2, 1, 3,
+        2, 3, 4, 4, 3, 5,
+        6, 7, 8, 8, 7, 9,
+        8, 9, 10, 10, 9, 11,
+    };
 
     Mesh mesh = {0};
-    mesh.vertices = (float *)RL_MALLOC((size_t)maxVerts * 3 * sizeof(float));
-    mesh.texcoords = (float *)RL_MALLOC((size_t)maxVerts * 2 * sizeof(float));
-    mesh.normals = (float *)RL_MALLOC((size_t)maxVerts * 3 * sizeof(float));
-    mesh.tangents = (float *)RL_MALLOC((size_t)maxVerts * 4 * sizeof(float));
-    mesh.texcoords2 = (float *)RL_MALLOC((size_t)maxVerts * 2 * sizeof(float));
-    mesh.indices = (unsigned short *)RL_MALLOC((size_t)maxIndices * sizeof(unsigned short));
-
-    if (!mesh.vertices || !mesh.texcoords || !mesh.normals ||
-        !mesh.tangents || !mesh.texcoords2 || !mesh.indices)
+    mesh.vertexCount = 12;
+    mesh.triangleCount = 8;
+    mesh.vertices = (float *)RL_MALLOC(12u * 3u * sizeof(float));
+    mesh.indices = (unsigned short *)RL_MALLOC(24u * sizeof(unsigned short));
+    if (!mesh.vertices || !mesh.indices)
     {
-        if (mesh.vertices)
-            RL_FREE(mesh.vertices);
-        if (mesh.texcoords)
-            RL_FREE(mesh.texcoords);
-        if (mesh.normals)
-            RL_FREE(mesh.normals);
-        if (mesh.tangents)
-            RL_FREE(mesh.tangents);
-        if (mesh.texcoords2)
-            RL_FREE(mesh.texcoords2);
-        if (mesh.indices)
-            RL_FREE(mesh.indices);
+        if (mesh.vertices) RL_FREE(mesh.vertices);
+        if (mesh.indices) RL_FREE(mesh.indices);
         return false;
     }
 
-    int vCount = 0;
-    int iCount = 0;
-    const float H = CO_LAU_BASE_HEIGHT;
-    const float invH = 1.0f / H;
-    const float invRings = 1.0f / (float)cylRings;
-    const float invFacets = 6.2831853f / (float)cylFacets;
-
-    // 1. Stem Cylinder — substantial cane stalk (17mm base -> 8.5mm collar) so stems stay readable emerging from grass
-    for (int r = 0; r <= cylRings; r++)
+    for (int r = 0; r < 6; r++)
     {
-        float y = H * ((float)r * invRings);
-        float rad = 0.017f * (1.0f - 0.50f * (y * invH));
-        float axX = CoLau_StemCurveX(y, invH);
-        float axZ = CoLau_StemCurveZ(y);
+        const int v0 = r * 2;
+        mesh.vertices[v0 * 3 + 0] = -0.5f;
+        mesh.vertices[v0 * 3 + 1] = kRowsY[r];
+        mesh.vertices[v0 * 3 + 2] = kRowsPlume[r];
 
-        for (int j = 0; j < cylFacets; j++)
-        {
-            float a = (float)j * invFacets;
-            float sa, ca;
-            Nature_FastSinCos(a, &sa, &ca);
-
-            CoLau_SetVertex(
-                &mesh, vCount++,
-                (Vector3){axX + rad * ca, y, axZ + rad * sa},
-                (Vector2){0.0f, 0.0f},
-                (Vector3){ca, 0.0f, sa},
-                (Vector3){0.0f, 1.0f, 0.0f},
-                0.0f, 0.0f, 1.0f);
-        }
+        const int v1 = v0 + 1;
+        mesh.vertices[v1 * 3 + 0] = 0.5f;
+        mesh.vertices[v1 * 3 + 1] = kRowsY[r];
+        mesh.vertices[v1 * 3 + 2] = kRowsPlume[r];
     }
-
-    for (int r = 0; r < cylRings; r++)
-    {
-        for (int j = 0; j < cylFacets; j++)
-        {
-            unsigned short a = (unsigned short)(r * cylFacets + j);
-            unsigned short b = (unsigned short)(r * cylFacets + (j + 1) % cylFacets);
-            unsigned short c = a + (unsigned short)cylFacets;
-            unsigned short d = b + (unsigned short)cylFacets;
-
-            mesh.indices[iCount++] = a;
-            mesh.indices[iCount++] = b;
-            mesh.indices[iCount++] = c;
-            mesh.indices[iCount++] = b;
-            mesh.indices[iCount++] = d;
-            mesh.indices[iCount++] = c;
-        }
-    }
-
-    // 2. Plume Strands
-    unsigned int rng = 11u;
-    const float invSegs = 1.0f / (float)CO_LAU_SEGMENTS;
-    for (int i = 0; i < strands; i++)
-    {
-        float t0 = CoLau_Mulberry32(&rng) * 0.86f;
-        float ph = (float)i * 2.39996f + CoLau_Mulberry32(&rng) * 0.6f;
-        float tw = (CoLau_Mulberry32(&rng) - 0.5f) * 0.9f;
-        float u1 = fminf(1.0f, t0 + (0.3f + 0.55f * CoLau_Mulberry32(&rng)) * (1.0f - t0) + 0.1f);
-        float y0 = CO_LAU_PLUME_Y0 + CO_LAU_PLUME_LEN * t0;
-        float y1 = CO_LAU_PLUME_Y0 + CO_LAU_PLUME_LEN * u1;
-        float re = (CoLau_Envelope(u1) * (0.78f + 0.22f * CoLau_Mulberry32(&rng)) + 0.012f) * radiusBoost;
-        float rd = CoLau_Mulberry32(&rng);
-
-        Vector4 pts[3];
-        for (int j = 0; j <= CO_LAU_SEGMENTS; j++)
-        {
-            float u = (float)j * invSegs;
-            float m = 1.0f - u;
-            float r = 2.0f * m * u * re * 0.55f + u * u * re;
-            float y = m * m * y0 + 2.0f * m * u * (y0 + (y1 - y0) * 0.38f) + u * u * y1 - 0.06f * u * u * u * (0.5f + rd);
-            float sWave, cWave;
-            Nature_FastSinCos(u * 6.0f + rd * 40.0f, &sWave, &cWave);
-            float a = ph + tw * u + 0.14f * u * sWave;
-            float sa, ca;
-            Nature_FastSinCos(a, &sa, &ca);
-            float axX = CoLau_StemCurveX(y, invH);
-            float axZ = CoLau_StemCurveZ(y);
-            pts[j] = (Vector4){axX + r * ca, y, axZ + r * sa, r};
-        }
-
-        unsigned short vb = (unsigned short)vCount;
-        for (int j = 0; j <= CO_LAU_SEGMENTS; j++)
-        {
-            Vector4 aPt = pts[j > 0 ? j - 1 : 0];
-            Vector4 bPt = pts[j < CO_LAU_SEGMENTS ? j + 1 : CO_LAU_SEGMENTS];
-            Vector4 p = pts[j];
-
-            float tx = bPt.x - aPt.x;
-            float ty = bPt.y - aPt.y;
-            float tz = bPt.z - aPt.z;
-            float tLenSq = tx * tx + ty * ty + tz * tz;
-            float invTl = (tLenSq > 1e-8f) ? Nature_FastInvSqrt(tLenSq) : 1.0f;
-            Vector3 T = {tx * invTl, ty * invTl, tz * invTl};
-
-            float axX = CoLau_StemCurveX(p.y, invH);
-            float axZ = CoLau_StemCurveZ(p.y);
-            float ox = p.x - axX;
-            float oz = p.z - axZ;
-            float oLenSq = ox * ox + oz * oz;
-            float invOl = (oLenSq > 1e-8f) ? Nature_FastInvSqrt(oLenSq) : 1.0f;
-            ox = (ox * invOl) * 0.90f;
-            oz = (oz * invOl) * 0.90f;
-            float oy = 0.45f;
-            float nLenSq = ox * ox + oy * oy + oz * oz;
-            float invNl = (nLenSq > 1e-8f) ? Nature_FastInvSqrt(nLenSq) : 1.0f;
-            float radVal = fmaxf(0.06f, fminf(1.0f, p.w * (1.0f / 0.11f)));
-            Vector3 normal = {ox * invNl, oy * invNl, oz * invNl};
-
-            float u = (float)j * invSegs;
-            Vector3 pos = {p.x, p.y, p.z};
-
-            if (j < CO_LAU_SEGMENTS)
-            {
-                CoLau_SetVertex(&mesh, vCount++, pos, (Vector2){u, -1.0f}, normal, T, 1.0f, rd, radVal);
-                CoLau_SetVertex(&mesh, vCount++, pos, (Vector2){u, +1.0f}, normal, T, 1.0f, rd, radVal);
-            }
-            else
-            {
-                CoLau_SetVertex(&mesh, vCount++, pos, (Vector2){1.0f, 0.0f}, normal, T, 1.0f, rd, radVal);
-            }
-        }
-
-        unsigned short a = vb;
-        mesh.indices[iCount++] = a;
-        mesh.indices[iCount++] = a + 1;
-        mesh.indices[iCount++] = a + 2;
-        mesh.indices[iCount++] = a + 1;
-        mesh.indices[iCount++] = a + 3;
-        mesh.indices[iCount++] = a + 2;
-
-        unsigned short e = vb + 2;
-        mesh.indices[iCount++] = e;
-        mesh.indices[iCount++] = e + 1;
-        mesh.indices[iCount++] = vb + 4;
-    }
-
-    mesh.vertexCount = vCount;
-    mesh.triangleCount = iCount / 3;
+    memcpy(mesh.indices, kIndices, sizeof(kIndices));
 
     UploadMesh(&mesh, false);
-
     RL_FREE(mesh.vertices);
-    RL_FREE(mesh.texcoords);
-    RL_FREE(mesh.normals);
-    RL_FREE(mesh.tangents);
-    RL_FREE(mesh.texcoords2);
     RL_FREE(mesh.indices);
     mesh.vertices = NULL;
-    mesh.texcoords = NULL;
-    mesh.normals = NULL;
-    mesh.tangents = NULL;
-    mesh.texcoords2 = NULL;
     mesh.indices = NULL;
 
     if (mesh.vaoId == 0)
     {
-        // CPU arrays have already been released; clean up any partial GPU allocation.
         if (mesh.vboId) UnloadMesh(mesh);
         return false;
     }
@@ -306,16 +255,13 @@ static bool CoLau_BuildTemplateMesh(Mesh *outMesh, int strands, int cylFacets, i
 static bool CoLau_BuildTemplate(void)
 {
     CoLau_UnloadTemplate();
-
-    if (!CoLau_BuildTemplateMesh(&s_coLauMesh, CO_LAU_HIGH_STRANDS, CO_LAU_HIGH_CYL_FACETS, CO_LAU_HIGH_CYL_RINGS, 1.0f))
+    if (!CoLau_BuildSilkAtlas())
         return false;
-
-    if (!CoLau_BuildTemplateMesh(&s_coLauLodMesh, CO_LAU_LOW_STRANDS, CO_LAU_LOW_CYL_FACETS, CO_LAU_LOW_CYL_RINGS, 1.12f))
+    if (!CoLau_BuildTemplateMesh(&s_coLauMesh))
     {
         CoLau_UnloadTemplate();
         return false;
     }
-
     s_coLauTemplateReady = true;
     return true;
 }
@@ -343,10 +289,13 @@ static Shader CoLau_GetShader(bool shadow)
             s_coLauInstanceTexLoc[pass] = GetShaderLocation(*shader, "u_coLauInstances");
             s_coLauLodStrideLoc[pass] = GetShaderLocation(*shader, "u_lodStride");
             s_coLauWorldOffsetLoc[pass] = GetShaderLocation(*shader, "u_worldOffset");
+            s_coLauWindWaveLoc[pass] = GetShaderLocation(*shader, "u_windWaveMap");
+            s_coLauWindWaveEnabledLoc[pass] = GetShaderLocation(*shader, "u_windWaveEnabled");
             if (shadow)
                 s_coLauShadowLightDirLoc = GetShaderLocation(*shader, "u_lightDir");
             if (!shadow)
             {
+                s_coLauSilkAtlasLoc = GetShaderLocation(*shader, "u_coLauSilkAtlas");
                 MapShadow_ConfigureShader(*shader);
                 VFXLight_RegisterShader(*shader);
             }
@@ -390,7 +339,6 @@ MapCoLauField MapProp_CreateCoLauField(const MapCoLauPlacement *placements, int 
     if (!pixels)
         return field;
 
-    // Initialize only the unused tail, never upload uninitialized heap bytes.
     const size_t usedBytes = (size_t)count * 8u * sizeof(float);
     memset((unsigned char *)pixels + usedBytes, 0, atlasBytes - usedBytes);
     Vector3 boundsMin = {INFINITY, INFINITY, INFINITY};
@@ -406,31 +354,24 @@ MapCoLauField MapProp_CreateCoLauField(const MapCoLauPlacement *placements, int 
         }
         float h = (isfinite(p->height) && p->height > 0.5f) ? p->height : 1.55f;
         float sc = (isfinite(p->scale) && p->scale > 0.1f) ? p->scale : 1.0f;
-        // Match shader minimums (young shoots down to 0.72m, mature plumes up to ~2.0m)
         const float renderedH = fmaxf(h, 0.72f);
         const float renderedSc = fmaxf(sc, 0.4f);
         const float top = renderedH * renderedSc;
-        const float bendPad = renderedH * 0.42f;
-        const float rPad = 0.45f * renderedSc + bendPad;
-        const float bottom = 0.08f * bendPad + 0.05f * renderedSc;
+        const float bendPad = renderedH * 0.55f;
+        const float rPad = 0.48f * renderedSc + bendPad;
+        const float bottom = 0.10f * bendPad + 0.05f * renderedSc;
         if (!isfinite(top) || !isfinite(rPad))
         {
             MemFree(pixels);
             return field;
         }
 
-        if (p->position.x - rPad < boundsMin.x)
-            boundsMin.x = p->position.x - rPad;
-        if (p->position.y - bottom < boundsMin.y)
-            boundsMin.y = p->position.y - bottom;
-        if (p->position.z - rPad < boundsMin.z)
-            boundsMin.z = p->position.z - rPad;
-        if (p->position.x + rPad > boundsMax.x)
-            boundsMax.x = p->position.x + rPad;
-        if (p->position.y + top + 0.05f * renderedSc > boundsMax.y)
-            boundsMax.y = p->position.y + top + 0.05f * renderedSc;
-        if (p->position.z + rPad > boundsMax.z)
-            boundsMax.z = p->position.z + rPad;
+        if (p->position.x - rPad < boundsMin.x) boundsMin.x = p->position.x - rPad;
+        if (p->position.y - bottom < boundsMin.y) boundsMin.y = p->position.y - bottom;
+        if (p->position.z - rPad < boundsMin.z) boundsMin.z = p->position.z - rPad;
+        if (p->position.x + rPad > boundsMax.x) boundsMax.x = p->position.x + rPad;
+        if (p->position.y + top + 0.05f * renderedSc > boundsMax.y) boundsMax.y = p->position.y + top + 0.05f * renderedSc;
+        if (p->position.z + rPad > boundsMax.z) boundsMax.z = p->position.z + rPad;
 
         int base = i * 8;
         Color tint = (p->tint.a > 0) ? p->tint : (Color){228, 230, 223, 255};
@@ -472,8 +413,8 @@ MapCoLauField MapProp_CreateCoLauField(const MapCoLauPlacement *placements, int 
         field.instanceCount = count;
         field.boundsCenter = boundsCenter;
         field.boundsRadius = boundsRadius;
-        field.drawDistance = 85.0f;
-        field.lodDistance = 34.0f;
+        field.drawDistance = 88.0f;
+        field.lodDistance = 36.0f;
         field.shadowDistance = 28.0f;
         field.ready = true;
     }
@@ -523,6 +464,21 @@ static void CoLau_SortFieldsFrontToBack(int *order, float *depth, int count)
     }
 }
 
+static void CoLau_BindWaveSampler(Shader shader, int waveLoc, int waveEnabledLoc)
+{
+    Texture2D waveTex = Nature_GetWindWaveTexture();
+    int waveEn = (waveTex.id != 0) ? 1 : 0;
+    if (waveEnabledLoc >= 0)
+        SetShaderValue(shader, waveEnabledLoc, &waveEn, SHADER_UNIFORM_INT);
+    if (waveLoc >= 0)
+    {
+        int u7 = 7;
+        rlActiveTextureSlot(u7);
+        rlEnableTexture(waveTex.id ? waveTex.id : rlGetTextureIdDefault());
+        SetShaderValue(shader, waveLoc, &u7, SHADER_UNIFORM_INT);
+    }
+}
+
 void MapProp_DrawCoLauFieldBatch(MapCoLauField *fields, int fieldCount, Vector3 worldOffset,
                                  float time, Vector2 windDirection, float windStrength)
 {
@@ -538,8 +494,6 @@ void MapProp_DrawCoLauFieldBatch(MapCoLauField *fields, int fieldCount, Vector3 
     GfxQuality quality = GfxQuality_Get();
     float rangeScale = (quality >= GFX_HIGH) ? 1.0f
                                              : (quality == GFX_MED ? 0.84f : 0.68f);
-    float lodScale = (quality >= GFX_HIGH) ? 1.0f
-                                           : (quality == GFX_MED ? 0.78f : 0.58f);
 
     static int *s_coLauOrder = NULL;
     static float *s_coLauDepth = NULL;
@@ -558,12 +512,10 @@ void MapProp_DrawCoLauFieldBatch(MapCoLauField *fields, int fieldCount, Vector3 
                 (size_t)fieldCount > (size_t)INT_MAX / sizeof(int))
                 return;
             int *grownOrder = (int *)RL_REALLOC(s_coLauOrder, (size_t)fieldCount * sizeof(int));
-            if (!grownOrder)
-                return;
+            if (!grownOrder) return;
             s_coLauOrder = grownOrder;
             float *grownDepth = (float *)RL_REALLOC(s_coLauDepth, (size_t)fieldCount * sizeof(float));
-            if (!grownDepth)
-                return;
+            if (!grownDepth) return;
             s_coLauDepth = grownDepth;
             s_coLauCapacity = fieldCount;
         }
@@ -632,8 +584,16 @@ void MapProp_DrawCoLauFieldBatch(MapCoLauField *fields, int fieldCount, Vector3 
         int unit0 = 0;
         SetShaderValue(shader, s_coLauInstanceTexLoc[0], &unit0, SHADER_UNIFORM_INT);
     }
+    if (s_coLauSilkAtlasLoc >= 0)
+    {
+        int u6 = 6;
+        rlActiveTextureSlot(u6);
+        rlEnableTexture(s_coLauSilkAtlas.id);
+        SetShaderValue(shader, s_coLauSilkAtlasLoc, &u6, SHADER_UNIFORM_INT);
+    }
+    CoLau_BindWaveSampler(shader, s_coLauWindWaveLoc[0], s_coLauWindWaveEnabledLoc[0]);
 
-    unsigned int activeVao = 0;
+    rlEnableVertexArray(s_coLauMesh.vaoId);
     unsigned int activeTexId = 0;
     int activeStride = -1;
 
@@ -642,21 +602,8 @@ void MapProp_DrawCoLauFieldBatch(MapCoLauField *fields, int fieldCount, Vector3 
         int i = drawOrder[d];
         MapCoLauField *field = &fields[i];
         float distSq = drawDepth[d];
-        float lodDist = field->lodDistance * lodScale + field->boundsRadius;
-        float lodDistSq = lodDist * lodDist;
-        bool isFar = (distSq > lodDistSq);
-
-        // Mobile GFX_LOW dùng trực tiếp LOD 1 (84 tris) để tiết kiệm vertex/fragment TBDR
-        bool useLowMesh = (quality == GFX_LOW) || isFar;
-        const Mesh *targetMesh = useLowMesh ? &s_coLauLodMesh : &s_coLauMesh;
-
-        int stride = 1;
-        if (isFar)
-        {
-            float veryFarDist = lodDist * 1.85f;
-            stride = (quality == GFX_LOW && distSq > veryFarDist * veryFarDist) ? 3 : 2;
-        }
-
+        float lodDist = field->lodDistance + field->boundsRadius;
+        int stride = (quality == GFX_LOW && distSq > (lodDist * 1.6f) * (lodDist * 1.6f)) ? 2 : 1;
         int instances = (stride > 1) ? (1 + (field->instanceCount - 1) / stride) : field->instanceCount;
         if (instances <= 0)
             continue;
@@ -666,25 +613,22 @@ void MapProp_DrawCoLauFieldBatch(MapCoLauField *fields, int fieldCount, Vector3 
             SetShaderValue(shader, s_coLauLodStrideLoc[0], &stride, SHADER_UNIFORM_INT);
             activeStride = stride;
         }
-
         if (activeTexId != field->instanceTexture.id)
         {
             rlActiveTextureSlot(0);
             rlEnableTexture(field->instanceTexture.id);
             activeTexId = field->instanceTexture.id;
         }
-
-        if (activeVao != targetMesh->vaoId)
-        {
-            rlEnableVertexArray(targetMesh->vaoId);
-            activeVao = targetMesh->vaoId;
-        }
-
-        rlDrawVertexArrayElementsInstanced(0, targetMesh->triangleCount * 3, NULL, instances);
+        rlDrawVertexArrayElementsInstanced(0, s_coLauMesh.triangleCount * 3, NULL, instances);
     }
 
-    if (activeVao != 0)
-        rlDisableVertexArray();
+    rlDisableVertexArray();
+    rlActiveTextureSlot(7);
+    rlDisableTexture();
+    rlActiveTextureSlot(6);
+    rlDisableTexture();
+    rlActiveTextureSlot(0);
+    rlDisableTexture();
     Nature_EndWindReceiverShader();
     rlEnableBackfaceCulling();
 }
@@ -700,6 +644,7 @@ static unsigned int s_coLauVelShaderId = 0;
 static int s_coLauVelInstLoc = -1, s_coLauVelStrideLoc = -1, s_coLauVelOffsetLoc = -1;
 static int s_coLauVelCurrVpLoc = -1, s_coLauVelPrevVpLoc = -1, s_coLauVelPrevTimeLoc = -1;
 static int s_coLauVelPrevInterMapLoc = -1, s_coLauVelPrevInterCenterLoc = -1, s_coLauVelPrevInterEnLoc = -1;
+static int s_coLauVelSilkLoc = -1, s_coLauVelWaveLoc = -1, s_coLauVelWaveEnLoc = -1;
 
 static Shader CoLau_GetVelShader(void)
 {
@@ -719,6 +664,9 @@ static Shader CoLau_GetVelShader(void)
         s_coLauVelPrevInterMapLoc = GetShaderLocation(s_coLauVelShader, "u_prevInteractionMap");
         s_coLauVelPrevInterCenterLoc = GetShaderLocation(s_coLauVelShader, "u_prevInteractionCenter");
         s_coLauVelPrevInterEnLoc = GetShaderLocation(s_coLauVelShader, "u_prevInteractionEnabled");
+        s_coLauVelSilkLoc = GetShaderLocation(s_coLauVelShader, "u_coLauSilkAtlas");
+        s_coLauVelWaveLoc = GetShaderLocation(s_coLauVelShader, "u_windWaveMap");
+        s_coLauVelWaveEnLoc = GetShaderLocation(s_coLauVelShader, "u_windWaveEnabled");
         s_coLauVelShader.locs[SHADER_LOC_MATRIX_MVP] = GetShaderLocation(s_coLauVelShader, "mvp");
         (void)Nature_GetCachedLocs(s_coLauVelShader);
         s_coLauVelShaderId = s_coLauVelShader.id;
@@ -737,7 +685,6 @@ static void CoLau_DrawVelocity(const NatureVelCoLauEntry *entry, Matrix currVP, 
     Nature_RefreshFrustumCache();
     GfxQuality quality = GfxQuality_Get();
     float rangeScale = (quality >= GFX_HIGH) ? 1.0f : (quality == GFX_MED ? 0.84f : 0.68f);
-    float lodScale = (quality >= GFX_HIGH) ? 1.0f : (quality == GFX_MED ? 0.78f : 0.58f);
     Vector3 camPos = camera.position;
 
     Nature_BeginWindReceiverShader(shader);
@@ -750,8 +697,21 @@ static void CoLau_DrawVelocity(const NatureVelCoLauEntry *entry, Matrix currVP, 
     if (s_coLauVelPrevInterEnLoc >= 0) SetShaderValue(shader, s_coLauVelPrevInterEnLoc, &prevEn, SHADER_UNIFORM_INT);
     if (s_coLauVelPrevInterCenterLoc >= 0)
         SetShaderValue(shader, s_coLauVelPrevInterCenterLoc, &s_naturePrevInteractionCenter, SHADER_UNIFORM_VEC2);
-    if (s_coLauVelPrevInterMapLoc >= 0 && s_naturePrevInteractionReady)
-        SetShaderValueTexture(shader, s_coLauVelPrevInterMapLoc, s_naturePrevInteractionTexture);
+    if (s_coLauVelPrevInterMapLoc >= 0)
+    {
+        int u3 = 3;
+        rlActiveTextureSlot(u3);
+        rlEnableTexture(s_naturePrevInteractionReady ? s_naturePrevInteractionTexture.id : rlGetTextureIdDefault());
+        SetShaderValue(shader, s_coLauVelPrevInterMapLoc, &u3, SHADER_UNIFORM_INT);
+    }
+    if (s_coLauVelSilkLoc >= 0)
+    {
+        int u6 = 6;
+        rlActiveTextureSlot(u6);
+        rlEnableTexture(s_coLauSilkAtlas.id);
+        SetShaderValue(shader, s_coLauVelSilkLoc, &u6, SHADER_UNIFORM_INT);
+    }
+    CoLau_BindWaveSampler(shader, s_coLauVelWaveLoc, s_coLauVelWaveEnLoc);
 
     rlDisableBackfaceCulling();
     Matrix model = MatrixTranslate(entry->worldOffset.x, entry->worldOffset.y, entry->worldOffset.z);
@@ -765,7 +725,8 @@ static void CoLau_DrawVelocity(const NatureVelCoLauEntry *entry, Matrix currVP, 
         SetShaderValue(shader, s_coLauVelInstLoc, &u0, SHADER_UNIFORM_INT);
     }
 
-    unsigned int activeVao = 0, activeTex = 0;
+    rlEnableVertexArray(s_coLauMesh.vaoId);
+    unsigned int activeTex = 0;
     int activeStride = -1;
     for (int i = 0; i < entry->fieldCount; ++i)
     {
@@ -777,10 +738,8 @@ static void CoLau_DrawVelocity(const NatureVelCoLauEntry *entry, Matrix currVP, 
         float maxDraw = field->drawDistance * rangeScale + field->boundsRadius;
         if (distSq > maxDraw * maxDraw) continue;
         if (!Nature_IsChunkVisibleFast(center, field->boundsRadius)) continue;
-        float lodDist = field->lodDistance * lodScale + field->boundsRadius;
-        bool isFar = (distSq > lodDist * lodDist);
-        const Mesh *mesh = ((quality == GFX_LOW) || isFar) ? &s_coLauLodMesh : &s_coLauMesh;
-        int stride = isFar ? 2 : 1;
+        float lodDist = field->lodDistance + field->boundsRadius;
+        int stride = (quality == GFX_LOW && distSq > (lodDist * 1.6f) * (lodDist * 1.6f)) ? 2 : 1;
         int instances = (stride > 1) ? (1 + (field->instanceCount - 1) / stride) : field->instanceCount;
         if (instances <= 0) continue;
         if (activeStride != stride && s_coLauVelStrideLoc >= 0)
@@ -794,14 +753,15 @@ static void CoLau_DrawVelocity(const NatureVelCoLauEntry *entry, Matrix currVP, 
             rlEnableTexture(field->instanceTexture.id);
             activeTex = field->instanceTexture.id;
         }
-        if (activeVao != mesh->vaoId)
-        {
-            rlEnableVertexArray(mesh->vaoId);
-            activeVao = mesh->vaoId;
-        }
-        rlDrawVertexArrayElementsInstanced(0, mesh->triangleCount * 3, NULL, instances);
+        rlDrawVertexArrayElementsInstanced(0, s_coLauMesh.triangleCount * 3, NULL, instances);
     }
-    if (activeVao != 0) rlDisableVertexArray();
+    rlDisableVertexArray();
+    rlActiveTextureSlot(7);
+    rlDisableTexture();
+    rlActiveTextureSlot(6);
+    rlDisableTexture();
+    rlActiveTextureSlot(3);
+    rlDisableTexture();
     rlActiveTextureSlot(0);
     rlDisableTexture();
     Nature_EndWindReceiverShader();
@@ -843,7 +803,7 @@ void MapProp_DrawCoLauFieldShadowCasterBatch(MapCoLauField *fields, int fieldCou
     float groundRadius = fmaxf(halfExtent, 8.0f) / fmaxf(fabsf(sunDir.y), 0.32f);
     float qualityDistScale = (quality >= GFX_HIGH) ? 1.0f : 0.65f;
     Vector3 shadowSweepOffset = {sunDir.x * 1.8f, 0.0f, sunDir.z * 1.8f};
-    int stride = (quality >= GFX_HIGH) ? 2 : 3;
+    int stride = (quality >= GFX_HIGH) ? 1 : 2;
 
     bool bound = false;
     unsigned int activeTexId = 0;
@@ -875,8 +835,6 @@ void MapProp_DrawCoLauFieldShadowCasterBatch(MapCoLauField *fields, int fieldCou
                 if (!Nature_IsChunkVisibleFast(sweptCenter, field->boundsRadius + 4.0f))
                     continue;
             }
-            // The creation bounds already cover the light-facing strand
-            // expansion and the full fixed wind envelope.
             else if (MapProp_FrustumCullsSphere(&lightFrustum, center, field->boundsRadius))
                 continue;
         }
@@ -905,13 +863,14 @@ void MapProp_DrawCoLauFieldShadowCasterBatch(MapCoLauField *fields, int fieldCou
             }
             if (s_coLauLodStrideLoc[1] >= 0)
                 SetShaderValue(shd, s_coLauLodStrideLoc[1], &stride, SHADER_UNIFORM_INT);
+            CoLau_BindWaveSampler(shd, s_coLauWindWaveLoc[1], s_coLauWindWaveEnabledLoc[1]);
 
             rlDisableBackfaceCulling();
-            rlEnableVertexArray(s_coLauLodMesh.vaoId);
+            rlEnableVertexArray(s_coLauMesh.vaoId);
             bound = true;
         }
 
-        int instances = (1 + (field->instanceCount - 1) / stride);
+        int instances = (stride > 1) ? (1 + (field->instanceCount - 1) / stride) : field->instanceCount;
         if (instances <= 0)
             continue;
 
@@ -921,12 +880,16 @@ void MapProp_DrawCoLauFieldShadowCasterBatch(MapCoLauField *fields, int fieldCou
             rlEnableTexture(field->instanceTexture.id);
             activeTexId = field->instanceTexture.id;
         }
-        rlDrawVertexArrayElementsInstanced(0, s_coLauLodMesh.triangleCount * 3, NULL, instances);
+        rlDrawVertexArrayElementsInstanced(0, s_coLauMesh.triangleCount * 3, NULL, instances);
     }
 
     if (bound)
     {
         rlDisableVertexArray();
+        rlActiveTextureSlot(7);
+        rlDisableTexture();
+        rlActiveTextureSlot(0);
+        rlDisableTexture();
         Nature_EndWindReceiverShader();
         rlEnableBackfaceCulling();
     }

@@ -672,11 +672,11 @@ void main()
     float raySlant = max(0.35, -R_refract.y);
     float opticalPath = clamp(waterDepth / raySlant, 0.01, 5.0);
 
-    vec3 absorptionCoeff = max(u_absorption, vec3(0.52, 0.18, 0.10));
+    vec3 absorptionCoeff = max(u_absorption * 0.62, vec3(0.30, 0.095, 0.055));
     vec3 transmittance = exp(-absorptionCoeff * opticalPath);
 
     // ── 4. WATER CAUSTICS (Strictly Shallow Refracted Photon Focusing) ───────
-    float depthFadeCaustic = smoothstep(0.012, 0.14, waterDepth) * (1.0 - smoothstep(0.42, 0.88, waterDepth));
+    float depthFadeCaustic = smoothstep(0.012, 0.14, waterDepth) * (1.0 - smoothstep(0.55, 1.35, waterDepth));
     vec3 causticLight = vec3(0.0);
     float inlandCausticWeight = 1.0 - surfWeight;
     if (inlandCausticWeight > 0.001 && distSq < 324.0 && depthFadeCaustic * u_causticsStrength > 0.001) {
@@ -692,7 +692,7 @@ void main()
         float causticWave = causticMin * sqrt(max(causticMin, 0.0));
 
         float causticIntensity = smoothstep(0.44, 0.84, causticWave) *
-                                 u_causticsStrength * 0.22 * depthFadeCaustic * inlandCausticWeight;
+                                 u_causticsStrength * 0.30 * depthFadeCaustic * inlandCausticWeight;
         causticLight = effectiveLight * (causticIntensity * transmittance);
     }
 
@@ -888,8 +888,8 @@ void main()
     // ── 8. UNIFIED BEER-LAMBERT WATER TRANSPARENCY ───────────────────────────
     float volumeInScatter = 1.0 - exp(-3.8 * waterDepth);
     float opacityScale = (u_opacityScale > 0.0) ? u_opacityScale : mix(0.62, 0.95, oceanMode);
-    float effectiveDepth = waterDepth * opacityScale;
-    float waterColumnAlpha = clamp(1.0 - exp(-2.0 * effectiveDepth), 0.0, 1.0);
+    float effectiveDepth = waterDepth * opacityScale * ((u_waterShape == 3) ? 0.72 : 1.0);
+    float waterColumnAlpha = clamp(1.0 - exp(-1.30 * effectiveDepth), 0.0, 1.0);
     float glintAlphaBoost = clamp(glintSharp * 0.38, 0.0, 0.26);
     float opticalWaterAlpha = clamp(waterColumnAlpha + (1.0 - waterColumnAlpha) * fresnel * 0.62 * reflectScale + glintAlphaBoost, 0.0, 1.0);
 
@@ -935,7 +935,7 @@ void main()
         // immediately readable from elevated hilltop overlooks.
         float shoalCurve = exp(-waterDepth * (1.75 / depthRange));
         vec3 depthBlend = clamp(mix(vec3(shoalCurve), transmittance, 0.58), 0.0, 1.0);
-        waterVolumeColor = mix(deepTint, shallowTint, depthBlend);
+        waterVolumeColor = mix(deepTint * ((u_waterShape == 3) ? 0.82 : 1.0), shallowTint, depthBlend);
     }
     float scatterDensity = 0.42 + 0.58 * volumeInScatter;
     waterVolumeColor *= (1.0 - 0.45 * bankShadow) * waterSurfaceShade;

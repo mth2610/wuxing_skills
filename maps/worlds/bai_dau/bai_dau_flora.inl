@@ -716,7 +716,7 @@ static void CreateVillageFlora(void)
         .bladeSegments = 4,
         .bladeWidthScale = 0.165f,
         .grassGrowthForm = MAP_MEADOW_GROWTH_GRASS,
-        .fullCurveDistance = (baseline || fullCurves) ? 0.0f : 18.0f,
+        .fullCurveDistance = (baseline || fullCurves) ? 0.0f : 8.5f,
         .packedAtlas = true,
         .noFocalLod = true,
         .useGrassTiers = true,

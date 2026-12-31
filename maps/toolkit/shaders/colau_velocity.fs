@@ -4,11 +4,13 @@
 precision highp float;
 #endif
 
+uniform sampler2D u_coLauSilkAtlas;
+
 in vec4 v_currClip;
 in vec4 v_prevClip;
-in vec2 v_strandUV;
+in vec2 v_st;
+flat in float v_isPlume;
 in float v_plumeFade;
-flat in float v_isStrand;
 in float v_reactive;
 
 layout(location = 0) out vec4 outNormalRM;
@@ -17,14 +19,11 @@ layout(location = 2) out vec4 outFlags;
 
 void main()
 {
-    float edgeDist = abs(v_strandUV.x);
-    float along = v_strandUV.y;
-    float longitudinal = mix(0.45, 1.0, smoothstep(0.0, 0.16, along));
-    float edgeCoverage = 1.0 - smoothstep(0.38, 0.98, edgeDist);
-    float alpha = v_isStrand > 0.5
-        ? min(1.0, 1.75 * longitudinal * edgeCoverage * v_plumeFade)
+    vec4 texel = texture(u_coLauSilkAtlas, v_st);
+    float a = (v_isPlume > 0.5)
+        ? smoothstep(0.14, 0.68, texel.a) * v_plumeFade
         : v_plumeFade;
-    if (alpha < 0.26)
+    if (a < 0.42)
         discard;
 
     vec2 currUV = (v_currClip.xy / max(abs(v_currClip.w), 1e-5)) * 0.5 + 0.5;

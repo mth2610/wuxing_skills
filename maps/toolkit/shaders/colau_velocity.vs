@@ -1,12 +1,9 @@
 #version 330
 #include "maps/toolkit/shaders/nature_wind_impact.glsl"
 #include "maps/toolkit/shaders/nature_wind_field.glsl"
+#include "maps/toolkit/shaders/meadow_wave.glsl"
 
-in vec3 vertexPosition;
-in vec2 vertexTexCoord;
-in vec3 vertexNormal;
-in vec4 vertexTangent;
-in vec2 vertexTexCoord2;
+in vec3 vertexPosition; // x = shapeX [-0.5..0.5], y = yNorm [0..1], z = isPlume [0 or 1]
 
 uniform mat4 mvp;
 uniform vec3 u_worldOffset;
@@ -27,15 +24,10 @@ uniform int u_lodStride;
 
 out vec4 v_currClip;
 out vec4 v_prevClip;
-out vec2 v_strandUV;
+out vec2 v_st;
+flat out float v_isPlume;
 out float v_plumeFade;
-flat out float v_isStrand;
 out float v_reactive;
-
-vec3 RotY(vec3 v, float c, float s)
-{
-    return vec3(c * v.x + s * v.z, v.y, -s * v.x + c * v.z);
-}
 
 void main()
 {
@@ -51,67 +43,44 @@ void main()
     float stemH = max(tex1.x, 0.72);
     float sc = max(tex1.y, 0.4);
     float yaw = tex1.z;
-    float cYaw = cos(yaw);
-    float sYaw = sin(yaw);
 
-    float u = vertexTexCoord.x;
-    float v = vertexTexCoord.y;
-    float rd = vertexTexCoord2.x;
-    float isStrand = step(0.5, vertexTangent.w);
+    float shapeX = vertexPosition.x;
+    float yNorm = vertexPosition.y;
+    float isPlume = step(0.5, vertexPosition.z);
 
-    vec3 pModel = vertexPosition * sc;
-    float hNorm = clamp(vertexPosition.y / 1.65, 0.0, 1.0);
-    float extraArch = (-0.06 + 0.34 * fract(seed * 7.31)) * sc;
-    pModel.x += hNorm * hNorm * extraArch;
-    pModel.y *= (stemH / 1.65);
-    pModel.y -= hNorm * hNorm * max(extraArch, 0.0) * 0.24;
-
-    vec3 baseLocal = RotY(pModel, cYaw, sYaw);
-    float yScale = stemH / 1.65;
-    vec3 T = normalize(RotY(vertexTangent.xyz * vec3(1.0, yScale, 1.0), cYaw, sYaw));
     vec3 rootWorld = rootLocal + u_worldOffset;
+    vec3 toCamRoot = u_viewPos - rootWorld;
+    float distToCam = sqrt(max(dot(toCamRoot, toCamRoot), 1e-6));
+    float xzLenSq = dot(toCamRoot.xz, toCamRoot.xz);
+    vec2 sideXZ = (xzLenSq > 1e-5)
+        ? (vec2(toCamRoot.z, -toCamRoot.x) * inversesqrt(xzLenSq))
+        : vec2(1.0, 0.0);
 
-    vec3 currOffset = CoLauWindOffsetAt(rootWorld, seed, stemH, hNorm, u, rd, sc, isStrand,
-                                        u_time, u_interactionMap, u_interactionCenter, u_interactionEnabled);
-    vec3 prevOffset = CoLauWindOffsetAt(rootWorld, seed, stemH, hNorm, u, rd, sc, isStrand,
-                                        u_prevTime, u_prevInteractionMap, u_prevInteractionCenter, u_prevInteractionEnabled);
+    float show = 1.0 - smoothstep(64.0 + 10.0 * seed, 88.0, distToCam);
+    float plumeFullW = (0.145 + 0.095 * fract(seed * 31.0)) * (1.0 + 0.022 * distToCam);
+    float stemFullW = (0.011 + 0.00055 * distToCam) * mix(1.0, 0.62, clamp(yNorm / 0.635, 0.0, 1.0));
+    float fullWidth = mix(stemFullW, plumeFullW, isPlume) * show;
 
-    vec3 currLocal = baseLocal + currOffset;
-    vec3 prevLocal = baseLocal + prevOffset;
-    vec3 currWorld = rootWorld + currLocal;
-    vec3 prevWorld = rootWorld + prevLocal;
+    CoLauArcState currArc = CoLauEvalArcAt(
+        rootLocal, rootWorld, stemH, sc, yaw, seed, shapeX, yNorm, isPlume,
+        fullWidth, sideXZ, u_time, u_interactionMap, u_interactionCenter, u_interactionEnabled);
+    CoLauArcState prevArc = CoLauEvalArcAt(
+        rootLocal, rootWorld, stemH, sc, yaw, seed, shapeX, yNorm, isPlume,
+        fullWidth, sideXZ, u_prevTime, u_prevInteractionMap, u_prevInteractionCenter, u_prevInteractionEnabled);
 
-    vec3 toCam = u_viewPos - currWorld;
-    float distSq = max(dot(toCam, toCam), 1e-6);
-    float invDist = inversesqrt(distSq);
-    vec3 V = toCam * invDist;
+    vec3 currWorld = currArc.pos + u_worldOffset;
+    vec3 prevWorld = prevArc.pos + u_worldOffset;
 
-    if (isStrand > 0.5) {
-        vec3 sd = cross(T, V);
-        float sdLenSq = dot(sd, sd);
-        if (sdLenSq <= 1e-6) {
-            vec3 ref = abs(T.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-            sd = cross(T, ref);
-            sdLenSq = dot(sd, sd);
-        }
-        sd *= inversesqrt(max(sdLenSq, 1e-8));
-        float strandWidth = 0.015 * sc;
-        vec3 expand = sd * (v * strandWidth) * (0.65 + 0.75 * rd) * pow(max(0.0, 1.0 - u * 0.94), 0.68);
-        currLocal += expand;
-        currWorld += expand;
-        prevWorld += expand;
-    }
-
-    float distToCam = distSq * invDist;
-    float alFactor = isStrand > 0.5 ? (1.0 - 0.30 * smoothstep(0.74, 1.0, u)) : 1.0;
-    v_plumeFade = alFactor * (1.0 - smoothstep(64.0, 84.0, distToCam));
-    v_isStrand = isStrand;
-    v_strandUV = vec2(v, u);
+    float hPlume = clamp((yNorm - 0.58) / 0.42, 0.0, 1.0);
+    float variant = floor(fract(seed * 32.0) * 4.0);
+    v_st = vec2(0.5 + (seed > 0.5 ? shapeX : -shapeX), (0.004 + hPlume * 0.992 + variant) * 0.25);
+    v_isPlume = isPlume;
+    v_plumeFade = show;
     v_currClip = u_currViewProjNoJitter * vec4(currWorld, 1.0);
     v_prevClip = u_prevViewProjNoJitter * vec4(prevWorld, 1.0);
     v_reactive = clamp(length(currWorld - prevWorld) * 14.0, 0.0, 0.60);
 
-    vec4 clipPos = mvp * vec4(rootLocal + currLocal, 1.0);
+    vec4 clipPos = mvp * vec4(currArc.pos, 1.0);
     clipPos.z -= 2.5e-5 * clipPos.w;
     gl_Position = clipPos;
 }

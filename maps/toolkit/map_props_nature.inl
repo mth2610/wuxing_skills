@@ -3249,6 +3249,7 @@ void MapProp_BeginVelocityFrame(void)
         s_velFrameSerial = 1;
 }
 
+#include "maps/toolkit/map_props_wind_wave.inl"
 #include "maps/toolkit/map_props_meadow.inl"
 #include "maps/toolkit/map_props_flowers.inl"
 #include "maps/toolkit/map_props_colau.inl"
