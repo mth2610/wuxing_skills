@@ -2337,6 +2337,35 @@ void MapProp_DrawWaterBed(const MapWaterSurface *water, float time)
     rlEnableTexture(causticId);
     rlActiveTextureSlot(0);
 
+    // Bed refraction: bind the same wake/SWE field the surface shader reads.
+    Vector4 bedWaveBounds = {0.0f, 0.0f, 0.0f, 0.0f};
+    unsigned int bedWaveTexId = 0;
+    if (s_globalSweTex.id > 0 && s_sweActive)
+    {
+        bedWaveTexId = s_globalSweTex.id;
+        bedWaveBounds = (Vector4){s_sweCenterX, s_sweCenterZ, 1.0f / WATER_GLOBAL_SWE_HALF, 1.0f / WATER_GLOBAL_SWE_HALF};
+    }
+    else if (water->waveFieldTex.id > 0)
+    {
+        const bool terrainShape = (water->config.shape == WATER_SHAPE_TERRAIN);
+        const float rX = terrainShape ? water->waveGridRadius : water->config.radiusX;
+        const float rZ = terrainShape ? water->waveGridRadius : water->config.radiusZ;
+        if (rX > 1e-4f && rZ > 1e-4f)
+        {
+            const Vector3 wc = terrainShape ? water->waveGridCenter : water->config.center;
+            bedWaveTexId = water->waveFieldTex.id;
+            bedWaveBounds = (Vector4){wc.x, wc.z, 1.0f / rX, 1.0f / rZ};
+        }
+    }
+    if (s_bedLocWaveBounds >= 0)
+        SetShaderValue(bedShader, s_bedLocWaveBounds, &bedWaveBounds, SHADER_UNIFORM_VEC4);
+    const float bedRefraction = 0.30f;
+    if (s_bedLocRefraction >= 0)
+        SetShaderValue(bedShader, s_bedLocRefraction, &bedRefraction, SHADER_UNIFORM_FLOAT);
+    rlActiveTextureSlot(4);
+    rlEnableTexture(bedWaveTexId ? bedWaveTexId : defaultTexId);
+    rlActiveTextureSlot(0);
+
     int bankPass = 0;
     if (s_bedLocBankPass >= 0)
         SetShaderValue(bedShader, s_bedLocBankPass, &bankPass, SHADER_UNIFORM_INT);
@@ -2358,6 +2387,8 @@ void MapProp_DrawWaterBed(const MapWaterSurface *water, float time)
             SetShaderValue(bedShader, s_bedLocBankPass, &bankPass, SHADER_UNIFORM_INT);
     }
 
+    rlActiveTextureSlot(4);
+    rlDisableTexture();
     rlActiveTextureSlot(3);
     rlDisableTexture();
     rlActiveTextureSlot(2);

@@ -5,7 +5,7 @@
   "autoQuality": 0,
   "renderScale": 1.00,
   "adaptiveScale": 0,
-  "fpsCap": 30,
+  "fpsCap": 0,
   "shadowQuality": 4,
   "contactShadows": 1,
   "gtaoEnabled": 1,

@@ -115,6 +115,9 @@ static int s_bedLocAbsorption = -1;
 static int s_bedLocDeepColor = -1;
 static int s_bedLocShallowColor = -1;
 static int s_bedLocCausticTex = -1;
+static int s_bedLocWaveFieldTex = -1;
+static int s_bedLocWaveBounds = -1;
+static int s_bedLocRefraction = -1;
 static int s_bedLocModelPos = -1;
 
 #define NATURE_INTERACTION_RESOLUTION 64
@@ -2454,6 +2457,9 @@ static Shader Water_GetBedShader(void)
         s_bedLocDeepColor = GetShaderLocation(s_waterBedShader, "u_deepColor");
         s_bedLocShallowColor = GetShaderLocation(s_waterBedShader, "u_shallowColor");
         s_bedLocCausticTex = GetShaderLocation(s_waterBedShader, "u_causticTex");
+        s_bedLocWaveFieldTex = GetShaderLocation(s_waterBedShader, "u_waveFieldTex");
+        s_bedLocWaveBounds = GetShaderLocation(s_waterBedShader, "u_bedWaveBounds");
+        s_bedLocRefraction = GetShaderLocation(s_waterBedShader, "u_refractionStrength");
         s_bedLocModelPos = GetShaderLocation(s_waterBedShader, "u_modelPos");
 
         s_bedShadowLocs.locShadowMap = GetShaderLocation(s_waterBedShader, "shadowMap");
@@ -2473,6 +2479,9 @@ static Shader Water_GetBedShader(void)
         int causticSlot = 1;
         if (s_bedLocCausticTex >= 0)
             SetShaderValue(s_waterBedShader, s_bedLocCausticTex, &causticSlot, SHADER_UNIFORM_INT);
+        int bedWaveSlot = 4;
+        if (s_bedLocWaveFieldTex >= 0)
+            SetShaderValue(s_waterBedShader, s_bedLocWaveFieldTex, &bedWaveSlot, SHADER_UNIFORM_INT);
         int bedDynShadowSlot = 2;
         if (s_bedShadowLocs.locShadowMap >= 0)
             SetShaderValue(s_waterBedShader, s_bedShadowLocs.locShadowMap, &bedDynShadowSlot, SHADER_UNIFORM_INT);

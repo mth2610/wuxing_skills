@@ -3,6 +3,9 @@
 #include "core/shaders/common/specular_aa.glsl"
 #include "maps/toolkit/shaders/map_shadow.glsl"
 
+// Must match WATER_FIELD_SIZE in maps/toolkit/map_props.h (CPU wake field resolution).
+#define WATER_FIELD_SIZE_F 128.0
+
 in vec3 fragPosition;
 in vec2 fragLakeCoord;
 in vec2 fragWorldXZ;
@@ -315,13 +318,35 @@ void main()
     // Dual-layer domain-warped multi-octave wave normal/height (Thuy-Long-Tram WebGL2 lake)
     float silkWaveFalloff = 1.0 - smoothstep(14.0, 56.0, distToCam);
     vec2 waveWind = vec2(cos(t * 0.42), sin(t * 0.42));
-    vec2 wFlowOff = fract(flowVel * (-t * 0.055));
-    vec2 wUvA = fragWorldXZ * vec2(0.25, 0.095) + fract(waveWind * 0.056) + wFlowOff;
-    vec4 wARaw = textureGrad(u_waveNormalTex, wUvA, xzDx * vec2(0.25, 0.095), xzDy * vec2(0.25, 0.095));
-    vec3 wA = wARaw.xyz - 0.5;
-    vec2 wUvB = fragWorldXZ * vec2(0.61, 0.25) - fract(waveWind * 0.17) + wFlowOff * 1.65 + 0.047 * wA.xy;
-    vec4 wBRaw = textureGrad(u_waveNormalTex, wUvB, xzDx * vec2(0.61, 0.25), xzDy * vec2(0.61, 0.25));
-    vec3 wB = wBRaw.xyz - 0.5;
+    vec2 wUvA0 = fragWorldXZ * vec2(0.25, 0.095) + fract(waveWind * 0.056);
+    vec2 wUvB0 = fragWorldXZ * vec2(0.61, 0.25) - fract(waveWind * 0.17);
+    vec2 wDxA = xzDx * vec2(0.25, 0.095), wDyA = xzDy * vec2(0.25, 0.095);
+    vec2 wDxB = xzDx * vec2(0.61, 0.25),  wDyB = xzDy * vec2(0.61, 0.25);
+    vec3 wA, wB;
+    vec4 wBRaw;
+    if (effFlowLenSq > 1e-4) {
+        // Two-phase flow advection (as the WebGL river does): each wave layer is scrolled along the
+        // current by two sawtooth offsets half a cycle apart and cross-faded where each one is
+        // mid-cycle. The old single fract() offset snapped the whole pattern back once per cycle.
+        float flowPh = t * 0.18 + dot(fragWorldXZ, vec2(0.041, -0.056));
+        float fa = fract(flowPh), fb = fract(flowPh + 0.5);
+        float fw = abs(2.0 * fa - 1.0);
+        float fwBoost = 1.0 + fw * (1.0 - fw) * 1.25;   // restores contrast lost mid-blend
+        vec2 offA = -flowVel * (fa - 0.5) * 0.30;
+        vec2 offB = -flowVel * (fb - 0.5) * 0.30;
+        vec3 a0 = textureGrad(u_waveNormalTex, wUvA0 + offA, wDxA, wDyA).xyz - 0.5;
+        vec3 a1 = textureGrad(u_waveNormalTex, wUvA0 + offB + vec2(0.46, 0.375), wDxA, wDyA).xyz - 0.5;
+        wA = mix(a0, a1, fw) * fwBoost;
+        vec2 warpB = 0.047 * wA.xy;
+        vec4 b0 = textureGrad(u_waveNormalTex, wUvB0 + offA * 1.65 + warpB, wDxB, wDyB);
+        vec4 b1 = textureGrad(u_waveNormalTex, wUvB0 + offB * 1.65 + warpB + vec2(0.21, 0.58), wDxB, wDyB);
+        wBRaw = mix(b0, b1, fw);
+        wB = (wBRaw.xyz - 0.5) * fwBoost;
+    } else {
+        wA = textureGrad(u_waveNormalTex, wUvA0, wDxA, wDyA).xyz - 0.5;
+        wBRaw = textureGrad(u_waveNormalTex, wUvB0 + 0.047 * wA.xy, wDxB, wDyB);
+        wB = wBRaw.xyz - 0.5;
+    }
     vec2 silkWave = wA.xy * 0.68 + wB.xy * 0.48;
     float silkWaveH = wA.z + 0.56 * wB.z;
 
@@ -465,10 +490,20 @@ void main()
             gridFade = (1.0 - edge.x) * (1.0 - edge.y);
         }
         if (gridFade > 0.001) {
-            vec4 waveField = textureGrad(u_waveFieldTex, waveUv, wUvDx, wUvDy);
+            // C1-continuous (smoothstep-weighted) bilinear fetch: plain bilinear on the 128x128
+            // 8-bit wake grid has slope kinks at every texel edge, which read as a faceted diamond
+            // lattice in ripple normals at close range. Easing the fractional coordinate keeps the
+            // same single fetch while making slope continuous across texels.
+            vec2 waveTexel = waveUv * vec2(float(WATER_FIELD_SIZE_F)) + 0.5;
+            vec2 waveCell = floor(waveTexel);
+            vec2 waveFrac = waveTexel - waveCell;
+            waveFrac = waveFrac * waveFrac * (3.0 - 2.0 * waveFrac);
+            vec2 waveUvSmooth = (waveCell + waveFrac - 0.5) / float(WATER_FIELD_SIZE_F);
+            vec4 waveField = textureGrad(u_waveFieldTex, waveUvSmooth, wUvDx, wUvDy);
             vec2 waveDev = waveField.rg - vec2(128.0 / 255.0);
             float devLen = length(waveDev);
-            float waveGate = smoothstep(0.006, 0.022, devLen);
+            // Lower dead-zone so fading wake tails dissolve smoothly instead of popping out.
+            float waveGate = smoothstep(0.0025, 0.016, devLen);
             // Physical dh/dx, dh/dz slopes decoded directly from the 2D SWE heightfield
             float slopeScale = isGlobalSwe ? 2.38 : 1.65;
             interactSlope += waveDev * (slopeScale * gridFade * waveGate);
