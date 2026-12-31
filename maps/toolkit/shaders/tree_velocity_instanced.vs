@@ -153,6 +153,15 @@ void main()
     float c = cos(rotRad);
     float s = sin(rotRad);
     vec3 lp = vec3(vertexPosition.x * scaleXZ, vertexPosition.y * scaleY, vertexPosition.z * scaleXZ);
+    // Mirror visible-pass per-instance asymmetric crown flex so motion vectors stay registered.
+    float flex = smoothstep(2.0, 9.0, lp.y);
+    if (flex > 0.001) {
+        float pAng = phase * 6.2831853;
+        float cp = cos(pAng);
+        float sp = sin(pAng);
+        lp.xz *= 1.0 + vec2(cp, -cp) * (flex * 0.14);
+        lp.xz += vec2(sp, cp) * (flex * 0.28);
+    }
     vec3 worldBase = vec3(
         instPos.x + lp.x * c + lp.z * s,
         instPos.y + lp.y,

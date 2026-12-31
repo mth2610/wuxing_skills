@@ -155,6 +155,8 @@ typedef struct {
 } XdlcCast;
 
 static XdlcCast s_casts[XDLC_MOVE_COUNT][MAX_AGENTS];
+// Exclusive bound, trimmed lazily so aborts and recasts keep owner order.
+static int s_ownerEnd[XDLC_MOVE_COUNT];
 static const VoHocSkillDef *s_defs[XDLC_MOVE_COUNT];
 static int s_skillIds[XDLC_MOVE_COUNT];
 
@@ -1019,6 +1021,7 @@ void Xdlc_Cast(XdlcMove move, int owner, Vector3 start, Vector3 target)
 
     Xdlc_ResetSlot(cast);
     cast->phase       = XDLC_PHASE_WINDUP;
+    if (s_ownerEnd[move] <= owner) s_ownerEnd[move] = owner + 1;
     cast->origin      = origin;
     cast->aim         = aim;
     cast->yaw         = aimYaw;
@@ -1091,7 +1094,9 @@ void Xdlc_Update(XdlcMove move, float dt)
     const XdlcMoveSpec *sp = &kXdlcMoves[move];
     if (!s_defs[move] || !(dt > 0.0f)) return;
 
-    for (int owner = 0; owner < MAX_AGENTS; owner++) {
+    while (s_ownerEnd[move] > 0 && s_casts[move][s_ownerEnd[move] - 1].phase == XDLC_PHASE_INACTIVE)
+        s_ownerEnd[move]--;
+    for (int owner = 0; owner < s_ownerEnd[move]; owner++) {
         XdlcCast *cast = &s_casts[move][owner];
         if (cast->clapTimer > 0.0f) cast->clapTimer = fmaxf(0.0f, cast->clapTimer - dt);
         if (cast->phase == XDLC_PHASE_INACTIVE) continue;
@@ -1336,7 +1341,7 @@ void Xdlc_Draw(XdlcMove move)
     Camera3D cam = camera;
 
     if (move == XDLC_DIEM_CHUONG || move == XDLC_XUNG_THIEN || move == XDLC_HO_TAM) {
-        for (int owner = 0; owner < MAX_AGENTS; owner++) {
+        for (int owner = 0; owner < s_ownerEnd[move]; owner++) {
             const XdlcCast *cast = &s_casts[move][owner];
             if (cast->clapTimer > 0.0f) {
                 float p = 1.0f - Clamp(cast->clapTimer / 0.18f, 0.0f, 1.0f);
@@ -1347,7 +1352,7 @@ void Xdlc_Draw(XdlcMove move)
 
     if (move == XDLC_XUNG_THIEN) {
         /* Draw twin mirrored spinning FireRingBlade chakrams curving along Bézier scissor arcs */
-        for (int owner = 0; owner < MAX_AGENTS; owner++) {
+        for (int owner = 0; owner < s_ownerEnd[move]; owner++) {
             const XdlcCast *cast = &s_casts[XDLC_XUNG_THIEN][owner];
             if (cast->phase != XDLC_PHASE_ACTIVE) continue;
             float t01 = Clamp(cast->time / XDLC_RING_DURATION, 0.0f, 1.0f);
@@ -1368,7 +1373,7 @@ void Xdlc_Draw(XdlcMove move)
         }
     } else if (move == XDLC_LUU_TINH) {
         /* Move 5 EXCLUSIVE: streaking rapid-fire plunging 3D Fire Palm Seals + subtle landing ring */
-        for (int owner = 0; owner < MAX_AGENTS; owner++) {
+        for (int owner = 0; owner < s_ownerEnd[move]; owner++) {
             const XdlcCast *cast = &s_casts[XDLC_LUU_TINH][owner];
             if (cast->phase == XDLC_PHASE_INACTIVE) continue;
             for (int b = 0; b < XDLC_DIVE_BEATS; b++) {
@@ -1398,11 +1403,12 @@ void Xdlc_Unload(XdlcMove move)
     for (int owner = 0; owner < MAX_AGENTS; owner++) {
         Xdlc_ClearCast(&s_casts[move][owner], owner, true);
     }
+    s_ownerEnd[move] = 0;
 }
 
 bool Xdlc_IsProjectileCoiling(void)
 {
-    for (int owner = 0; owner < MAX_AGENTS; owner++) {
+    for (int owner = 0; owner < s_ownerEnd[XDLC_XUNG_THIEN]; owner++) {
         const XdlcCast *cast = &s_casts[XDLC_XUNG_THIEN][owner];
         if (cast->phase == XDLC_PHASE_ACTIVE && (cast->ringActive[0] || cast->ringActive[1])) return true;
     }
@@ -1413,7 +1419,7 @@ int Xdlc_GetProjectiles(SkillProjectile *outProjectiles, int maxProjectiles)
 {
     if (!outProjectiles || maxProjectiles <= 0) return 0;
     int n = 0;
-    for (int owner = 0; owner < MAX_AGENTS && n < maxProjectiles; owner++) {
+    for (int owner = 0; owner < s_ownerEnd[XDLC_XUNG_THIEN] && n < maxProjectiles; owner++) {
         const XdlcCast *cast = &s_casts[XDLC_XUNG_THIEN][owner];
         if (cast->phase != XDLC_PHASE_ACTIVE) continue;
         for (int i = 0; i < 2 && n < maxProjectiles; i++) {
@@ -1431,7 +1437,7 @@ int Xdlc_GetProjectiles(SkillProjectile *outProjectiles, int maxProjectiles)
 void Xdlc_DeactivateProjectile(int index)
 {
     int seen = 0;
-    for (int owner = 0; owner < MAX_AGENTS; owner++) {
+    for (int owner = 0; owner < s_ownerEnd[XDLC_XUNG_THIEN]; owner++) {
         XdlcCast *cast = &s_casts[XDLC_XUNG_THIEN][owner];
         if (cast->phase != XDLC_PHASE_ACTIVE) continue;
         for (int i = 0; i < 2; i++) {

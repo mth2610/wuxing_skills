@@ -34,6 +34,8 @@ The engine uses an auto-scan script, `generate_map_registry.py` — it recursive
 
 The toolkit consists of several files, all **owned by the Map Agent** (not the Core Agent — `prop_lit`/`grass_material` used to live in `core/` but have fully moved here since only `maps/` uses them). `map_props.h`'s implementation is split into one `.inl` file per prop type (`map_props_ground.inl`, `map_props_strip.inl`, `map_props_rocks.inl`), `#include`d back into `map_props.c` — adding a new prop type means adding a new `.inl` + `#include`ing it into `map_props.c`, not writing directly into `map_props.c`.
 
+`bool MapManager_HasGroundDisplacement(void)` in `maps/map_manager.h` reports whether any ground displacement callback is registered. A flat map can reuse its undeformed vertices while this returns false. A registered callback may still return zero at a given point. Wave parameters alone do not cover other displacement sources.
+
 ### `maps/toolkit/map_props.h` — the main function set, use this first
 
 `bool MapProp_IndexStaticMesh(Mesh *mesh)` packs owned static triangle streams before upload. It compares all supplied vertex attributes byte for byte and preserves triangle order. On failure the original streams remain usable. See `map_props_mesh_index.inl`.
@@ -1296,6 +1298,7 @@ Cloud noise uses a separate ResourceManager mipmapped trilinear/repeat variant. 
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-31 | Codex | §1b Ground displacement query | `map_manager.h`, `map_manager.c`, `default_arena.c` | Ground-truth |
 | 2026-12-21 | Codex | §1b Đồ Bàn, gates and Champa kit | `map_earthwork.c`, `do_ban.c`, `map_champa_kit.c`, `test_do_ban.py`, site and museum references above | Ground-truth and inferred reconstruction |
 | 2026-12-21 | Codex | §1b Cổ Loa and Đông Sơn props | `map_dong_son.inl`, `co_loa.c`, museum and archaeological references above | Ground-truth and inferred reconstruction |
 | 2026-12-19 | Codex | Rock terrain fit, groups and roadside clusters | `map_props.h`, `map_props_rocks.inl`, `lam_kinh_road_flora.inl`, `test_rock_placement.py` | Ground-truth |

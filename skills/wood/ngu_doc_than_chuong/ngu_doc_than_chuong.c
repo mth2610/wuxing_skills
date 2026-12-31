@@ -107,6 +107,8 @@ typedef struct {
 } NdtcCast;
 
 static NdtcCast s_casts[NDTC_MOVE_COUNT][MAX_AGENTS];
+// Exclusive bound, trimmed lazily so aborts and recasts keep owner order.
+static int s_ownerEnd[NDTC_MOVE_COUNT];
 static const VoHocSkillDef *s_defs[NDTC_MOVE_COUNT];
 static int s_skillIds[NDTC_MOVE_COUNT];
 static float s_minorBonusIcd[MAX_AGENTS];
@@ -318,6 +320,7 @@ static bool Ndtc_ApplyVenomMark(int owner, int target, int stacks)
     int tier = VoHoc_GetAgentSetTier(owner, VH_SET_NGU_DOC_THAN_CHUONG);
     if (tier >= VO_HOC_TIER_MINOR_COUNT && s_minorBonusIcd[owner] <= 0.0f) {
         s_minorBonusIcd[owner] = 6.0f;
+        if (s_ownerEnd[NDTC_XA_ANH] <= owner) s_ownerEnd[NDTC_XA_ANH] = owner + 1;
         Entity_RestoreMana(owner, 6.0f);
         if (victim->statuses[STATUS_POISON].duration > 0.0f) {
             Entity_ApplyStatus(target, STATUS_POISON,
@@ -371,6 +374,7 @@ static void Ndtc_ApplyHitEffects(NdtcMove move, NdtcCast *cast, int owner, int t
         VoHoc_GetAgentSetTier(owner, VH_SET_NGU_DOC_THAN_CHUONG) >= VO_HOC_TIER_MAJOR_COUNT &&
         s_majorBonusIcd[owner] <= 0.0f) {
         s_majorBonusIcd[owner] = 10.0f;
+        if (s_ownerEnd[NDTC_XA_ANH] <= owner) s_ownerEnd[NDTC_XA_ANH] = owner + 1;
         int sid = s_skillIds[NDTC_THIEM_THU];
         float rem = SkillManager_GetCooldownRemaining(sid, owner);
         SkillManager_TriggerCooldown(sid, owner, rem * 0.65f);
@@ -1079,6 +1083,7 @@ void Ndtc_Cast(NdtcMove move, int owner, Vector3 start, Vector3 target)
 
     Ndtc_ResetSlot(cast);
     cast->phase = NDTC_PHASE_WINDUP;
+    if (s_ownerEnd[move] <= owner) s_ownerEnd[move] = owner + 1;
     cast->origin = origin;
     cast->aim = aim;
     cast->targetPos = target;
@@ -1140,7 +1145,14 @@ void Ndtc_Update(NdtcMove move, float dt)
     const NdtcMoveSpec *sp = &kNdtcMoves[move];
     if (!s_defs[move] || !(dt > 0.0f)) return;
 
-    for (int owner = 0; owner < MAX_AGENTS; owner++) {
+    // Any move can start a set cooldown, but only Xa Anh advances it.
+    while (s_ownerEnd[move] > 0) {
+        int last = s_ownerEnd[move] - 1;
+        if (s_casts[move][last].phase != NDTC_PHASE_INACTIVE) break;
+        if (move == NDTC_XA_ANH && (s_minorBonusIcd[last] > 0.0f || s_majorBonusIcd[last] > 0.0f)) break;
+        s_ownerEnd[move]--;
+    }
+    for (int owner = 0; owner < s_ownerEnd[move]; owner++) {
         if (move == NDTC_XA_ANH) {
             if (s_minorBonusIcd[owner] > 0.0f) s_minorBonusIcd[owner] = fmaxf(0.0f, s_minorBonusIcd[owner] - dt);
             if (s_majorBonusIcd[owner] > 0.0f) s_majorBonusIcd[owner] = fmaxf(0.0f, s_majorBonusIcd[owner] - dt);
@@ -1249,7 +1261,7 @@ void Ndtc_Update(NdtcMove move, float dt)
 
 void Ndtc_Draw(NdtcMove move)
 {
-    for (int owner = 0; owner < MAX_AGENTS; owner++) {
+    for (int owner = 0; owner < s_ownerEnd[move]; owner++) {
         const NdtcCast *cast = &s_casts[move][owner];
 
         /* Flying 3D Venom Palm Seal projectile for Move 2 (strictly perpendicular to 3D flightDir) */
@@ -1290,11 +1302,12 @@ void Ndtc_Unload(NdtcMove move)
             s_majorBonusIcd[owner] = 0.0f;
         }
     }
+    s_ownerEnd[move] = 0;
 }
 
 bool Ndtc_IsProjectileCoiling(void)
 {
-    for (int owner = 0; owner < MAX_AGENTS; owner++) {
+    for (int owner = 0; owner < s_ownerEnd[NDTC_NGO_CONG]; owner++) {
         if (s_casts[NDTC_NGO_CONG][owner].phase == NDTC_PHASE_WINDUP) return true;
     }
     return false;
@@ -1304,7 +1317,7 @@ int Ndtc_GetProjectiles(SkillProjectile *outProjectiles, int maxProjectiles)
 {
     if (!outProjectiles || maxProjectiles <= 0) return 0;
     int count = 0;
-    for (int owner = 0; owner < MAX_AGENTS && count < maxProjectiles; owner++) {
+    for (int owner = 0; owner < s_ownerEnd[NDTC_NGO_CONG] && count < maxProjectiles; owner++) {
         const NdtcCast *c = &s_casts[NDTC_NGO_CONG][owner];
         if (c->phase != NDTC_PHASE_ACTIVE) continue;
         outProjectiles[count++] = (SkillProjectile){
@@ -1319,7 +1332,7 @@ int Ndtc_GetProjectiles(SkillProjectile *outProjectiles, int maxProjectiles)
 void Ndtc_DeactivateProjectile(int index)
 {
     int seen = 0;
-    for (int owner = 0; owner < MAX_AGENTS; owner++) {
+    for (int owner = 0; owner < s_ownerEnd[NDTC_NGO_CONG]; owner++) {
         NdtcCast *c = &s_casts[NDTC_NGO_CONG][owner];
         if (c->phase != NDTC_PHASE_ACTIVE) continue;
         if (seen == index) {

@@ -8,8 +8,10 @@
 /* Volume shaders compose common headers, UV deformation, SurfaceFlow and FX
  * helpers in one source. 64 KiB silently truncated trail_volume.fs after the
  * FX include, dropping main() and producing RLVK's misleading "Missing entry
- * point" error. Keep generous headroom for future shared shader modules. */
-#define MAX_SHADER_SIZE (128 * 1024)
+ * point" error. The complete ground_splat.fs now exceeds 128 KiB. Give only
+ * the root translation unit more space, including room for injected defines. */
+#define MAX_INCLUDE_SIZE (128 * 1024)
+#define MAX_SHADER_SIZE  (256 * 1024)
 
 static char *ProcessIncludes(const char *filePath, int depth);
 
@@ -26,7 +28,8 @@ static char *ProcessIncludes(const char *filePath, int depth) {
     return NULL;
   }
 
-  char *output = (char *)RL_MALLOC(MAX_SHADER_SIZE);
+  const int capacity = depth == 0 ? MAX_SHADER_SIZE : MAX_INCLUDE_SIZE;
+  char *output = (char *)RL_MALLOC(capacity);
   if (!output) {
     UnloadFileText(src);
     return NULL;
@@ -42,14 +45,14 @@ static char *ProcessIncludes(const char *filePath, int depth) {
     if (!includeKw) {
       // Không còn #include, copy phần còn lại vào output
       int rem = (int)strlen(cursor);
-      if (outLen + rem < MAX_SHADER_SIZE - 1) {
+      if (outLen + rem < capacity - 1) {
         memcpy(output + outLen, cursor, rem);
         outLen += rem;
         output[outLen] = '\0';
       }
       else {
         TraceLog(LOG_ERROR, "SHADER: expanded source exceeds %d bytes: %s",
-                 MAX_SHADER_SIZE, filePath);
+                 capacity, filePath);
         RL_FREE(output);
         UnloadFileText(src);
         return NULL;
@@ -59,14 +62,14 @@ static char *ProcessIncludes(const char *filePath, int depth) {
 
     // Copy mọi thứ trước #include
     int before = (int)(includeKw - cursor);
-    if (outLen + before < MAX_SHADER_SIZE - 1) {
+    if (outLen + before < capacity - 1) {
       memcpy(output + outLen, cursor, before);
       outLen += before;
       output[outLen] = '\0';
     }
     else {
       TraceLog(LOG_ERROR, "SHADER: expanded source exceeds %d bytes: %s",
-               MAX_SHADER_SIZE, filePath);
+               capacity, filePath);
       RL_FREE(output);
       UnloadFileText(src);
       return NULL;
@@ -95,14 +98,14 @@ static char *ProcessIncludes(const char *filePath, int depth) {
     char *included = ProcessIncludes(includePath, depth + 1);
     if (included) {
       int incLen = (int)strlen(included);
-      if (outLen + incLen < MAX_SHADER_SIZE - 1) {
+      if (outLen + incLen < capacity - 1) {
         memcpy(output + outLen, included, incLen);
         outLen += incLen;
         output[outLen] = '\0';
       }
       else {
         TraceLog(LOG_ERROR, "SHADER: expanded source exceeds %d bytes: %s",
-                 MAX_SHADER_SIZE, filePath);
+                 capacity, filePath);
         RL_FREE(included);
         RL_FREE(output);
         UnloadFileText(src);
@@ -117,7 +120,7 @@ static char *ProcessIncludes(const char *filePath, int depth) {
       // directive cannot be preceded by another token". Terminate the
       // expansion. Only reached on success (overflow returns above).
       if (outLen > 0 && output[outLen - 1] != '\n' &&
-          outLen + 1 < MAX_SHADER_SIZE - 1) {
+          outLen + 1 < capacity - 1) {
         output[outLen++] = '\n';
         output[outLen] = '\0';
       }

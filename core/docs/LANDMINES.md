@@ -4,6 +4,22 @@
 > Cross-cutting traps (batching hazard, depth-test-vs-mask, `rlFrustum near<1.0`, lit-material-dark, emitter collision) live in root `ENGINE_LANDMINES.md` — read that too.
 > Long session logs and open backlog are in `PROGRESS.md`, not here.
 
+### A shader can compile after its fragment source failed to expand
+
+**Symptom.** A black terrain capture logs an expanded source size error, followed by successful shader compilation and a missing `u_vfxLightCount` warning.
+
+**Cause.** `LoadShaderProcessed` in `core/resource_manager.c` forwards a null fragment source to raylib when expansion fails. The resulting fallback can still have a valid shader ID and be cached.
+
+**Rule.** Check expansion errors before debugging uniforms. `core/shading/shader_preprocessor.c` allows 256 KiB for the full translation unit and 128 KiB per nested include. Run `scripts/run_core_tests.sh shader_preprocessor` to check the real terrain fragment with injected defines.
+
+### Idle terrain still queries the earthquake pools
+
+**Symptom.** The idle VFX tester spends CPU time sampling seismic waves and cracks at floor vertices.
+
+**Cause.** Both effects used to register their height callbacks every update, including frames with empty pools. The crack callback also sampled the same seismic wave again.
+
+**Rule.** Keep displacement slot 1 empty while both pools are idle. `core/composition/earth/earth_ground.inl` combines the old contributions as the wave plus the displacement with greater magnitude, with ties going to the crack. Dropping either contribution changes the visible wave height. Keep counts exact across slot reuse, explicit kills and natural expiry. Run `scripts/run_core_tests.sh earth_ground` for hook and amplitude checks.
+
 ### Immediate-Mode Shaders With Custom Samplers Lose Binding 0 Under `rlvk` Without `texture0`
 
 **Symptom.** A custom immediate-mode shader (`rlBegin`/`rlEnd`) with two custom samplers (`u_crackField`, `u_rockNoise`) and no `uniform sampler2D texture0;` compiles cleanly with no warnings, binds `u_rockNoise` normally, yet `u_crackField` silently samples `1×1` white `(1, 1, 1, 1)`.
@@ -4071,6 +4087,8 @@ Spray uses alpha over the sheet because the snapshot predates both draws.
 
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2026-12-31 | Codex | Fragment source expansion and cached fallback | `core/shading/shader_preprocessor.c`, `core/resource_manager.c`, `core/tests/shader_preprocessor_test.c` | Ground-truth |
+| 2026-12-31 | Codex | Idle terrain and earthquake pools | `core/composition/earth/earth_ground.inl`, `vc_seismic_wave.inl`, `vc_earth_crack.inl`, `core/tests/earth_ground_test.c` | Ground-truth |
 | 2026-12-23 | Codex | SSF stripes and shared water shading | `core/liquid/shaders/liquid_depth_narrow_range.fs`, `core/liquid/shaders/liquid_surface.fs`, `core/composition/visual_composer.c` | Ground-truth |
 | 2026-12-03 | Codex | Simulated gas solver, shader and compositor locations | `environment/volumetric/volumetric_gas.c`, `environment/volumetric/gas_sim.c`, `environment/volumetric/shaders/gas_volume.fs` | Ground-truth |
 | 2026-10-09 | Codex | Bounded field response without longitudinal drift | core/motion/motion_path_transport.h; core/tests/motion_path_response_test.c | Ground-truth |

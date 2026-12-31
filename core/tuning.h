@@ -33,9 +33,9 @@ void Tuning_Init(const char *configPath);
 // false (no-op) past TUNING_MAX_VALUES.
 bool Tuning_RegisterFloat(const char *key, float *value, float defaultValue);
 
-// Poll the config file's mtime; re-parses and re-applies to all registered
-// values only if it changed since the last check (or since Init/last
-// Reload). Cheap to call unconditionally once per frame.
+// Call every frame. Poll immediately after Init and at most every 250 ms
+// of wall time thereafter, including when the file is missing. Reapply all
+// registered values only on an mtime change.
 void Tuning_Update(void);
 
 // Force an immediate reload regardless of mtime (e.g. a debug hotkey).

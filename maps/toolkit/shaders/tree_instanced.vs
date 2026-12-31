@@ -28,6 +28,7 @@ out vec4 fragColor;    // rgb = vertex color * instance tint, a = canopy mask (0
 out vec2 fragTexCoord; // Clean atlas UV for foliage, style band and scaled arc length for bark
 out float v_localY;
 out float v_lodVis;    // [0..1] for even LODs (0, 2); negative [-1..0) for odd LOD1 (complementary Bayer)
+out float v_instPhase;
 out vec4 v_treeState;  // x = dryness, y = scorch, z = canopyShell [0..1], w = leafRank [0..1]
 out vec4 v_lightSpace;
 out vec4 v_staticLightSpace;
@@ -45,6 +46,7 @@ void EmitCulledVertex(vec4 treeState)
     fragTexCoord = vec2(0.0);
     v_localY = 0.0;
     v_lodVis = 0.0;
+    v_instPhase = 0.0;
     v_treeState = treeState;
     v_lightSpace = vec4(0.0, 0.0, 0.0, -1.0);
     v_staticLightSpace = vec4(0.0, 0.0, 0.0, -1.0);
@@ -64,11 +66,28 @@ void main()
         return;
     }
 
-    // Smooth complementary IGN screen-door LOD cross-fade across 4 LODs (0=pos, 1=neg, 2=pos, 3=neg)
+    // Smooth complementary IGN screen-door LOD cross-fade across 4 LODs (0=pos, 1=neg, 2=pos, 3=neg).
+    // Solid opaque bark snaps cleanly at the midpoint so zero Z-fighting occurs and FS has zero discard.
     float lodVis = 1.0;
     float fadeHalf = u_treeLodFade.z;
     if (fadeHalf > 0.01) {
         float lodIdx = u_treeLodFade.w;
+#ifdef TREE_PASS_BARK
+        float camDist = sqrt(max(distSq, 1e-4));
+        float lod0Dist = u_treeLodFade.x;
+        float lod1Dist = u_treeLodFade.y;
+        float lod2Dist = u_treeLod3Fade.x;
+        bool hasLod3 = (lod2Dist > 1.0);
+        if (lodIdx < 0.5) {
+            if (camDist >= lod0Dist) { EmitCulledVertex(vec4(0.0)); return; }
+        } else if (lodIdx < 1.5) {
+            if (camDist < lod0Dist || camDist >= lod1Dist) { EmitCulledVertex(vec4(0.0)); return; }
+        } else if (lodIdx < 2.5) {
+            if (camDist < lod1Dist || (hasLod3 && camDist >= lod2Dist)) { EmitCulledVertex(vec4(0.0)); return; }
+        } else {
+            if (hasLod3 && camDist < lod2Dist) { EmitCulledVertex(vec4(0.0)); return; }
+        }
+#else
         float lod0Lo = max(0.0, u_treeLodFade.x - fadeHalf);
         float lod0Hi = u_treeLodFade.x + fadeHalf;
         float lod1Lo = max(0.0, u_treeLodFade.y - fadeHalf);
@@ -126,6 +145,7 @@ void main()
             }
             lodVis = (vis < 0.995) ? -vis : 1.0;
         }
+#endif
     }
 
     vec4 t1 = FetchTreeTexel(base + 1);
@@ -142,6 +162,9 @@ void main()
     float scorch  = clamp(max(instSco, u_treeGlobalScorch), 0.0, 1.0);
 
     bool isFoliage = (vertexTexCoord.x >= 0.0);
+#ifdef TREE_PASS_BARK
+    isFoliage = false;
+#endif
     float foliageMask = isFoliage ? 1.0 : 0.0;
     float leafRank = 0.5;
     float canopyShell = 0.5;
@@ -165,12 +188,22 @@ void main()
     float c = cos(rotRad);
     float s = sin(rotRad);
     vec3 lp = vec3(vertexPosition.x * scaleXZ, vertexPosition.y * scaleY, vertexPosition.z * scaleXZ);
+    // Per-instance height-dependent crown flex & elliptical spread (Dai_Ngan-style anti-clone silhouette).
+    float flex = smoothstep(2.0, 9.0, lp.y);
+    if (flex > 0.001) {
+        float pAng = phase * 6.2831853;
+        float cp = cos(pAng);
+        float sp = sin(pAng);
+        lp.xz *= 1.0 + vec2(cp, -cp) * (flex * 0.14);
+        lp.xz += vec2(sp, cp) * (flex * 0.28);
+    }
     vec3 world = vec3(
         instPos.x + lp.x * c + lp.z * s,
         instPos.y + lp.y,
         instPos.z - lp.x * s + lp.z * c
     );
 
+#ifndef TREE_PASS_CARD
     // P4.2: Ground-wave seismic lift & trunk tilt
     vec2 seismicSlope;
     float seismicY = EvaluateSeismicDisplacement(instPos.xz, seismicSlope);
@@ -179,6 +212,7 @@ void main()
         vec2 clampedSlope = clamp(seismicSlope, vec2(-0.45), vec2(0.45));
         world.xz -= clampedSlope * (lp.y * 0.65);
     }
+#endif
 
     // Exact inverse-transpose scale for non-uniform scaleXZ != scaleY (preserves snow N.y & lighting)
     vec3 sn = vec3(vertexNormal.x * scaleY, vertexNormal.y * scaleXZ, vertexNormal.z * scaleY);
@@ -200,12 +234,17 @@ void main()
         float hNorm = clamp(lp.y / max(scaleY * 5.2, 1.0), 0.0, 1.0);
         float stiffScale = 1.0 - 0.50 * dryness;
         vec2 macroBend = NatureVegetationWindBend(instPos, vec2(phase, hNorm), u_time, u_windStrength, 0.90);
+#ifdef TREE_PASS_CARD
+        vec2 totalBend = macroBend * stiffScale;
+#else
         vec2 impactBend = (distSq < 12100.0) ? NatureDominantWindImpact(world) : vec2(0.0);
         vec2 totalBend = (macroBend + impactBend) * stiffScale;
+#endif
         float bendSq = dot(totalBend, totalBend);
         if (bendSq > 1e-8) {
             float trunkSway = hNorm * hNorm * 0.40;
             vec2 swayXZ = totalBend * trunkSway;
+#ifndef TREE_PASS_CARD
             if (distSq < 12100.0) {
                 float bendSpeed = sqrt(bendSq);
                 float branchPhase = u_time * 2.1 + phase * 6.283 + lp.x * 0.85 + lp.z * 0.92;
@@ -218,6 +257,7 @@ void main()
                     swayXZ += vec2(sin(frondPhase), cos(frondPhase * 1.13)) * (gustMag * 0.20 * tipFlutterMask);
                 }
             }
+#endif
             world.xz += swayXZ;
             world.y -= bendSq * 0.06 * hNorm;
         }
@@ -233,15 +273,19 @@ void main()
             float(packedRGB & 255)
         ) * (1.0 / 255.0);
         colRGB *= tint;
-    } else if (cleanUV.x < -57.0) {
-        // Valley wood occupies [-64,-58]. The phase byte is stable across
-        // LODs and visibility compaction. Keep the tint after relief fades.
-        int style = 1 + (packedState & 255) % 5;
-        cleanUV.x += float(56 - 8 * style);
-        if (style == 2) colRGB *= vec3(1.16, 0.94, 0.86);
-        if (style == 3) colRGB *= vec3(1.38, 1.32, 1.13);
-        if (style == 4) colRGB *= vec3(1.44, 1.58, 1.61);
-        if (style == 5) colRGB *= vec3(0.91, 1.07, 0.88);
+    } else {
+        // Shift bark V per tree to prevent repeating ring bands across neighboring trunks.
+        cleanUV.y += phase * 3.7;
+        if (cleanUV.x < -57.0) {
+            // Valley wood occupies [-64,-58]. The phase byte is stable across
+            // LODs and visibility compaction. Keep the tint after relief fades.
+            int style = 1 + (packedState & 255) % 5;
+            cleanUV.x += float(56 - 8 * style);
+            if (style == 2) colRGB *= vec3(1.16, 0.94, 0.86);
+            if (style == 3) colRGB *= vec3(1.38, 1.32, 1.13);
+            if (style == 4) colRGB *= vec3(1.44, 1.58, 1.61);
+            if (style == 5) colRGB *= vec3(0.91, 1.07, 0.88);
+        }
     }
 
     fragPosition = world;
@@ -250,8 +294,13 @@ void main()
     fragTexCoord = cleanUV;
     v_localY = lp.y;
     v_lodVis = lodVis;
+    v_instPhase = phase;
     v_treeState = vec4(dryness, scorch, canopyShell, leafRank);
 
+#ifdef TREE_PASS_CARD
+    v_lightSpace = vec4(0.0, 0.0, 0.0, -1.0);
+    v_staticLightSpace = vec4(0.0, 0.0, 0.0, -1.0);
+#else
     if (distSq <= 4624.0) { // 68m shadow receiver cutoff
         vec4 world4 = vec4(world, 1.0);
         v_lightSpace = u_lightVP * world4;
@@ -260,6 +309,7 @@ void main()
         v_lightSpace = vec4(0.0, 0.0, 0.0, -1.0);
         v_staticLightSpace = vec4(0.0, 0.0, 0.0, -1.0);
     }
+#endif
 
     gl_Position = mvp * vec4(world, 1.0);
 }

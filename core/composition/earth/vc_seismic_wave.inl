@@ -4,7 +4,7 @@
 // A true terrain-deforming seismic wave propagating from caster socket to target.
 //
 // 1. True Terrain Deformation (Không vẽ đè lên địa hình):
-//    - Directly deforms the actual ground height via MapManager_SetGroundDisplacementHook.
+//    - Directly deforms the actual ground height via MapManager_RegisterGroundDisplacementHook.
 //    - Any map surface (including the arena floor mesh in default_arena) queries
 //      MapManager_GetGroundHeightAt and physically heaves up in a continuous 3D
 //      Rayleigh solitary ground wave.
@@ -129,9 +129,11 @@ static float SeismicWave_CalcDisplacement(float s, float w, float frontDist,
 float VC_SeismicWave_GetGroundDisplacementAt(float x, float z)
 {
     float totalDY = 0.0f;
-    for (int i = 0; i < VC_SEISMIC_WAVE_MAX_INSTANCES; i++) {
+    int remaining = s_activeSeismicWaveCount;
+    for (int i = 0; remaining && i < VC_SEISMIC_WAVE_MAX_INSTANCES; i++) {
         const VC_SeismicWaveInstance *inst = &s_seismicWaveInstances[i];
         if (!inst->active) continue;
+        --remaining;
 
         // Vector from source to (x, z)
         float dx = x - inst->config.source.x;
@@ -436,10 +438,6 @@ int VFX_ComposeSeismicWaveEx(Vector3 source, Vector3 target, const VFX_SeismicWa
 {
     if (!cfg) cfg = VFX_SeismicWave_GetLiveConfig();
 
-    // Register on displacement slot 0 (EarthCrack uses slot 1)
-    MapManager_RegisterGroundDisplacementHook(0, VC_SeismicWave_GetGroundDisplacementAt);
-    MapManager_SetGroundWaveParamsHook(VC_SeismicWave_GetPrimaryWaveData);
-
     float distXZ = sqrtf((target.x - source.x) * (target.x - source.x) +
                          (target.z - source.z) * (target.z - source.z));
     if (distXZ < 0.25f) return 0; // target too close to source
@@ -463,6 +461,7 @@ int VFX_ComposeSeismicWaveEx(Vector3 source, Vector3 target, const VFX_SeismicWa
     }
     if (!inst) return 0;
 
+    if (!inst->active) ++s_activeSeismicWaveCount;
     memset(inst, 0, sizeof(VC_SeismicWaveInstance));
     inst->active = true;
     inst->id = s_seismicWaveNextId++;
@@ -486,6 +485,7 @@ int VFX_ComposeSeismicWaveEx(Vector3 source, Vector3 target, const VFX_SeismicWa
     inst->impactTriggered = false;
     inst->impactTimer = 0.0f;
 
+    EarthGround_SyncHooks();
     return inst->id;
 }
 
@@ -500,6 +500,8 @@ void VFX_KillSeismicWave(int handle)
     for (int i = 0; i < VC_SEISMIC_WAVE_MAX_INSTANCES; i++) {
         if (s_seismicWaveInstances[i].active && s_seismicWaveInstances[i].id == handle) {
             s_seismicWaveInstances[i].active = false;
+            --s_activeSeismicWaveCount;
+            EarthGround_SyncHooks();
             break;
         }
     }
@@ -509,6 +511,7 @@ void VFX_KillSeismicWave(int handle)
 
 void VC_SeismicWave_Update(float dt)
 {
+    if (!s_activeSeismicWaveCount) return;
     if (dt <= 0.0f || dt > 0.1f) dt = 0.016f;
 
     for (int instIdx = 0; instIdx < VC_SEISMIC_WAVE_MAX_INSTANCES; instIdx++) {
@@ -518,6 +521,7 @@ void VC_SeismicWave_Update(float dt)
         inst->timer += dt;
         if (inst->timer >= inst->totalDuration) {
             inst->active = false;
+            --s_activeSeismicWaveCount;
             continue;
         }
 
@@ -627,8 +631,7 @@ void VC_SeismicWave_Update(float dt)
         }
     }
 
-    MapManager_RegisterGroundDisplacementHook(0, VC_SeismicWave_GetGroundDisplacementAt);
-    MapManager_SetGroundWaveParamsHook(VC_SeismicWave_GetPrimaryWaveData);
+    EarthGround_SyncHooks();
 }
 
 // The terrain casts its own shadow. A thin band of exposed soil gives the

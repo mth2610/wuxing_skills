@@ -5,7 +5,7 @@
 // A true terrain-deforming ground crack system physically splitting the earth.
 //
 // 1. True Terrain Deformation (Biến đổi địa hình thực sự qua MapManager):
-//    - Directly deforms the actual ground height via MapManager_SetGroundDisplacementHook.
+//    - Directly deforms the actual ground height via MapManager_RegisterGroundDisplacementHook.
 //    - Any map surface (including the arena floor mesh in default_arena) queries
 //      MapManager_GetGroundHeightAt and physically splits open:
 //      * Deep chasm depression (ΔY < 0, dropping -0.3m to -0.8m).
@@ -167,7 +167,6 @@ static unsigned char         s_ecBakeRgba[VC_EARTH_CRACK_FIELD_RES * VC_EARTH_CR
 static VFX_EarthCrackConfig  s_liveEarthCrackConfig;
 static bool                  s_earthCrackInit = false;
 static int                   s_earthCrackNextId = 1;
-static int                   s_activeEarthCrackCount = 0;
 
 // ── Math & Easing Helpers ───────────────────────────────────────────────────
 
@@ -1605,19 +1604,24 @@ static float EarthCrack_CalcDisplacement(const VC_EarthCrackInstance *inst, floa
 
 // ── Global Ground Displacement Query (Queried by MapManager_GetGroundHeightAt) ──
 
-float VC_EarthCrack_GetGroundDisplacementAt(float x, float z)
+static float EarthCrack_Sample(float x, float z)
 {
     float totalDY = 0.0f;
-    for (int instIdx = 0; instIdx < VC_EARTH_CRACK_MAX_INSTANCES; instIdx++) {
+    int remaining = s_activeEarthCrackCount;
+    for (int instIdx = 0; remaining && instIdx < VC_EARTH_CRACK_MAX_INSTANCES; instIdx++) {
         const VC_EarthCrackInstance *inst = &s_earthCrackInstances[instIdx];
         if (!inst->active) continue;
+        --remaining;
         if (x < inst->minX || x > inst->maxX || z < inst->minZ || z > inst->maxZ) continue;
         float dY = EarthCrack_CalcDisplacement(inst, x, z);
         if (fabsf(dY) > fabsf(totalDY)) totalDY = dY;
     }
-    float swDY = VC_SeismicWave_GetGroundDisplacementAt(x, z);
-    if (fabsf(swDY) > fabsf(totalDY)) totalDY = swDY;
     return totalDY;
+}
+
+float VC_EarthCrack_GetGroundDisplacementAt(float x, float z)
+{
+    return EarthGround_Dominant(x, z, VC_SeismicWave_GetGroundDisplacementAt(x, z));
 }
 
 // ── Primary Ground Wave Uniform Query ────────────────────────────────────────
@@ -1638,10 +1642,6 @@ int VFX_ComposeEarthCrack(const VFX_EarthCrackConfig *cfg)
 {
     if (!cfg) return -1;
 
-    // Register on displacement slot 1 so SeismicWave (slot 0) is never clobbered
-    MapManager_RegisterGroundDisplacementHook(1, VC_EarthCrack_GetGroundDisplacementAt);
-    MapManager_SetGroundWaveParamsHook(VC_EarthCrack_GetPrimaryWaveData);
-
     int slot = -1;
     for (int i = 0; i < VC_EARTH_CRACK_MAX_INSTANCES; i++) {
         if (!s_earthCrackInstances[i].active) {
@@ -1661,6 +1661,7 @@ int VFX_ComposeEarthCrack(const VFX_EarthCrackConfig *cfg)
     if (slot < 0) return -1;
 
     VC_EarthCrackInstance *inst = &s_earthCrackInstances[slot];
+    if (!inst->active) ++s_activeEarthCrackCount;
     memset(inst, 0, sizeof(VC_EarthCrackInstance));
     inst->active = true;
     inst->id = s_earthCrackNextId++;
@@ -1679,7 +1680,7 @@ int VFX_ComposeEarthCrack(const VFX_EarthCrackConfig *cfg)
 
     EarthCrack_BakeSegments(inst);
     EarthCrack_BakeField(inst);
-    s_activeEarthCrackCount++;
+    EarthGround_SyncHooks();
 
     return inst->id;
 }
@@ -1739,6 +1740,8 @@ void VFX_KillEarthCrack(int handle)
             }
             s_earthCrackInstances[i].active = false;
             s_earthCrackInstances[i].fieldSlot = -1;
+            --s_activeEarthCrackCount;
+            EarthGround_SyncHooks();
             break;
         }
     }
@@ -1754,19 +1757,15 @@ void VFX_EarthCrack_KillAll(void)
         s_earthCrackFields[i].ownerId = 0;
     }
     s_activeEarthCrackCount = 0;
+    EarthGround_SyncHooks();
 }
 
 // ── Per-Frame Lifecycle Update ──────────────────────────────────────────────
 
 void VC_EarthCrack_Update(float dt)
 {
-    if (dt <= 0.0f) return;
+    if (!s_activeEarthCrackCount || dt <= 0.0f) return;
 
-    // Ensure MapManager hooks remain bound
-    MapManager_RegisterGroundDisplacementHook(1, VC_EarthCrack_GetGroundDisplacementAt);
-    MapManager_SetGroundWaveParamsHook(VC_EarthCrack_GetPrimaryWaveData);
-
-    int activeCount = 0;
     for (int i = 0; i < VC_EARTH_CRACK_MAX_INSTANCES; i++) {
         VC_EarthCrackInstance *inst = &s_earthCrackInstances[i];
         if (!inst->active) continue;
@@ -1783,6 +1782,7 @@ void VC_EarthCrack_Update(float dt)
                 s_earthCrackFields[inst->fieldSlot].ownerId = 0;
             }
             inst->active = false;
+            --s_activeEarthCrackCount;
             inst->fieldSlot = -1;
             continue;
         }
@@ -1792,7 +1792,6 @@ void VC_EarthCrack_Update(float dt)
             EarthCrack_UploadFieldSlot(inst);
         }
 
-        activeCount++;
         float rawP = Clamp(inst->timer / spreadDur, 0.0f, 1.0f);
         inst->progress = inst->config.linearSpread ? rawP : EarthCrack_EaseOutCubic(rawP);
         inst->activeFrontDist = inst->totalLength * inst->progress;
@@ -1831,7 +1830,7 @@ void VC_EarthCrack_Update(float dt)
             }
         }
     }
-    s_activeEarthCrackCount = activeCount;
+    EarthGround_SyncHooks();
 }
 
 // ── Ground Crack Rendering (Parallax SDF Chasm + Rock/Dust/Ember Particles) ─

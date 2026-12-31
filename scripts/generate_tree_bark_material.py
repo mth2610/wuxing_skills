@@ -30,31 +30,78 @@ def tile(height, roughness, tone):
     return np.pad(pixels, ((PAD, PAD), (PAD, PAD), (0, 0)), mode="wrap")
 
 
+def cell_edge(nx, ny, x=X, y=Y, seed=21):
+    """Periodic Voronoi edge distance (F2 - F1) for split bark plates & fissures."""
+    rng = np.random.default_rng(seed)
+    jx = rng.uniform(0.12, 0.88, (ny, nx))
+    jy = rng.uniform(0.12, 0.88, (ny, nx))
+    tx, ty = x * nx, y * ny
+    bx, by = np.floor(tx).astype(int), np.floor(ty).astype(int)
+    d1 = np.full(tx.shape, 9.0, dtype=np.float64)
+    d2 = np.full(tx.shape, 9.0, dtype=np.float64)
+    for ox in (-1, 0, 1):
+        for oy in (-1, 0, 1):
+            cx = (bx + ox) % nx
+            cy = (by + oy) % ny
+            dx = (bx + ox + jx[cy, cx]) - tx
+            dy = (by + oy + jy[cy, cx]) - ty
+            d2_cur = dx * dx + dy * dy
+            m = d2_cur < d1
+            d2 = np.where(m, d1, np.minimum(d2, d2_cur))
+            d1 = np.where(m, d2_cur, d1)
+    return np.sqrt(d2) - np.sqrt(d1)
+
+
+def knot_warp(nx, ny, x=X, y=Y, seed=42, prob=0.58):
+    """Contoured wood grain deflection + rings around periodic trunk knots."""
+    rng = np.random.default_rng(seed)
+    active = (rng.uniform(0, 1, (ny, nx)) > (1.0 - prob)).astype(np.float64)
+    ox = rng.uniform(-0.22, 0.22, (ny, nx))
+    oy = rng.uniform(-0.22, 0.22, (ny, nx))
+    gx, gy = x * nx, y * ny
+    ix, iy = np.floor(gx).astype(int) % nx, np.floor(gy).astype(int) % ny
+    sx = (gx - np.floor(gx)) - 0.5 + ox[iy, ix]
+    sy = (gy - np.floor(gy)) - 0.5 + oy[iy, ix]
+    rad = np.hypot(sx * 1.38, sy)
+    fall = 1.0 - np.clip((rad - 0.045) / 0.255, 0.0, 1.0)
+    fall = fall * fall * (3.0 - 2.0 * fall)
+    k = active[iy, ix] * fall
+    ring = k * (0.14 * np.sin(rad * 64.0) - 0.52 * (1.0 - np.clip((rad - 0.025) / 0.06, 0.0, 1.0)))
+    return sx * k * 0.055, ring
+
+
 def bake():
-    x = X + .025*noise(1, 6, 4) + .009*noise(2, 17, 10) + .002*noise(3, 57, 48)
-    y = Y + .025*noise(4, 7, 5) + .006*noise(5, 22, 21)
+    # Warp domain around organic trunk knots + low/mid-freq curl so fibres flow naturally.
+    kx, knot_h = knot_warp(3, 2, X, Y, seed=42, prob=0.62)
+    x = X + kx + .024*noise(1, 6, 4) + .009*noise(2, 17, 10) + .003*noise(3, 57, 48)
+    y = Y + .028*noise(4, 7, 5) + .006*noise(5, 22, 21)
     pores = noise(6, 115, 105)
-    fibre = noise(7, 86, 18, x, y) + .32*pores
+    fibre = noise(7, 86, 18, x, y) + .34*pores
     grain = noise(8, 33, 8, x, y)
     field = noise(9, 10, 8, x, y) + .20*grain + .08*pores
-    # Furrows have staggered ends and narrow dark floors.
+    # Multi-scale periodic Voronoi split bark plates (Dai_Ngan-style ridges & crisp fissures).
+    vor_big = cell_edge(11, 4, x, y, seed=21)
+    vor_sub = cell_edge(25, 8, x, y, seed=77)
+    crack_big = np.exp(-vor_big * 13.0) * np.clip(0.84 + 0.65 * field, 0.2, 1.2)
+    crack_sub = np.exp(-vor_sub * 16.0) * np.clip(0.72 + 0.45 * grain, 0.2, 1.1)
+    # Furrows have staggered ends, deep split plates, knots, and narrow dark floors.
     channel = np.exp(-((noise(10, 19, 5, x, y) + .19*grain) / .20)**2)
-    ridge = .65*grain + .28*fibre - channel*(.94 + .39*field)
-    furrow = tile(.74*ridge, .78 - .17*ridge, .32*ridge)
-    cracks = np.exp(-(field/.11)**2)
-    plate = .28*grain + .26*fibre + .47*np.abs(field) - .84*cracks
-    plated = tile(.86*plate, .80 - .16*plate, .37*plate)
+    ridge = .58*grain + .30*fibre - .62*channel*(.88 + .35*field) - .46*crack_big - .22*crack_sub + .42*knot_h
+    furrow = tile(.80*ridge, .79 - .18*ridge + .12*crack_big, .34*ridge - .12*crack_big)
+    plate_cracks = np.maximum(np.exp(-(field/.11)**2), np.exp(-vor_big * 11.5))
+    plate = .26*grain + .24*fibre + .42*np.abs(field) - .78*plate_cracks - .18*crack_sub + .36*knot_h
+    plated = tile(.90*plate, .81 - .17*plate + .10*plate_cracks, .38*plate - .10*plate_cracks)
     skin = np.tanh(10*field)
     lip = np.exp(-((field-.14)/.09)**2)
-    flakes = .42*skin + .31*lip + .11*fibre
-    peeling = tile(.72*flakes, .62 + .13*skin + .09*fibre, .26*lip - .21*skin + .10*fibre)
+    flakes = .40*skin + .31*lip + .12*fibre - .14*crack_sub
+    peeling = tile(.76*flakes, .61 + .14*skin + .09*fibre, .27*lip - .21*skin + .10*fibre)
     marks = np.clip((noise(11, 8, 64, x, y) + .18*pores - .53)*2.8, 0, 1)
-    banded = tile(.08*fibre - .38*marks, .60 + .17*marks + .08*pores, .08*field - .48*marks)
+    banded = tile(.09*fibre - .40*marks + .14*knot_h, .59 + .18*marks + .08*pores, .08*field - .48*marks)
     moss = np.tanh(3*field)
-    mat = .36*ridge + .36*moss + (.32 + .16*moss)*pores
-    mossy = tile(.72*mat, .84 + .10*moss + .06*pores, .34*mat)
+    mat = .34*ridge + .36*moss + (.32 + .16*moss)*pores
+    mossy = tile(.76*mat, .85 + .09*moss + .06*pores, .35*mat)
     silk = noise(12, 77, 3) + .33*noise(13, 35, 2)
-    bamboo = tile(.065*silk + .018*pores, .43 + .085*silk, .095*silk + .033*pores)
+    bamboo = tile(.070*silk + .020*pores, .40 + .085*silk, .10*silk + .035*pores)
     # Row-major MapTreeBarkStyle, excluding AUTO. Wrapped gutters protect mip 0..4.
     return np.vstack([np.hstack([furrow, plated, peeling]), np.hstack([banded, mossy, bamboo])])
 

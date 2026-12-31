@@ -16,6 +16,7 @@ static int s_registrationCount = 0;
 
 static char s_configPath[256] = {0};
 static long s_lastModTime = 0;
+static double s_lastPollTime = -1.0;
 
 // Finds "key = value" (or "key=value") at the start of a line in `text` and
 // parses the number after '='. Comments/unrelated lines are skipped for
@@ -58,6 +59,7 @@ static void ApplyConfigToAll(void) {
 
 void Tuning_Init(const char *configPath) {
     snprintf(s_configPath, sizeof(s_configPath), "%s", configPath ? configPath : "");
+    s_lastPollTime = -1.0;
     s_lastModTime = FileExists(s_configPath) ? GetFileModTime(s_configPath) : 0;
 }
 
@@ -83,7 +85,14 @@ bool Tuning_RegisterFloat(const char *key, float *value, float defaultValue) {
 }
 
 void Tuning_Update(void) {
-    if (s_configPath[0] == '\0' || !FileExists(s_configPath))
+    if (s_configPath[0] == '\0')
+        return;
+    // Wall time keeps live editing responsive even during slow motion or pause.
+    const double now = GetTime();
+    if (now >= s_lastPollTime && now - s_lastPollTime < 0.25)
+        return;
+    s_lastPollTime = now;
+    if (!FileExists(s_configPath))
         return;
     long modTime = GetFileModTime(s_configPath);
     if (modTime != s_lastModTime) {

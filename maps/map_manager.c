@@ -301,6 +301,12 @@ void MapManager_SetGroundDisplacementHook(MapGroundDisplacementFn fn) {
     MapManager_RegisterGroundDisplacementHook(0, fn);
 }
 
+bool MapManager_HasGroundDisplacement(void) {
+    for (int i = 0; i < MAP_MAX_DISPLACEMENT_HOOKS; i++)
+        if (s_groundDisplacementHooks[i]) return true;
+    return false;
+}
+
 static float MapManager_EvalGroundDisplacement(float x, float z) {
     float total = 0.0f;
     for (int i = 0; i < MAP_MAX_DISPLACEMENT_HOOKS; i++) {
@@ -436,8 +442,7 @@ bool MapManager_SampleGroundSurfaceAt(float x,float z,Vector3 *outPosition,Vecto
                 if(outPosition) *outPosition=p;
                 if(outNormal) {
                     /* Height displacement changes the slope of an upward-facing mesh. */
-                    bool dynamic=false;for(int i=0;i<MAP_MAX_DISPLACEMENT_HOOKS;i++) if(s_groundDisplacementHooks[i]) {dynamic=true;break;}
-                    if(dynamic && n.y>1e-5f) {
+                    if(n.y>1e-5f && MapManager_HasGroundDisplacement()) {
                         const float e=.1f;
                         float dx=(MapManager_EvalGroundDisplacement(x+e,z)-MapManager_EvalGroundDisplacement(x-e,z))/(2*e);
                         float dz=(MapManager_EvalGroundDisplacement(x,z+e)-MapManager_EvalGroundDisplacement(x,z-e))/(2*e);

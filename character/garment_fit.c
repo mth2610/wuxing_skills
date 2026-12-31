@@ -17,7 +17,7 @@ typedef struct {
 
 typedef struct {
     FitBounds bounds;
-    int first, count, right;
+    int first, count, next;
 } FitNode;
 
 typedef struct {
@@ -41,7 +41,7 @@ static bool FinitePoint(Vector3 p)
     return isfinite(p.x) && isfinite(p.y) && isfinite(p.z);
 }
 
-static int BuildNode(FitSurface *surface, int first, int count, int depth)
+static void BuildNode(FitSurface *surface, int first, int count, int depth)
 {
     int index = surface->nodeCount++;
     FitBounds bounds = surface->triangles[first].bounds;
@@ -51,8 +51,8 @@ static int BuildNode(FitSurface *surface, int first, int count, int depth)
         bounds.min = Vector3Min(bounds.min, other.min);
         bounds.max = Vector3Max(bounds.max, other.max);
     }
-    surface->nodes[index] = (FitNode){bounds, first, count, 0};
-    if (count <= 8 || depth >= 24) return index;
+    surface->nodes[index] = (FitNode){bounds, first, count, index + 1};
+    if (count <= 8 || depth >= 24) return;
 
     Vector3 span = Vector3Subtract(bounds.max, bounds.min);
     int axis = (span.x >= span.y && span.x >= span.z) ? 0 : (span.y >= span.z ? 1 : 2);
@@ -66,12 +66,12 @@ static int BuildNode(FitSurface *surface, int first, int count, int depth)
         *tri = surface->triangles[mid];
         surface->triangles[mid++] = swap;
     }
-    if (mid == first || mid == first + count) return index;
+    if (mid == first || mid == first + count) return;
 
     BuildNode(surface, first, mid - first, depth + 1);
-    surface->nodes[index].right = BuildNode(surface, mid, first + count - mid, depth + 1);
+    BuildNode(surface, mid, first + count - mid, depth + 1);
+    surface->nodes[index].next = surface->nodeCount;
     surface->nodes[index].count = 0;
-    return index;
 }
 
 static void FreeSurface(FitSurface *surface)
@@ -156,41 +156,52 @@ static bool EntersBounds(const FitRay *ray, FitBounds bounds, float limit)
             if (o < lo || o > hi) return false;
             continue;
         }
-        float near = (lo - o)*inv, far = (hi - o)*inv;
-        enter = fmaxf(enter, fminf(near, far));
-        leave = fminf(leave, fmaxf(near, far));
+        float near = ((inv > 0.0f ? lo : hi) - o)*inv;
+        float far = ((inv > 0.0f ? hi : lo) - o)*inv;
+        if (near > enter) enter = near;
+        if (far < leave) leave = far;
         if (enter > leave) return false;
     }
     return true;
 }
 
-static float TraceNode(const FitSurface *surface, int index, const FitRay *ray, float limit, FitContact *contact)
+static float TraceSurface(const FitSurface *surface, Vector3 origin, Vector3 direction, float limit, FitContact *contact, bool anyHit)
 {
-    const FitNode *node = &surface->nodes[index];
-    if (!EntersBounds(ray, node->bounds, limit)) return limit;
-    if (!node->count)
+    const FitRay ray = {origin, direction, {
+        fabsf(direction.x) > 1e-8f ? 1.0f/direction.x : 0.0f,
+        fabsf(direction.y) > 1e-8f ? 1.0f/direction.y : 0.0f,
+        fabsf(direction.z) > 1e-8f ? 1.0f/direction.z : 0.0f
+    }};
+    // Nodes are stored in preorder. Skip the entire subtree on a miss,
+    // retaining left-first traversal and the same tie-breaking for contacts.
+    for (int index = 0; index < surface->nodeCount;)
     {
-        limit = TraceNode(surface, index + 1, ray, limit, contact);
-        return TraceNode(surface, node->right, ray, limit, contact);
-    }
-
-    for (int i = node->first; i < node->first + node->count; ++i)
-    {
-        const FitTriangle *tri = &surface->triangles[i];
-        Vector3 cross = Vector3CrossProduct(ray->direction, tri->ac);
-        float det = Vector3DotProduct(tri->ab, cross);
-        if (fabsf(det) < 1e-9f) continue;
-        Vector3 rel = Vector3Subtract(ray->origin, tri->a);
-        float u = Vector3DotProduct(rel, cross) / det;
-        if (u < -1e-5f || u > 1.00001f) continue;
-        Vector3 q = Vector3CrossProduct(rel, tri->ab);
-        float v = Vector3DotProduct(ray->direction, q) / det;
-        if (v < -1e-5f || u + v > 1.00001f) continue;
-        float t = Vector3DotProduct(tri->ac, q) / det;
-        if (t >= 0.0f && t < limit)
+        const FitNode *node = &surface->nodes[index];
+        if (!EntersBounds(&ray, node->bounds, limit))
         {
-            limit = t;
-            if (contact) *contact = (FitContact){tri, u, v, 0.0f};
+            index = node->next;
+            continue;
+        }
+        ++index;
+        for (int i = node->first; i < node->first + node->count; ++i)
+        {
+            const FitTriangle *tri = &surface->triangles[i];
+            Vector3 cross = Vector3CrossProduct(ray.direction, tri->ac);
+            float det = Vector3DotProduct(tri->ab, cross);
+            if (fabsf(det) < 1e-9f) continue;
+            Vector3 rel = Vector3Subtract(ray.origin, tri->a);
+            float u = Vector3DotProduct(rel, cross) / det;
+            if (u < -1e-5f || u > 1.00001f) continue;
+            Vector3 q = Vector3CrossProduct(rel, tri->ab);
+            float v = Vector3DotProduct(ray.direction, q) / det;
+            if (v < -1e-5f || u + v > 1.00001f) continue;
+            float t = Vector3DotProduct(tri->ac, q) / det;
+            if (t >= 0.0f && t < limit)
+            {
+                if (anyHit) return t;
+                limit = t;
+                if (contact) *contact = (FitContact){tri, u, v, 0.0f};
+            }
         }
     }
     return limit;
@@ -198,12 +209,12 @@ static float TraceNode(const FitSurface *surface, int index, const FitRay *ray, 
 
 static float Trace(const FitSurface *surface, Vector3 origin, Vector3 direction, float limit, FitContact *contact)
 {
-    FitRay ray = {origin, direction, {
-        fabsf(direction.x) > 1e-8f ? 1.0f/direction.x : 0.0f,
-        fabsf(direction.y) > 1e-8f ? 1.0f/direction.y : 0.0f,
-        fabsf(direction.z) > 1e-8f ? 1.0f/direction.z : 0.0f
-    }};
-    return TraceNode(surface, 0, &ray, limit, contact);
+    return TraceSurface(surface, origin, direction, limit, contact, false);
+}
+
+static bool Occluded(const FitSurface *surface, Vector3 origin, Vector3 direction, float limit)
+{
+    return TraceSurface(surface, origin, direction, limit, NULL, true) < limit;
 }
 
 static const char *ShortBoneName(const char *name)
@@ -283,6 +294,26 @@ static void MapFitBones(Model body, Model garment, int map[FIT_MAX_BONES], bool 
     }
 }
 
+// Only the joints present on the input vertices can contribute. Scan in
+// ascending index order so equal weights keep their original tie-break.
+static void SelectFitWeights(float influence[FIT_MAX_BONES], int last,
+                             unsigned char joints[4], float weights[4])
+{
+    float total = 0.0f;
+    for (int j = 0; j < 4; ++j)
+    {
+        int best = 0;
+        for (int b = 1; b <= last; ++b)
+            if (influence[b] > influence[best]) best = b;
+        joints[j] = (unsigned char)best;
+        weights[j] = influence[best];
+        total += weights[j];
+        influence[best] = 0.0f;
+    }
+    if (total > 0.0f)
+        for (int j = 0; j < 4; ++j) weights[j] /= total;
+}
+
 static void TransferContactWeights(const FitContact *contact, const int map[FIT_MAX_BONES],
                                    const bool cloth[FIT_MAX_BONES], float strength,
                                    unsigned char joints[4], float weights[4])
@@ -302,6 +333,7 @@ static void TransferContactWeights(const FitContact *contact, const int map[FIT_
     const float barycentric[] = {1.0f - contact->u - contact->v, contact->u, contact->v};
     float influence[FIT_MAX_BONES] = {0};
     float total = 0.0f;
+    int last = 0;
     for (int v = 0; v < 3; ++v)
     {
         int base = 4 * triangle->vertices[v];
@@ -310,27 +342,20 @@ static void TransferContactWeights(const FitContact *contact, const int map[FIT_
             int bone = map[skin->boneIndices[base + j]];
             float weight = fmaxf(0.0f, barycentric[v] * skin->boneWeights[base + j]);
             if (bone < 0 || weight <= 0.0f) continue;
+            if (bone > last) last = bone;
             influence[bone] += weight;
             total += weight;
         }
     }
     if (total < 0.75f) return;
 
-    for (int b = 0; b < FIT_MAX_BONES; ++b) influence[b] *= blend / total;
-    for (int j = 0; j < 4; ++j) influence[joints[j]] += weights[j] * (1.0f - blend);
-
-    total = 0.0f;
+    for (int b = 0; b <= last; ++b) influence[b] *= blend / total;
     for (int j = 0; j < 4; ++j)
     {
-        int best = 0;
-        for (int b = 1; b < FIT_MAX_BONES; ++b)
-            if (influence[b] > influence[best]) best = b;
-        joints[j] = (unsigned char)best;
-        weights[j] = influence[best];
-        total += weights[j];
-        influence[best] = 0.0f;
+        if (joints[j] > last) last = joints[j];
+        influence[joints[j]] += weights[j] * (1.0f - blend);
     }
-    for (int j = 0; j < 4; ++j) weights[j] /= total;
+    SelectFitWeights(influence, last, joints, weights);
 }
 
 static void FreeFitGeometry(Mesh *mesh, const Mesh *source)
@@ -436,24 +461,17 @@ static int AddMidpoint(FitRefinement *refinement, int a, int b)
     if (mesh->boneWeights && mesh->boneIndices)
     {
         float influence[FIT_MAX_BONES] = {0};
+        int last = 0;
         for (int j = 0; j < 4; ++j)
         {
-            influence[mesh->boneIndices[4*a + j]] += 0.5f*mesh->boneWeights[4*a + j];
-            influence[mesh->boneIndices[4*b + j]] += 0.5f*mesh->boneWeights[4*b + j];
+            int jointA = mesh->boneIndices[4*a + j];
+            int jointB = mesh->boneIndices[4*b + j];
+            if (jointA > last) last = jointA;
+            if (jointB > last) last = jointB;
+            influence[jointA] += 0.5f*mesh->boneWeights[4*a + j];
+            influence[jointB] += 0.5f*mesh->boneWeights[4*b + j];
         }
-        float total = 0.0f;
-        for (int j = 0; j < 4; ++j)
-        {
-            int strongest = 0;
-            for (int k = 1; k < FIT_MAX_BONES; ++k)
-                if (influence[k] > influence[strongest]) strongest = k;
-            mesh->boneIndices[4*v + j] = (unsigned char)strongest;
-            mesh->boneWeights[4*v + j] = influence[strongest];
-            total += influence[strongest];
-            influence[strongest] = 0.0f;
-        }
-        if (total > 0.0f)
-            for (int j = 0; j < 4; ++j) mesh->boneWeights[4*v + j] /= total;
+        SelectFitWeights(influence, last, &mesh->boneIndices[4*v], &mesh->boneWeights[4*v]);
     }
     return v;
 }
@@ -727,7 +745,7 @@ static bool CoveredByLayer(const FitSurface *surface, Vector3 origin, Vector3 no
     for (int j = 0; j < 4; ++j)
     {
         Vector3 start = Vector3Add(origin, Vector3Scale(probes[j], spacing));
-        if (Trace(surface, start, normal, reach, NULL) >= reach) return false;
+        if (!Occluded(surface, start, normal, reach)) return false;
     }
     return true;
 }
@@ -936,7 +954,7 @@ Model GarmentFit_CreateTuckedTrousers(Model body, Model trousers, Model robe, in
             // A wrap that also covers the far side of this leg can accept a deeper tuck.
             // A slit or open hem only gets the skin-gap correction above.
             axis.y += lift;
-            if (insidePanel && room > 0.0f && Trace(&outer, axis, Vector3Negate(normal), 0.25f, NULL) < 0.25f)
+            if (insidePanel && room > 0.0f && Occluded(&outer, axis, Vector3Negate(normal), 0.25f))
                 skinInset = fmaxf(skinInset, room + (lift > 0.0f ? 0.020f : 0.040f));
             float available = Clamp(skinHit - 0.016f + skinInset, 0.0f, fminf(0.12f, radius - 0.015f));
             float hem = SmoothRamp(fadeStart, fadeEnd, p.y);

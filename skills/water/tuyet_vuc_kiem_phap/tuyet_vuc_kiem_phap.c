@@ -119,6 +119,8 @@ typedef struct {
 } TvkpCast;
 
 static TvkpCast s_casts[TVKP_MOVE_COUNT][MAX_AGENTS];
+// Exclusive bound, trimmed lazily so aborts and recasts keep owner order.
+static int s_ownerEnd[TVKP_MOVE_COUNT];
 static const VoHocSkillDef *s_defs[TVKP_MOVE_COUNT];
 static int s_skillIds[TVKP_MOVE_COUNT];
 
@@ -444,6 +446,7 @@ void Tvkp_Unload(TvkpMove move)
             s_casts[move][i].phase  = TVKP_PHASE_INACTIVE;
         }
     }
+    s_ownerEnd[move] = 0;
 }
 
 /* ── Cast (Phase 1: Wind-up / Khởi) ──────────────────────────────────────── */
@@ -467,6 +470,7 @@ void Tvkp_Cast(TvkpMove move, int agentId, Vector3 start, Vector3 target)
     float windup = def ? def->castSecs : 0.25f;
 
     c->active       = true;
+    if (s_ownerEnd[move] <= agentId) s_ownerEnd[move] = agentId + 1;
     c->freeCast     = SkillManager_IsFreeCast();
     c->phase        = TVKP_PHASE_WINDUP;
     c->ownerAgentId = agentId;
@@ -844,7 +848,9 @@ void Tvkp_Update(TvkpMove move, float dt)
 {
     if (move < 0 || move >= TVKP_MOVE_COUNT) return;
 
-    for (int i = 0; i < MAX_AGENTS; i++) {
+    while (s_ownerEnd[move] > 0 && !s_casts[move][s_ownerEnd[move] - 1].active)
+        s_ownerEnd[move]--;
+    for (int i = 0; i < s_ownerEnd[move]; i++) {
         TvkpCast *c = &s_casts[move][i];
         if (!c->active) continue;
 
@@ -1425,7 +1431,7 @@ void Tvkp_Draw(TvkpMove move)
 
 bool Tvkp_IsProjectileCoiling(void)
 {
-    for (int i = 0; i < MAX_AGENTS; i++) {
+    for (int i = 0; i < s_ownerEnd[TVKP_HAN_MANG]; i++) {
         const TvkpCast *c = &s_casts[TVKP_HAN_MANG][i];
         if (c->active && (c->phase == TVKP_PHASE_WINDUP || (c->phase == TVKP_PHASE_ACTIVE && c->wavesSpawned == 0))) {
             return true;
@@ -1438,7 +1444,7 @@ int Tvkp_GetProjectiles(SkillProjectile *outProjectiles, int maxProjectiles)
 {
     if (!outProjectiles || maxProjectiles <= 0) return 0;
     int n = 0;
-    for (int i = 0; i < MAX_AGENTS && n < maxProjectiles; i++) {
+    for (int i = 0; i < s_ownerEnd[TVKP_HAN_MANG] && n < maxProjectiles; i++) {
         const TvkpCast *c = &s_casts[TVKP_HAN_MANG][i];
         if (!c->active || c->phase != TVKP_PHASE_ACTIVE) continue;
         for (int k = 0; k < TVKP_HAN_MANG_WAVES && n < maxProjectiles; k++) {
@@ -1456,7 +1462,7 @@ void Tvkp_DeactivateProjectile(int index)
 {
     if (index < 0) return;
     int n = 0;
-    for (int i = 0; i < MAX_AGENTS; i++) {
+    for (int i = 0; i < s_ownerEnd[TVKP_HAN_MANG]; i++) {
         TvkpCast *c = &s_casts[TVKP_HAN_MANG][i];
         if (!c->active || c->phase != TVKP_PHASE_ACTIVE) continue;
         for (int k = 0; k < TVKP_HAN_MANG_WAVES; k++) {

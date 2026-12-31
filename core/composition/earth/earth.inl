@@ -4,6 +4,7 @@
 #include "stone_surface.inl"
 #include "fissure_streak.inl"
 #include "vc_guided_earth.inl"
+#include "earth_ground.inl"
 #include "vc_seismic_wave.inl"
 #include "vc_earth_crack.inl"
 #include "vc_earth_spike.inl"

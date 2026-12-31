@@ -42,6 +42,9 @@ void main()
     float scorch  = clamp(max(instSco, u_treeGlobalScorch), 0.0, 1.0);
 
     bool isFoliage = (vertexTexCoord.x >= 0.0);
+#ifdef TREE_PASS_BARK
+    isFoliage = false;
+#endif
     vec2 cleanUV = vertexTexCoord;
     if (isFoliage) {
         float rankBucket = floor(vertexTexCoord.x);
@@ -61,6 +64,15 @@ void main()
     float c = cos(rotRad);
     float s = sin(rotRad);
     vec3 lp = vec3(vertexPosition.x * scaleXZ, vertexPosition.y * scaleY, vertexPosition.z * scaleXZ);
+    // Mirror visible-pass per-instance asymmetric crown flex so shadows stay registered.
+    float flex = smoothstep(2.0, 9.0, lp.y);
+    if (flex > 0.001) {
+        float pAng = phase * 6.2831853;
+        float cp = cos(pAng);
+        float sp = sin(pAng);
+        lp.xz *= 1.0 + vec2(cp, -cp) * (flex * 0.14);
+        lp.xz += vec2(sp, cp) * (flex * 0.28);
+    }
     vec3 world = vec3(
         instPos.x + lp.x * c + lp.z * s,
         instPos.y + lp.y,

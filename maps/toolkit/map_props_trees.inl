@@ -158,9 +158,11 @@ static inline bool Tree_VertEqual(const TreeMeshBuilder *b, int a, int idx,
     return memcmp(&b->col[a * 4], &uCol[idx * 4], 4u) == 0;
 }
 
-static Mesh TreeBuilder_ToMesh(TreeMeshBuilder *b)
+static Mesh TreeBuilder_ToMeshEx(TreeMeshBuilder *b, int *outBarkIndexCount)
 {
     Mesh m = {0};
+    if (outBarkIndexCount)
+        *outBarkIndexCount = 0;
     if (!b || b->count < 3)
         return m;
 
@@ -224,6 +226,47 @@ static Mesh TreeBuilder_ToMesh(TreeMeshBuilder *b)
 
     if (indexedOk && uniqueCount > 0)
     {
+        // Partition triangle indices: [0..barkIdx) solid opaque bark/fruit (Early-Z, no discard),
+        // [barkIdx..b->count) cutout foliage. Only needed when caller requests the split offset.
+        if (outBarkIndexCount)
+        {
+            unsigned short *part = (unsigned short *)MemAlloc((unsigned int)b->count * (unsigned int)sizeof(unsigned short));
+            if (part)
+            {
+                int barkW = 0;
+                const int triCount = b->count / 3;
+                for (int t = 0; t < triCount; t++)
+                {
+                    const int k = t * 3;
+                    const unsigned short i0 = indices[k + 0];
+                    const unsigned short i1 = indices[k + 1];
+                    const unsigned short i2 = indices[k + 2];
+                    if (uUv[i0 * 2] < 0.0f && uUv[i1 * 2] < 0.0f && uUv[i2 * 2] < 0.0f)
+                    {
+                        part[barkW++] = i0;
+                        part[barkW++] = i1;
+                        part[barkW++] = i2;
+                    }
+                }
+                int folW = barkW;
+                for (int t = 0; t < triCount; t++)
+                {
+                    const int k = t * 3;
+                    const unsigned short i0 = indices[k + 0];
+                    const unsigned short i1 = indices[k + 1];
+                    const unsigned short i2 = indices[k + 2];
+                    if (!(uUv[i0 * 2] < 0.0f && uUv[i1 * 2] < 0.0f && uUv[i2 * 2] < 0.0f))
+                    {
+                        part[folW++] = i0;
+                        part[folW++] = i1;
+                        part[folW++] = i2;
+                    }
+                }
+                memcpy(indices, part, (size_t)b->count * sizeof(unsigned short));
+                MemFree(part);
+                *outBarkIndexCount = barkW;
+            }
+        }
         float *sPos = (float *)MemRealloc(uPos, (unsigned int)uniqueCount * 3u * sizeof(float));
         float *sNorm = (float *)MemRealloc(uNorm, (unsigned int)uniqueCount * 3u * sizeof(float));
         float *sUv = (float *)MemRealloc(uUv, (unsigned int)uniqueCount * 2u * sizeof(float));
@@ -270,6 +313,11 @@ static Mesh TreeBuilder_ToMesh(TreeMeshBuilder *b)
     memcpy(m.colors, b->col, (size_t)m.vertexCount * 4u);
     UploadMesh(&m, false);
     return m;
+}
+
+static Mesh TreeBuilder_ToMesh(TreeMeshBuilder *b)
+{
+    return TreeBuilder_ToMeshEx(b, NULL);
 }
 
 static inline float Tree_NextRand(unsigned int *state)
@@ -1327,7 +1375,12 @@ static void Tree_SweepBranchSpline(TreeMeshBuilder *b, const Vector3 *pts, const
         const float ang = ((float)(j % sides) / (float)sides) * (2.0f * PI);
         angTab[j] = ang;
         Nature_FastSinCos(ang, &sinTab[j], &cosTab[j]);
-        flareTab[j] = hasFlare ? (0.58f + 0.42f * cosf(ang * flareLobes + 0.4f)) : 0.0f;
+        // Multi-harmonic organic buttress fluting (Dai_Ngan-style ancient ribs, never a single sine pipe).
+        flareTab[j] = hasFlare
+            ? (0.48f + 0.28f * cosf(ang * flareLobes + 0.4f)
+                     + 0.16f * sinf(ang * (flareLobes + 2.0f) - 0.25f)
+                     + 0.08f * cosf(ang * 3.0f + 0.8f))
+            : 0.0f;
     }
 
     Vector3 tangents[24];
@@ -1388,7 +1441,17 @@ static void Tree_SweepBranchSpline(TreeMeshBuilder *b, const Vector3 *pts, const
             const float rad = rads[i] * flute * gnarl;
             ringP[i][j] = Vector3Add(pts[i], Vector3Scale(radial, rad));
             const Vector3 perturbedN = Vector3Subtract(radial, Vector3Scale(tangentTheta, dGnarl * 0.55f));
-            ringN[i][j] = Vector3Normalize(perturbedN);
+            Vector3 nFinal = Vector3Normalize(perturbedN);
+            // Blend branch-socket normals toward the outward trunk radial vector so forks merge seamlessly.
+            if (branchOrder == 1 && t < 0.28f)
+            {
+                const float joint = (1.0f - t * (1.0f / 0.28f)) * 0.46f;
+                const Vector3 trRad = {ringP[i][j].x, 0.15f, ringP[i][j].z};
+                const float trLenSq = Vector3LengthSqr(trRad);
+                if (trLenSq > 1e-4f)
+                    nFinal = Vector3Normalize(Vector3Lerp(nFinal, Vector3Scale(trRad, 1.0f / sqrtf(trLenSq)), joint));
+            }
+            ringN[i][j] = nFinal;
         }
     }
 
@@ -1411,14 +1474,15 @@ static void Tree_SweepBranchSpline(TreeMeshBuilder *b, const Vector3 *pts, const
     {
         for (int j = 0; j < sides; j++)
         {
-            TreeBuilder_PushTri(b,
-                                ringP[i][j], ringN[i][j], ringUV[i][j], ringC[i],
-                                ringP[i + 1][j], ringN[i + 1][j], ringUV[i + 1][j], ringC[i + 1],
-                                ringP[i + 1][j + 1], ringN[i + 1][j + 1], ringUV[i + 1][j + 1], ringC[i + 1]);
+            // Outward CCW winding: cross(fwd, tangent) == +radial for hardware backface culling & Early-Z.
             TreeBuilder_PushTri(b,
                                 ringP[i][j], ringN[i][j], ringUV[i][j], ringC[i],
                                 ringP[i + 1][j + 1], ringN[i + 1][j + 1], ringUV[i + 1][j + 1], ringC[i + 1],
-                                ringP[i][j + 1], ringN[i][j + 1], ringUV[i][j + 1], ringC[i]);
+                                ringP[i + 1][j], ringN[i + 1][j], ringUV[i + 1][j], ringC[i + 1]);
+            TreeBuilder_PushTri(b,
+                                ringP[i][j], ringN[i][j], ringUV[i][j], ringC[i],
+                                ringP[i][j + 1], ringN[i][j + 1], ringUV[i][j + 1], ringC[i],
+                                ringP[i + 1][j + 1], ringN[i + 1][j + 1], ringUV[i + 1][j + 1], ringC[i + 1]);
         }
     }
 
@@ -1430,8 +1494,8 @@ static void Tree_SweepBranchSpline(TreeMeshBuilder *b, const Vector3 *pts, const
         {
             TreeBuilder_PushTri(b,
                                 ringP[last][j], ringN[last][j], ringUV[last][j], ringC[last],
-                                apex, tangents[last], ringUV[last][j], ringC[last],
-                                ringP[last][j + 1], ringN[last][j + 1], ringUV[last][j + 1], ringC[last]);
+                                ringP[last][j + 1], ringN[last][j + 1], ringUV[last][j + 1], ringC[last],
+                                apex, tangents[last], ringUV[last][j], ringC[last]);
         }
     }
 }
@@ -2606,6 +2670,9 @@ static void Tree_BuildSympodialTree(TreeMeshBuilder *b, TreeSkeleton *sk, MapTre
     }
 }
 
+typedef struct TreeExposureField TreeExposureField;
+static Mesh Landmark_BakeMeshEx(Vector3 ground, MapLandmarkTreeConfig cfg, bool distant, int instanceLod,
+                                int *outBarkIndexCount, TreeExposureField *sharedExposure);
 static Mesh Landmark_BakeMesh(Vector3 ground, MapLandmarkTreeConfig cfg, bool distant, int instanceLod);
 
 static MapTreeBarkStyle Tree_SpeciesBark(MapTreeArchetype type)
@@ -2625,15 +2692,149 @@ static MapTreeBarkStyle Tree_SpeciesBark(MapTreeArchetype type)
     }
 }
 
-static Mesh Tree_BuildArchetypeMesh(MapTreeArchetype archetype, int lod)
+// Analytic top-down canopy sky-exposure field (Dai_Ngan cover[N*N] grid).
+// Built once per archetype from LOD0 foliage triangles and sampled identically by LOD0/1/2
+// so sunlit upper shelves and deep shadowed interior pockets never pop across LOD switches.
+#define TREE_EXP_XZ 32
+#define TREE_EXP_Y  16
+struct TreeExposureField
+{
+    bool valid;
+    float minX, minY, minZ;
+    float invW, invH, invD;
+    float shadeAbove[TREE_EXP_Y][TREE_EXP_XZ * TREE_EXP_XZ];
+};
+
+static void Tree_BuildExposureField(const TreeMeshBuilder *b, TreeExposureField *field)
+{
+    memset(field, 0, sizeof(*field));
+    if (!b || b->count < 3)
+        return;
+
+    float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f, minZ = 1e9f, maxZ = -1e9f;
+    int folTris = 0;
+    for (int t = 0; t + 2 < b->count; t += 3)
+    {
+        if (b->uv[t].x < 0.0f && b->uv[t + 1].x < 0.0f && b->uv[t + 2].x < 0.0f)
+            continue;
+        folTris++;
+        for (int k = 0; k < 3; k++)
+        {
+            const Vector3 p = b->pos[t + k];
+            if (p.x < minX) minX = p.x;
+            if (p.x > maxX) maxX = p.x;
+            if (p.y < minY) minY = p.y;
+            if (p.y > maxY) maxY = p.y;
+            if (p.z < minZ) minZ = p.z;
+            if (p.z > maxZ) maxZ = p.z;
+        }
+    }
+    if (folTris < 8 || maxX <= minX + 0.05f || maxY <= minY + 0.05f || maxZ <= minZ + 0.05f)
+        return;
+
+    const float pad = 0.25f;
+    field->minX = minX - pad;
+    field->minY = minY - pad;
+    field->minZ = minZ - pad;
+    field->invW = (float)(TREE_EXP_XZ - 1) / ((maxX - minX) + pad * 2.0f);
+    field->invH = (float)(TREE_EXP_Y - 1) / ((maxY - minY) + pad * 2.0f);
+    field->invD = (float)(TREE_EXP_XZ - 1) / ((maxZ - minZ) + pad * 2.0f);
+
+    float *layer = field->shadeAbove[0];
+    // Accumulate projected horizontal foliage area into each height slice.
+    for (int t = 0; t + 2 < b->count; t += 3)
+    {
+        if (b->uv[t].x < 0.0f && b->uv[t + 1].x < 0.0f && b->uv[t + 2].x < 0.0f)
+            continue;
+        const Vector3 p0 = b->pos[t], p1 = b->pos[t + 1], p2 = b->pos[t + 2];
+        const float cx = (p0.x + p1.x + p2.x) * (1.0f / 3.0f);
+        const float cy = (p0.y + p1.y + p2.y) * (1.0f / 3.0f);
+        const float cz = (p0.z + p1.z + p2.z) * (1.0f / 3.0f);
+        const float e1x = p1.x - p0.x, e1z = p1.z - p0.z;
+        const float e2x = p2.x - p0.x, e2z = p2.z - p0.z;
+        const float areaXZ = 0.5f * fabsf(e1x * e2z - e1z * e2x);
+        const float area = fminf(1.8f, areaXZ + 0.08f * Vector3Length(Vector3CrossProduct(
+            Vector3Subtract(p1, p0), Vector3Subtract(p2, p0))));
+        int u = (int)((cx - field->minX) * field->invW + 0.5f);
+        int v = (int)((cz - field->minZ) * field->invD + 0.5f);
+        int ly = (int)((cy - field->minY) * field->invH + 0.5f);
+        if (u < 1) u = 1;
+        if (u > TREE_EXP_XZ - 2) u = TREE_EXP_XZ - 2;
+        if (v < 1) v = 1;
+        if (v > TREE_EXP_XZ - 2) v = TREE_EXP_XZ - 2;
+        if (ly < 0) ly = 0;
+        if (ly >= TREE_EXP_Y) ly = TREE_EXP_Y - 1;
+        const int idx = u + v * TREE_EXP_XZ;
+        field->shadeAbove[ly][idx] += area * 0.44f;
+        field->shadeAbove[ly][idx - 1] += area * 0.14f;
+        field->shadeAbove[ly][idx + 1] += area * 0.14f;
+        field->shadeAbove[ly][idx - TREE_EXP_XZ] += area * 0.14f;
+        field->shadeAbove[ly][idx + TREE_EXP_XZ] += area * 0.14f;
+    }
+
+    // Prefix-sum top-down so shadeAbove[ly] stores total canopy mass strictly above slice ly.
+    for (int cell = 0; cell < TREE_EXP_XZ * TREE_EXP_XZ; cell++)
+    {
+        float acc = 0.0f;
+        for (int ly = TREE_EXP_Y - 1; ly >= 0; ly--)
+        {
+            const float here = field->shadeAbove[ly][cell];
+            field->shadeAbove[ly][cell] = acc + here * 0.30f;
+            acc += here;
+        }
+    }
+    (void)layer;
+    field->valid = true;
+}
+
+static void Tree_ApplyExposureField(TreeMeshBuilder *b, const TreeExposureField *field, bool gentle)
+{
+    if (!b || !field || !field->valid)
+        return;
+    const float lo = gentle ? 0.88f : 0.74f;
+    const float span = gentle ? 0.20f : 0.36f;
+    const float k = gentle ? 0.42f : 0.58f;
+    for (int i = 0; i < b->count; i++)
+    {
+        if (b->uv[i].x < 0.0f)
+            continue;
+        const Vector3 p = b->pos[i];
+        int u = (int)((p.x - field->minX) * field->invW + 0.5f);
+        int v = (int)((p.z - field->minZ) * field->invD + 0.5f);
+        int ly = (int)((p.y - field->minY) * field->invH + 0.5f);
+        if (u < 0) u = 0;
+        if (u >= TREE_EXP_XZ) u = TREE_EXP_XZ - 1;
+        if (v < 0) v = 0;
+        if (v >= TREE_EXP_XZ) v = TREE_EXP_XZ - 1;
+        if (ly < 0) ly = 0;
+        if (ly >= TREE_EXP_Y) ly = TREE_EXP_Y - 1;
+        const float shade = field->shadeAbove[ly][u + v * TREE_EXP_XZ];
+        const float t = 1.0f / (1.0f + k * shade);
+        const float lum = lo + span * t;
+        // Subtle cool-sky tint in deep shaded canopy pockets, warm lift on sunlit tops.
+        const float rMul = lum * (0.95f + 0.07f * t);
+        const float gMul = lum * (0.98f + 0.03f * t);
+        const float bMul = lum * (1.04f - 0.05f * t);
+        unsigned char *c = b->col + (size_t)i * 4u;
+        const float r = (float)c[0] * rMul;
+        const float g = (float)c[1] * gMul;
+        const float bl = (float)c[2] * bMul;
+        c[0] = (unsigned char)(r > 255.0f ? 255.0f : (r < 0.0f ? 0.0f : r));
+        c[1] = (unsigned char)(g > 255.0f ? 255.0f : (g < 0.0f ? 0.0f : g));
+        c[2] = (unsigned char)(bl > 255.0f ? 255.0f : (bl < 0.0f ? 0.0f : bl));
+    }
+}
+
+static Mesh Tree_BuildArchetypeMeshEx(MapTreeArchetype archetype, int lod, int *outBarkIndexCount,
+                                      TreeExposureField *sharedExposure)
 {
     if (archetype == MAP_TREE_BANYAN || archetype == MAP_TREE_GUAVA) {
         const bool guava = archetype == MAP_TREE_GUAVA;
-        return Landmark_BakeMesh((Vector3){0}, (MapLandmarkTreeConfig){
+        return Landmark_BakeMeshEx((Vector3){0}, (MapLandmarkTreeConfig){
             .style = guava ? MAP_LANDMARK_TREE_GUAVA : MAP_LANDMARK_TREE_BANYAN,
             .barkStyle = Tree_SpeciesBark(archetype),
             .seed = guava ? 2119u : 831u,
-        }, lod > 0, lod + 1);
+        }, lod > 0, lod + 1, outBarkIndexCount, sharedExposure);
     }
     TreeMeshBuilder b = {0};
     if (!TreeBuilder_Init(&b, lod == 0 ? 12288 : (lod == 1 ? 4096 : 1536)))
@@ -2679,10 +2880,22 @@ static Mesh Tree_BuildArchetypeMesh(MapTreeArchetype archetype, int lod)
         Tree_BuildSympodialTree(&b, sk, archetype, lod, &rng);
     }
 
+    if (sharedExposure)
+    {
+        if (lod == 0 && !sharedExposure->valid)
+            Tree_BuildExposureField(&b, sharedExposure);
+        Tree_ApplyExposureField(&b, sharedExposure, archetype == MAP_TREE_PEACH_BLOSSOM);
+    }
+
     MemFree(sk);
-    Mesh mesh = TreeBuilder_ToMesh(&b);
+    Mesh mesh = TreeBuilder_ToMeshEx(&b, outBarkIndexCount);
     TreeBuilder_Free(&b);
     return mesh;
+}
+
+static Mesh Tree_BuildArchetypeMesh(MapTreeArchetype archetype, int lod)
+{
+    return Tree_BuildArchetypeMeshEx(archetype, lod, NULL, NULL);
 }
 
 static void TreeImpostor_PushQuad(TreeMeshBuilder *b,
@@ -2910,27 +3123,40 @@ static Texture2D Tree_BarkMaterial(void)
                                               TEXTURE_FILTER_TRILINEAR, TEXTURE_WRAP_CLAMP);
 }
 
-static Shader s_treeShader = {0};
-static Shader s_treeShadowShader = {0};
+typedef struct
+{
+    Shader shader;
+    unsigned int id;
+    int locInstTex;
+    int locBarkTex;
+    int locAtlasTex;
+    int locDrawDistSq;
+    int locBaseOffset;
+    int locSnowAmount;
+    int locGlobalDryness;
+    int locGlobalScorch;
+    int locLodFade;
+    int locLod3Fade;
+} TreeShaderVars;
+
+static TreeShaderVars s_treeBarkVars = {0};
+static TreeShaderVars s_treeLeafVars = {0};
+static TreeShaderVars s_treeCardVars = {0};
+static Shader s_treeShadowBarkShader = {0};
+static Shader s_treeShadowLeafShader = {0};
 static Shader s_treeVelShader = {0};
-static unsigned int s_treeShaderId = 0;
-static unsigned int s_treeShadowShaderId = 0;
+static unsigned int s_treeShadowBarkId = 0;
+static unsigned int s_treeShadowLeafId = 0;
 static unsigned int s_treeVelShaderId = 0;
-static int s_treeLocInstTex = -1;
-static int s_treeLocAtlasTex = -1;
-static int s_treeLocBarkTex = -1;
-static int s_treeLocDrawDistSq = -1;
-static int s_treeLocBaseOffset = -1;
-static int s_treeLocSnowAmount = -1;
-static int s_treeLocGlobalDryness = -1;
-static int s_treeLocGlobalScorch = -1;
-static int s_treeLocLodFade = -1;
-static int s_treeLocLod3Fade = -1;
-static int s_treeShadowLocInstTex = -1;
-static int s_treeShadowLocAtlasTex = -1;
-static int s_treeShadowLocBaseOffset = -1;
-static int s_treeShadowLocGlobalDryness = -1;
-static int s_treeShadowLocGlobalScorch = -1;
+static int s_treeShadowBarkLocInstTex = -1;
+static int s_treeShadowBarkLocBaseOffset = -1;
+static int s_treeShadowBarkLocGlobalDryness = -1;
+static int s_treeShadowBarkLocGlobalScorch = -1;
+static int s_treeShadowLeafLocInstTex = -1;
+static int s_treeShadowLeafLocAtlasTex = -1;
+static int s_treeShadowLeafLocBaseOffset = -1;
+static int s_treeShadowLeafLocGlobalDryness = -1;
+static int s_treeShadowLeafLocGlobalScorch = -1;
 static int s_treeVelLocInstTex = -1;
 static int s_treeVelLocAtlasTex = -1;
 static int s_treeVelLocDrawDistSq = -1;
@@ -2985,41 +3211,64 @@ static Shader Tree_GetVelShader(void)
     return s_treeVelShader;
 }
 
+static void Tree_RefreshShaderVars(TreeShaderVars *v, const char *defines)
+{
+    v->shader = ResourceManager_LoadShaderVariant("maps/toolkit/shaders/tree_instanced.vs",
+                                                  "maps/toolkit/shaders/tree_foliage.fs",
+                                                  defines);
+    if (v->shader.id != 0 && v->id != v->shader.id)
+    {
+        v->locInstTex = GetShaderLocation(v->shader, "u_treeInstanceTex");
+        v->locBarkTex = GetShaderLocation(v->shader, "u_treeBarkMaterial");
+        v->locAtlasTex = GetShaderLocation(v->shader, "u_treeFoliageAtlas");
+        v->locDrawDistSq = GetShaderLocation(v->shader, "u_treeDrawDistSq");
+        v->locBaseOffset = GetShaderLocation(v->shader, "u_instanceBaseOffset");
+        v->locSnowAmount = GetShaderLocation(v->shader, "u_treeSnowAmount");
+        v->locGlobalDryness = GetShaderLocation(v->shader, "u_treeGlobalDryness");
+        v->locGlobalScorch = GetShaderLocation(v->shader, "u_treeGlobalScorch");
+        v->locLodFade = GetShaderLocation(v->shader, "u_treeLodFade");
+        v->locLod3Fade = GetShaderLocation(v->shader, "u_treeLod3Fade");
+        v->id = v->shader.id;
+    }
+}
+
 // Tracks live shader IDs so hot-reloads re-bind uniform locations cleanly and transient failures recover.
 static Shader Tree_GetShader(void)
 {
-    s_treeShader = ResourceManager_LoadShader("maps/toolkit/shaders/tree_instanced.vs",
-                                              "maps/toolkit/shaders/tree_foliage.fs");
-    if (s_treeShader.id != 0 && s_treeShaderId != s_treeShader.id)
+    Tree_RefreshShaderVars(&s_treeBarkVars, "#define TREE_PASS_BARK 1\n");
+    Tree_RefreshShaderVars(&s_treeLeafVars, "#define TREE_PASS_FOLIAGE 1\n");
+    Tree_RefreshShaderVars(&s_treeCardVars, "#define TREE_PASS_CARD 1\n");
+
+    s_treeShadowBarkShader = ResourceManager_LoadShaderVariant(
+        "maps/toolkit/shaders/tree_shadow_instanced.vs",
+        "maps/toolkit/shaders/tree_shadow.fs",
+        "#define TREE_PASS_BARK 1\n");
+    if (s_treeShadowBarkShader.id != 0 && s_treeShadowBarkId != s_treeShadowBarkShader.id)
     {
-        s_treeLocInstTex = GetShaderLocation(s_treeShader, "u_treeInstanceTex");
-        s_treeLocBarkTex = GetShaderLocation(s_treeShader, "u_treeBarkMaterial");
-        s_treeLocAtlasTex = GetShaderLocation(s_treeShader, "u_treeFoliageAtlas");
-        s_treeLocDrawDistSq = GetShaderLocation(s_treeShader, "u_treeDrawDistSq");
-        s_treeLocBaseOffset = GetShaderLocation(s_treeShader, "u_instanceBaseOffset");
-        s_treeLocSnowAmount = GetShaderLocation(s_treeShader, "u_treeSnowAmount");
-        s_treeLocGlobalDryness = GetShaderLocation(s_treeShader, "u_treeGlobalDryness");
-        s_treeLocGlobalScorch = GetShaderLocation(s_treeShader, "u_treeGlobalScorch");
-        s_treeLocLodFade = GetShaderLocation(s_treeShader, "u_treeLodFade");
-        s_treeLocLod3Fade = GetShaderLocation(s_treeShader, "u_treeLod3Fade");
-        s_treeShaderId = s_treeShader.id;
+        s_treeShadowBarkLocInstTex = GetShaderLocation(s_treeShadowBarkShader, "u_treeInstanceTex");
+        s_treeShadowBarkLocBaseOffset = GetShaderLocation(s_treeShadowBarkShader, "u_instanceBaseOffset");
+        s_treeShadowBarkLocGlobalDryness = GetShaderLocation(s_treeShadowBarkShader, "u_treeGlobalDryness");
+        s_treeShadowBarkLocGlobalScorch = GetShaderLocation(s_treeShadowBarkShader, "u_treeGlobalScorch");
+        s_treeShadowBarkId = s_treeShadowBarkShader.id;
     }
 
-    s_treeShadowShader = ResourceManager_LoadShader("maps/toolkit/shaders/tree_shadow_instanced.vs",
-                                                    "maps/toolkit/shaders/tree_shadow.fs");
-    if (s_treeShadowShader.id != 0 && s_treeShadowShaderId != s_treeShadowShader.id)
+    s_treeShadowLeafShader = ResourceManager_LoadShaderVariant(
+        "maps/toolkit/shaders/tree_shadow_instanced.vs",
+        "maps/toolkit/shaders/tree_shadow.fs",
+        "#define TREE_PASS_FOLIAGE 1\n");
+    if (s_treeShadowLeafShader.id != 0 && s_treeShadowLeafId != s_treeShadowLeafShader.id)
     {
-        s_treeShadowLocInstTex = GetShaderLocation(s_treeShadowShader, "u_treeInstanceTex");
-        s_treeShadowLocAtlasTex = GetShaderLocation(s_treeShadowShader, "u_treeFoliageAtlas");
-        s_treeShadowLocBaseOffset = GetShaderLocation(s_treeShadowShader, "u_instanceBaseOffset");
-        s_treeShadowLocGlobalDryness = GetShaderLocation(s_treeShadowShader, "u_treeGlobalDryness");
-        s_treeShadowLocGlobalScorch = GetShaderLocation(s_treeShadowShader, "u_treeGlobalScorch");
-        s_treeShadowShaderId = s_treeShadowShader.id;
+        s_treeShadowLeafLocInstTex = GetShaderLocation(s_treeShadowLeafShader, "u_treeInstanceTex");
+        s_treeShadowLeafLocAtlasTex = GetShaderLocation(s_treeShadowLeafShader, "u_treeFoliageAtlas");
+        s_treeShadowLeafLocBaseOffset = GetShaderLocation(s_treeShadowLeafShader, "u_instanceBaseOffset");
+        s_treeShadowLeafLocGlobalDryness = GetShaderLocation(s_treeShadowLeafShader, "u_treeGlobalDryness");
+        s_treeShadowLeafLocGlobalScorch = GetShaderLocation(s_treeShadowLeafShader, "u_treeGlobalScorch");
+        s_treeShadowLeafId = s_treeShadowLeafShader.id;
     }
 
     if (s_treeFoliageAtlas.id == 0)
         Tree_GetFoliageAtlas();
-    return s_treeShader;
+    return s_treeLeafVars.shader;
 }
 
 // Direct vector-basis Camera3D frustum test (safe outside BeginMode3D; supports both Perspective & Orthographic)
@@ -3191,6 +3440,148 @@ static void Nature_TraceCasters(const char *kind, NatureCasterCounters counts)
              kind, s_natureRenderFrameId, counts.lightSpace, counts.fallback, counts.draws);
 }
 
+// Per-archetype 36m spatial tile index for O(visible tiles) culling (Dai_Ngan world.tiles pattern).
+// Leaves allTexels[a] strictly untouched so shadow->textures[a] / shadow->blocks[a] remain immutable.
+#define TREE_TILE_SIZE 36.0f
+typedef struct
+{
+    Vector3 center;
+    float radius;
+    int start;
+    int count;
+    float distSq;
+} TreeSpatialTile;
+
+typedef struct
+{
+    TreeSpatialTile *tiles;
+    int tileCount;
+    int *order; // Placement indices [0..n) grouped contiguously by tile.
+    Vector3 sortedAt;
+    bool sorted;
+} TreeArchetypeTiles;
+
+typedef struct
+{
+    TreeArchetypeTiles arch[MAP_TREE_ARCHETYPE_COUNT];
+} TreeSpatialState;
+
+static int Tree_CmpTileDist(const void *a, const void *b)
+{
+    const TreeSpatialTile *ta = (const TreeSpatialTile *)a;
+    const TreeSpatialTile *tb = (const TreeSpatialTile *)b;
+    return (ta->distSq > tb->distSq) - (ta->distSq < tb->distSq);
+}
+
+typedef struct
+{
+    int index;
+    int key;
+} TreeTileBuildEntry;
+
+static int Tree_CmpTileKey(const void *a, const void *b)
+{
+    const TreeTileBuildEntry *ea = (const TreeTileBuildEntry *)a;
+    const TreeTileBuildEntry *eb = (const TreeTileBuildEntry *)b;
+    return (ea->key > eb->key) - (ea->key < eb->key);
+}
+
+static void Tree_BuildArchetypeTiles(TreeArchetypeTiles *out, const float *allPx, int count, float viewRadius)
+{
+    memset(out, 0, sizeof(*out));
+    if (!allPx || count <= 0)
+        return;
+    TreeTileBuildEntry *tmp = (TreeTileBuildEntry *)MemAlloc((unsigned int)count * (unsigned int)sizeof(TreeTileBuildEntry));
+    int *order = (int *)MemAlloc((unsigned int)count * (unsigned int)sizeof(int));
+    if (!tmp || !order)
+    {
+        if (tmp) MemFree(tmp);
+        if (order) MemFree(order);
+        return;
+    }
+    const float invTile = 1.0f / TREE_TILE_SIZE;
+    for (int i = 0; i < count; i++)
+    {
+        const float *s = allPx + (size_t)i * 8u;
+        const int tx = (int)floorf(s[0] * invTile) + 16384;
+        const int tz = (int)floorf(s[2] * invTile) + 16384;
+        tmp[i].index = i;
+        tmp[i].key = (tx << 15) ^ tz;
+    }
+    qsort(tmp, (size_t)count, sizeof(TreeTileBuildEntry), Tree_CmpTileKey);
+
+    int tileCount = 0;
+    for (int i = 0; i < count; )
+    {
+        const int key = tmp[i].key;
+        while (i < count && tmp[i].key == key)
+            i++;
+        tileCount++;
+    }
+    TreeSpatialTile *tiles = (TreeSpatialTile *)MemAlloc((unsigned int)tileCount * (unsigned int)sizeof(TreeSpatialTile));
+    if (!tiles)
+    {
+        MemFree(tmp);
+        MemFree(order);
+        return;
+    }
+    int ti = 0;
+    for (int i = 0; i < count; )
+    {
+        const int key = tmp[i].key;
+        const int start = i;
+        float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f, minZ = 1e9f, maxZ = -1e9f;
+        float maxPad = viewRadius;
+        while (i < count && tmp[i].key == key)
+        {
+            const int idx = tmp[i].index;
+            order[i] = idx;
+            const float *s = allPx + (size_t)idx * 8u;
+            const float sxz = s[4], sy = s[5];
+            const float pad = ((sxz > sy) ? sxz : sy) * viewRadius;
+            if (pad > maxPad) maxPad = pad;
+            if (s[0] < minX) minX = s[0];
+            if (s[0] > maxX) maxX = s[0];
+            if (s[1] < minY) minY = s[1];
+            if (s[1] > maxY) maxY = s[1];
+            if (s[2] < minZ) minZ = s[2];
+            if (s[2] > maxZ) maxZ = s[2];
+            i++;
+        }
+        maxY += viewRadius * 1.4f;
+        const float cx = 0.5f * (minX + maxX);
+        const float cy = 0.5f * (minY + maxY);
+        const float cz = 0.5f * (minZ + maxZ);
+        const float hx = 0.5f * (maxX - minX);
+        const float hy = 0.5f * (maxY - minY);
+        const float hz = 0.5f * (maxZ - minZ);
+        tiles[ti++] = (TreeSpatialTile){
+            .center = {cx, cy, cz},
+            .radius = sqrtf(hx * hx + hy * hy + hz * hz) + maxPad,
+            .start = start,
+            .count = i - start,
+            .distSq = 0.0f,
+        };
+    }
+    MemFree(tmp);
+    out->tiles = tiles;
+    out->tileCount = ti;
+    out->order = order;
+    out->sorted = false;
+}
+
+static void Tree_FreeSpatialState(TreeSpatialState *st)
+{
+    if (!st)
+        return;
+    for (int a = 0; a < MAP_TREE_ARCHETYPE_COUNT; a++)
+    {
+        if (st->arch[a].tiles) MemFree(st->arch[a].tiles);
+        if (st->arch[a].order) MemFree(st->arch[a].order);
+    }
+    MemFree(st);
+}
+
 MapTreeSystem MapProp_CreateTreeSystem(const MapTreePlacement *placements, int count,
                                        const MapGroundSurface *ground, Vector3 worldCenter,
                                        float drawDistance)
@@ -3214,6 +3605,11 @@ MapTreeSystem MapProp_CreateTreeSystem(const MapTreePlacement *placements, int c
     if (shadow)
         *shadow = (TreeShadowState){0};
     sys.shadowState = shadow;
+
+    TreeSpatialState *spatial = (TreeSpatialState *)MemAlloc((unsigned int)sizeof(TreeSpatialState));
+    if (spatial)
+        memset(spatial, 0, sizeof(*spatial));
+    sys.spatialTiles = spatial;
 
     sys.placements = (MapTreePlacement *)MemAlloc((unsigned int)count * (unsigned int)sizeof(MapTreePlacement));
     if (sys.placements)
@@ -3240,6 +3636,8 @@ MapTreeSystem MapProp_CreateTreeSystem(const MapTreePlacement *placements, int c
             counts[a]++;
     }
 
+    TreeExposureField *sharedExposure = (TreeExposureField *)MemAlloc((unsigned int)sizeof(*sharedExposure));
+
     for (int a = 0; a < MAP_TREE_ARCHETYPE_COUNT; a++)
     {
         if (counts[a] <= 0)
@@ -3252,25 +3650,31 @@ MapTreeSystem MapProp_CreateTreeSystem(const MapTreePlacement *placements, int c
         const int rows = (int)rowsWide;
         bool allLodsOk = true;
         int loadedLods = 0;
+        if (sharedExposure)
+            memset(sharedExposure, 0, sizeof(*sharedExposure));
         for (int lod = 0; lod < 4; lod++)
         {
+            int barkIdxCount = 0;
             Mesh m = (lod < 3)
-                ? Tree_BuildArchetypeMesh((MapTreeArchetype)a, lod)
+                ? Tree_BuildArchetypeMeshEx((MapTreeArchetype)a, lod, &barkIdxCount, sharedExposure)
                 : Tree_BuildImpostorFromLod2(&sys.models[a][2].meshes[0], (MapTreeArchetype)a);
             if (m.vertexCount <= 0)
             {
                 allLodsOk = false;
                 break;
             }
+            sys.barkIndexCount[a][lod] = barkIdxCount;
             // Cover the actual crown of every LOD about the shared culling
-            // centre. The old fixed 5.2m sphere clips wide banyan branches.
+            // centre, including per-instance organic crown flex (1.15x + 0.28m).
             float radiusSq = 0.0f;
             for (int v = 0; v < m.vertexCount; ++v) {
                 const float *pos = m.vertices + 3 * v;
                 const float y = pos[1] - 3.5f;
-                radiusSq = fmaxf(radiusSq, pos[0]*pos[0] + y*y + pos[2]*pos[2]);
+                const float fx = pos[0] * 1.15f;
+                const float fz = pos[2] * 1.15f;
+                radiusSq = fmaxf(radiusSq, fx*fx + y*y + fz*fz);
             }
-            sys.viewRadius[a] = fmaxf(sys.viewRadius[a], fmaxf(5.2f, sqrtf(radiusSq) + 0.5f));
+            sys.viewRadius[a] = fmaxf(sys.viewRadius[a], fmaxf(5.2f, sqrtf(radiusSq) + 0.78f));
             sys.models[a][lod] = LoadModelFromMesh(m);
             loadedLods = lod + 1;
             if (sys.models[a][lod].materialCount > 0)
@@ -3350,6 +3754,11 @@ MapTreeSystem MapProp_CreateTreeSystem(const MapTreePlacement *placements, int c
             sys.lodOffsets[a][0] = 0;
             sys.lodCounts[a][0] = typeCount;
             sys.lastUploadedHash[a] = 0u; // Forces first PrepareTreeSystem to sync culled LOD ranges
+            sys.lastLod[a] = (unsigned char *)MemAlloc((unsigned int)typeCount);
+            if (sys.lastLod[a])
+                memset(sys.lastLod[a], 255, (size_t)typeCount);
+            if (spatial)
+                Tree_BuildArchetypeTiles(&spatial->arch[a], allPx, typeCount, sys.viewRadius[a]);
             if (shadow)
             {
                 // The visible atlas starts with each original record once.
@@ -3360,6 +3769,8 @@ MapTreeSystem MapProp_CreateTreeSystem(const MapTreePlacement *placements, int c
                 {
                     shadow->meshBounds[a][lod - 1] =
                         Nature_GetCasterMeshBounds(sys.models[a][lod].meshes);
+                    // Cover per-instance asymmetric elliptical crown flex (1.14x).
+                    shadow->meshBounds[a][lod - 1].radiusXZ *= 1.15f;
                 }
                 if (shadow->textures[a].id && typeCount >= TREE_SHADOW_BLOCK_SIZE)
                 {
@@ -3379,7 +3790,7 @@ MapTreeSystem MapProp_CreateTreeSystem(const MapTreePlacement *placements, int c
         {
             MemFree(allPx);
             MemFree(visPx);
-            for (int lod = 0; lod < 3; lod++)
+            for (int lod = 0; lod < 4; lod++)
             {
                 UnloadModel(sys.models[a][lod]);
                 sys.models[a][lod] = (Model){0};
@@ -3387,6 +3798,8 @@ MapTreeSystem MapProp_CreateTreeSystem(const MapTreePlacement *placements, int c
         }
     }
 
+    if (sharedExposure)
+        MemFree(sharedExposure);
     sys.ready = true;
     return sys;
 }
@@ -3521,11 +3934,9 @@ void MapProp_PrepareTreeSystem(MapTreeSystem *sys, Camera3D cam)
     const float lod1Lo = fmaxf(0.0f, sys->effectiveLod1Dist - fadeHalf);
     const float lod1Hi = sys->effectiveLod1Dist + fadeHalf;
     const float lod1LoSq = lod1Lo * lod1Lo;
-    const float lod1HiSq = lod1Hi * lod1Hi;
     const float lod2Lo = fmaxf(0.0f, sys->effectiveLod2Dist - lod2FadeHalf);
     const float lod2Hi = sys->effectiveLod2Dist + lod2FadeHalf;
     const float lod2LoSq = lod2Lo * lod2Lo;
-    const float lod2HiSq = lod2Hi * lod2Hi;
 
     const float camX = cam.position.x;
     const float camY = cam.position.y;
@@ -3543,58 +3954,113 @@ void MapProp_PrepareTreeSystem(MapTreeSystem *sys, Camera3D cam)
         const float lod0Lo = fmaxf(0.0f, nearDist - fadeHalf);
         const float lod0Hi = nearDist + fadeHalf;
         const float lod0LoSq = lod0Lo * lod0Lo;
-        const float lod0HiSq = lod0Hi * lod0Hi;
         const float *restrict allSrc = sys->allTexels[a];
+        unsigned char *restrict lastLodArr = sys->lastLod[a];
+        TreeSpatialState *spatial = (TreeSpatialState *)sys->spatialTiles;
+        TreeArchetypeTiles *tileSet = spatial ? &spatial->arch[a] : NULL;
         TreeVisEntry *restrict vis = s_treeVisScratch;
         int visCount = 0;
         int counts[4] = {0, 0, 0, 0};
         unsigned int h = 2166136261u;
 
-        for (int i = 0; i < n; i++)
+        // Distance-sort 36m tiles whenever the camera moves >16m horizontally (Dai_Ngan pattern).
+        if (tileSet && tileSet->tileCount > 0)
         {
-            const float *src = allSrc + (size_t)i * 8u;
-            const float px = src[0];
-            const float py = src[1];
-            const float pz = src[2];
-            const float dx = px - camX;
-            const float dy = py - camY;
-            const float dz = pz - camZ;
-            const float dSq = dx * dx + dy * dy + dz * dz;
-            if (dSq > drawDistSq)
-                continue;
+            if (!tileSet->sorted ||
+                fabsf(camX - tileSet->sortedAt.x) + fabsf(camZ - tileSet->sortedAt.z) > 16.0f)
+            {
+                tileSet->sortedAt = (Vector3){camX, camY, camZ};
+                tileSet->sorted = true;
+                for (int ti = 0; ti < tileSet->tileCount; ti++)
+                {
+                    const Vector3 c = tileSet->tiles[ti].center;
+                    const float dx = c.x - camX, dz = c.z - camZ;
+                    tileSet->tiles[ti].distSq = dx * dx + dz * dz;
+                }
+                qsort(tileSet->tiles, (size_t)tileSet->tileCount, sizeof(TreeSpatialTile), Tree_CmpTileDist);
+            }
+        }
 
-            const float sxz = src[4];
-            const float sy = src[5];
-            const float boundR = ((sxz > sy) ? sxz : sy) * sys->viewRadius[a];
-            const Vector3 center = {px, py + sy * 3.5f, pz};
-            if (!Tree_SphereInCameraView(&camBasis, center, boundR))
-                continue;
+        const int totalTiles = (tileSet && tileSet->tileCount > 0) ? tileSet->tileCount : 1;
+        for (int ti = 0; ti < totalTiles; ti++)
+        {
+            int tStart = 0, tCount = n;
+            const int *order = NULL;
+            if (tileSet && tileSet->tileCount > 0)
+            {
+                const TreeSpatialTile *tile = &tileSet->tiles[ti];
+                const float tdSq = tile->distSq;
+                const float maxTileD = sys->drawDistance + tile->radius;
+                if (tdSq > maxTileD * maxTileD)
+                    continue;
+                if (!Tree_SphereInCameraView(&camBasis, tile->center, tile->radius))
+                    continue;
+                tStart = tile->start;
+                tCount = tile->count;
+                order = tileSet->order;
+            }
+            for (int oi = 0; oi < tCount; oi++)
+            {
+                const int i = order ? order[tStart + oi] : (tStart + oi);
+                const float *src = allSrc + (size_t)i * 8u;
+                const float px = src[0];
+                const float py = src[1];
+                const float pz = src[2];
+                const float dx = px - camX;
+                const float dy = py - camY;
+                const float dz = pz - camZ;
+                const float dSq = dx * dx + dy * dy + dz * dz;
+                if (dSq > drawDistSq)
+                    continue;
 
-            unsigned char mask = 0u;
-            if (dSq <= lod0HiSq)
-            {
-                mask |= 1u;
-                counts[0]++;
-            }
-            if (dSq >= lod0LoSq && dSq <= lod1HiSq)
-            {
-                mask |= 2u;
-                counts[1]++;
-            }
-            if (dSq >= lod1LoSq && (!useLod3 || dSq <= lod2HiSq))
-            {
-                mask |= 4u;
-                counts[2]++;
-            }
-            if (useLod3 && dSq >= lod2LoSq)
-            {
-                mask |= 8u;
-                counts[3]++;
-            }
-            if (mask != 0u)
-            {
-                vis[visCount++] = (TreeVisEntry){i, dSq, mask};
-                h = (h ^ (((unsigned int)i << 4u) | (unsigned int)mask)) * 16777619u;
+                const float sxz = src[4];
+                const float sy = src[5];
+                const float boundR = ((sxz > sy) ? sxz : sy) * sys->viewRadius[a];
+                const Vector3 center = {px, py + sy * 3.5f, pz};
+                if (!Tree_SphereInCameraView(&camBasis, center, boundR))
+                    continue;
+
+                // Small LOD hysteresis prevents boundary thrashing & redundant GPU atlas uploads.
+                const unsigned char prev = lastLodArr ? lastLodArr[i] : 255u;
+                const float h0 = (prev == 0u) ? 2.0f : 0.0f;
+                const float h1 = (prev == 1u) ? 4.5f : 0.0f;
+                const float h2 = (prev == 2u) ? 10.0f : 0.0f;
+                const float l0Hi = lod0Hi + h0;
+                const float l1Hi = lod1Hi + h1;
+                const float l2Hi = lod2Hi + h2;
+
+                unsigned char mask = 0u;
+                unsigned char primary = 3u;
+                if (dSq <= l0Hi * l0Hi)
+                {
+                    mask |= 1u;
+                    counts[0]++;
+                    primary = 0u;
+                }
+                if (dSq >= lod0LoSq && dSq <= l1Hi * l1Hi)
+                {
+                    mask |= 2u;
+                    counts[1]++;
+                    if (primary == 3u) primary = 1u;
+                }
+                if (dSq >= lod1LoSq && (!useLod3 || dSq <= l2Hi * l2Hi))
+                {
+                    mask |= 4u;
+                    counts[2]++;
+                    if (primary == 3u) primary = 2u;
+                }
+                if (useLod3 && dSq >= lod2LoSq)
+                {
+                    mask |= 8u;
+                    counts[3]++;
+                }
+                if (lastLodArr)
+                    lastLodArr[i] = primary;
+                if (mask != 0u)
+                {
+                    vis[visCount++] = (TreeVisEntry){i, dSq, mask};
+                    h = (h ^ (((unsigned int)i << 4u) | (unsigned int)mask)) * 16777619u;
+                }
             }
         }
 
@@ -3688,16 +4154,69 @@ void MapProp_PrepareTreeSystem(MapTreeSystem *sys, Camera3D cam)
     sys->preparedThisFrame = true;
 }
 
+static inline void Tree_DrawMeshRangeInstanced(const Mesh *mesh, int indexOffset, int indexCount, int instances)
+{
+    if (!mesh || instances <= 0 || indexCount <= 0)
+        return;
+    rlEnableVertexArray(mesh->vaoId);
+    if (mesh->indices)
+        rlDrawVertexArrayElementsInstanced(indexOffset, indexCount, NULL, instances);
+    else if (indexOffset == 0)
+        rlDrawVertexArrayInstanced(0, mesh->vertexCount, instances);
+    rlDisableVertexArray();
+}
+
 static inline void Tree_DrawMeshInstanced(const Mesh *mesh, int count)
 {
     if (!mesh || count <= 0)
         return;
-    rlEnableVertexArray(mesh->vaoId);
-    if (mesh->indices)
-        rlDrawVertexArrayElementsInstanced(0, mesh->triangleCount * 3, NULL, count);
-    else
-        rlDrawVertexArrayInstanced(0, mesh->vertexCount, count);
-    rlDisableVertexArray();
+    Tree_DrawMeshRangeInstanced(mesh, 0, mesh->indices ? (mesh->triangleCount * 3) : mesh->vertexCount, count);
+}
+
+static void Tree_BindPassUniforms(const TreeShaderVars *v, const MapTreeSystem *sys, Matrix mvp,
+                                  float time, Vector2 windDirection, float windStrength,
+                                  const float lod3Fade[4], bool bindBark, bool bindAtlas, Texture2D atlas)
+{
+    Nature_BeginWindReceiverShader(v->shader);
+    Nature_UpdateShader(v->shader, time, windDirection, windStrength,
+                        false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
+    MapShadow_UpdateShader(v->shader);
+    IBL_BindSHOnly(v->shader);
+    ClusteredLights_BindUniforms(v->shader);
+
+    const float distSq = sys->drawDistance * sys->drawDistance;
+    const float gDry = sys->globalDryness;
+    const float gSco = sys->globalScorch;
+    if (v->locDrawDistSq >= 0)
+        SetShaderValue(v->shader, v->locDrawDistSq, &distSq, SHADER_UNIFORM_FLOAT);
+    if (v->locGlobalDryness >= 0)
+        SetShaderValue(v->shader, v->locGlobalDryness, &gDry, SHADER_UNIFORM_FLOAT);
+    if (v->locGlobalScorch >= 0)
+        SetShaderValue(v->shader, v->locGlobalScorch, &gSco, SHADER_UNIFORM_FLOAT);
+    if (v->locInstTex >= 0)
+    {
+        int unit0 = 0;
+        SetShaderValue(v->shader, v->locInstTex, &unit0, SHADER_UNIFORM_INT);
+    }
+    if (bindBark && v->locBarkTex >= 0)
+    {
+        int unit7 = 7;
+        rlActiveTextureSlot(7);
+        rlEnableTexture(sys->barkMaterial.id ? sys->barkMaterial.id : rlGetTextureIdDefault());
+        SetShaderValue(v->shader, v->locBarkTex, &unit7, SHADER_UNIFORM_INT);
+        rlActiveTextureSlot(0);
+    }
+    if (bindAtlas && v->locAtlasTex >= 0 && atlas.id != 0)
+    {
+        int unit6 = 6;
+        rlActiveTextureSlot(6);
+        rlEnableTexture(atlas.id);
+        SetShaderValue(v->shader, v->locAtlasTex, &unit6, SHADER_UNIFORM_INT);
+        rlActiveTextureSlot(0);
+    }
+    if (v->locLod3Fade >= 0)
+        SetShaderValue(v->shader, v->locLod3Fade, lod3Fade, SHADER_UNIFORM_VEC4);
+    SetShaderValueMatrix(v->shader, v->shader.locs[SHADER_LOC_MATRIX_MVP], mvp);
 }
 
 void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDirection, float windStrength)
@@ -3705,81 +4224,41 @@ void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDi
     if (!sys || !sys->ready)
         return;
 
-    Shader sh = Tree_GetShader();
-    if (sh.id == 0 || sh.id == rlGetShaderIdDefault())
+    Tree_GetShader();
+    if (s_treeBarkVars.id == 0 || s_treeLeafVars.id == 0 || s_treeCardVars.id == 0 ||
+        s_treeLeafVars.id == rlGetShaderIdDefault())
         return;
 
-    Nature_BeginWindReceiverShader(sh);
-    Nature_UpdateShader(sh, time, windDirection, windStrength,
-                        false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
-    MapShadow_UpdateShader(sh);
-    IBL_BindSHOnly(sh);
-    ClusteredLights_BindUniforms(sh);
-    rlDisableBackfaceCulling();
-
-    const float distSq = sys->drawDistance * sys->drawDistance;
-    const float gDry = sys->globalDryness;
-    const float gSco = sys->globalScorch;
-    if (s_treeLocDrawDistSq >= 0)
-        SetShaderValue(sh, s_treeLocDrawDistSq, &distSq, SHADER_UNIFORM_FLOAT);
-    if (s_treeLocGlobalDryness >= 0)
-        SetShaderValue(sh, s_treeLocGlobalDryness, &gDry, SHADER_UNIFORM_FLOAT);
-    if (s_treeLocGlobalScorch >= 0)
-        SetShaderValue(sh, s_treeLocGlobalScorch, &gSco, SHADER_UNIFORM_FLOAT);
-    if (s_treeLocInstTex >= 0)
-    {
-        int unit0 = 0;
-        SetShaderValue(sh, s_treeLocInstTex, &unit0, SHADER_UNIFORM_INT);
-    }
-
-    if (s_treeLocBarkTex >= 0) {
-        int unit7 = 7;
-        rlActiveTextureSlot(7);
-        rlEnableTexture(sys->barkMaterial.id ? sys->barkMaterial.id : rlGetTextureIdDefault());
-        SetShaderValue(sh, s_treeLocBarkTex, &unit7, SHADER_UNIFORM_INT);
-        rlActiveTextureSlot(0);
-    }
     const Texture2D atlas = Tree_GetFoliageAtlas();
-    const bool atlasBound = (s_treeLocAtlasTex >= 0 && atlas.id != 0);
-    if (atlasBound)
-    {
-        int unit6 = 6;
-        rlActiveTextureSlot(6);
-        rlEnableTexture(atlas.id);
-        SetShaderValue(sh, s_treeLocAtlasTex, &unit6, SHADER_UNIFORM_INT);
-        rlActiveTextureSlot(0);
-    }
-
     const Matrix mvp = MatrixMultiply(MatrixMultiply(rlGetMatrixTransform(), rlGetMatrixModelview()), rlGetMatrixProjection());
-    SetShaderValueMatrix(sh, sh.locs[SHADER_LOC_MATRIX_MVP], mvp);
-
     const float globalSnow = MapProp_GetSnow();
     const float eLod0 = (sys->effectiveLod0Dist > 1.0f) ? sys->effectiveLod0Dist : sys->lod0Distance;
     const float eLod1 = (sys->effectiveLod1Dist > 1.0f) ? sys->effectiveLod1Dist : sys->lod1Distance;
     const float eLod2 = (sys->effectiveLod2Dist > 1.0f) ? sys->effectiveLod2Dist : sys->lod2Distance;
     const bool useLod3 = (sys->drawDistance > eLod2 + 14.0f);
-    if (s_treeLocLod3Fade >= 0)
-    {
-        float lod3Fade[4] = {
-            useLod3 ? eLod2 : 0.0f,
-            14.0f,
-            sys->drawDistance * 0.80f,
-            sys->drawDistance
-        };
-        SetShaderValue(sh, s_treeLocLod3Fade, lod3Fade, SHADER_UNIFORM_VEC4);
-    }
-    float lastSnowAmt = -1.0f;
+    const float lod3Fade[4] = {
+        useLod3 ? eLod2 : 0.0f,
+        14.0f,
+        sys->drawDistance * 0.80f,
+        sys->drawDistance
+    };
 
-    // Draw LOD0 -> LOD1 -> LOD2 -> LOD3 across archetypes so nearest opaque trunks and
-    // front canopies populate depth before distant groves shade behind them.
-    for (int lod = 0; lod < 4; lod++)
+    // Pass 1: Solid opaque bark (LOD0..LOD2, backface culling ON, zero discard -> full Hardware Early-Z/HSR).
+    Tree_BindPassUniforms(&s_treeBarkVars, sys, mvp, time, windDirection, windStrength, lod3Fade, true, false, atlas);
+    rlEnableBackfaceCulling();
+    float lastSnowAmt = -1.0f;
+    for (int lod = 0; lod < 3; lod++)
     {
         for (int a = 0; a < MAP_TREE_ARCHETYPE_COUNT; a++)
         {
             if (!sys->modelLoaded[a] || sys->instanceCounts[a] <= 0 || sys->instanceTextures[a].id == 0)
                 continue;
             const int count = sys->lodCounts[a][lod];
-            if (count <= 0)
+            const Mesh *m = &sys->models[a][lod].meshes[0];
+            const int totalIdx = m->indices ? (m->triangleCount * 3) : m->vertexCount;
+            const int barkIdx = (sys->barkIndexCount[a][lod] > 0 && sys->barkIndexCount[a][lod] <= totalIdx)
+                                    ? sys->barkIndexCount[a][lod] : 0;
+            if (count <= 0 || barkIdx <= 0)
                 continue;
 
             const float nearDist = Tree_HasGeometricFoliage(a) && sys->effectiveLeafLod0Dist > 0.0f
@@ -3787,31 +4266,112 @@ void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDi
             const float snowAmt = (sys->snowCoverage >= 0.0f)
                                       ? sys->snowCoverage
                                       : (Tree_IsSnowArchetype(a) ? fmaxf(0.70f, globalSnow) : (globalSnow * 0.55f));
-            if (s_treeLocSnowAmount >= 0 && snowAmt != lastSnowAmt)
+            if (s_treeBarkVars.locSnowAmount >= 0 && snowAmt != lastSnowAmt)
             {
-                SetShaderValue(sh, s_treeLocSnowAmount, &snowAmt, SHADER_UNIFORM_FLOAT);
+                SetShaderValue(s_treeBarkVars.shader, s_treeBarkVars.locSnowAmount, &snowAmt, SHADER_UNIFORM_FLOAT);
                 lastSnowAmt = snowAmt;
             }
-
             rlActiveTextureSlot(0);
             rlEnableTexture(sys->instanceTextures[a].id);
             const int offset = sys->lodOffsets[a][lod];
-            if (s_treeLocBaseOffset >= 0)
-                SetShaderValue(sh, s_treeLocBaseOffset, &offset, SHADER_UNIFORM_INT);
-            if (s_treeLocLodFade >= 0)
+            if (s_treeBarkVars.locBaseOffset >= 0)
+                SetShaderValue(s_treeBarkVars.shader, s_treeBarkVars.locBaseOffset, &offset, SHADER_UNIFORM_INT);
+            if (s_treeBarkVars.locLodFade >= 0)
             {
                 float lodFade[4] = {nearDist, eLod1, 3.0f, (float)lod};
-                SetShaderValue(sh, s_treeLocLodFade, lodFade, SHADER_UNIFORM_VEC4);
+                SetShaderValue(s_treeBarkVars.shader, s_treeBarkVars.locLodFade, lodFade, SHADER_UNIFORM_VEC4);
             }
-            Tree_DrawMeshInstanced(&sys->models[a][lod].meshes[0], count);
+            Tree_DrawMeshRangeInstanced(m, 0, barkIdx, count);
         }
     }
-
-    if (s_treeLocBarkTex >= 0) {
+    if (s_treeBarkVars.locBarkTex >= 0)
+    {
         rlActiveTextureSlot(7);
         rlDisableTexture();
     }
-    if (atlasBound)
+    rlActiveTextureSlot(0);
+    Nature_EndWindReceiverShader();
+
+    // Pass 2: Cutout foliage (LOD0..LOD2, backface culling OFF, zero bark texture/surface ALU).
+    Tree_BindPassUniforms(&s_treeLeafVars, sys, mvp, time, windDirection, windStrength, lod3Fade, false, true, atlas);
+    rlDisableBackfaceCulling();
+    lastSnowAmt = -1.0f;
+    for (int lod = 0; lod < 3; lod++)
+    {
+        for (int a = 0; a < MAP_TREE_ARCHETYPE_COUNT; a++)
+        {
+            if (!sys->modelLoaded[a] || sys->instanceCounts[a] <= 0 || sys->instanceTextures[a].id == 0)
+                continue;
+            const int count = sys->lodCounts[a][lod];
+            const Mesh *m = &sys->models[a][lod].meshes[0];
+            const int totalIdx = m->indices ? (m->triangleCount * 3) : m->vertexCount;
+            const int barkIdx = (sys->barkIndexCount[a][lod] > 0 && sys->barkIndexCount[a][lod] <= totalIdx)
+                                    ? sys->barkIndexCount[a][lod] : 0;
+            const int folIdx = totalIdx - barkIdx;
+            if (count <= 0 || folIdx <= 0)
+                continue;
+
+            const float nearDist = Tree_HasGeometricFoliage(a) && sys->effectiveLeafLod0Dist > 0.0f
+                                      ? sys->effectiveLeafLod0Dist : fminf(eLod0, eLod1 - 8.0f);
+            const float snowAmt = (sys->snowCoverage >= 0.0f)
+                                      ? sys->snowCoverage
+                                      : (Tree_IsSnowArchetype(a) ? fmaxf(0.70f, globalSnow) : (globalSnow * 0.55f));
+            if (s_treeLeafVars.locSnowAmount >= 0 && snowAmt != lastSnowAmt)
+            {
+                SetShaderValue(s_treeLeafVars.shader, s_treeLeafVars.locSnowAmount, &snowAmt, SHADER_UNIFORM_FLOAT);
+                lastSnowAmt = snowAmt;
+            }
+            rlActiveTextureSlot(0);
+            rlEnableTexture(sys->instanceTextures[a].id);
+            const int offset = sys->lodOffsets[a][lod];
+            if (s_treeLeafVars.locBaseOffset >= 0)
+                SetShaderValue(s_treeLeafVars.shader, s_treeLeafVars.locBaseOffset, &offset, SHADER_UNIFORM_INT);
+            if (s_treeLeafVars.locLodFade >= 0)
+            {
+                float lodFade[4] = {nearDist, eLod1, 3.0f, (float)lod};
+                SetShaderValue(s_treeLeafVars.shader, s_treeLeafVars.locLodFade, lodFade, SHADER_UNIFORM_VEC4);
+            }
+            Tree_DrawMeshRangeInstanced(m, barkIdx, folIdx, count);
+        }
+    }
+    Nature_EndWindReceiverShader();
+
+    // Pass 3: Ultra-light LOD3 impostor cards (skips noise, bark relief, shadow PCF, SSS, SpecAA, clustered lights).
+    if (useLod3)
+    {
+        bool boundCard = false;
+        for (int a = 0; a < MAP_TREE_ARCHETYPE_COUNT; a++)
+        {
+            if (!sys->modelLoaded[a] || sys->instanceCounts[a] <= 0 || sys->instanceTextures[a].id == 0)
+                continue;
+            const int count = sys->lodCounts[a][3];
+            if (count <= 0)
+                continue;
+            if (!boundCard)
+            {
+                Tree_BindPassUniforms(&s_treeCardVars, sys, mvp, time, windDirection, windStrength, lod3Fade, false, true, atlas);
+                rlDisableBackfaceCulling();
+                boundCard = true;
+            }
+            const float nearDist = Tree_HasGeometricFoliage(a) && sys->effectiveLeafLod0Dist > 0.0f
+                                      ? sys->effectiveLeafLod0Dist : fminf(eLod0, eLod1 - 8.0f);
+            rlActiveTextureSlot(0);
+            rlEnableTexture(sys->instanceTextures[a].id);
+            const int offset = sys->lodOffsets[a][3];
+            if (s_treeCardVars.locBaseOffset >= 0)
+                SetShaderValue(s_treeCardVars.shader, s_treeCardVars.locBaseOffset, &offset, SHADER_UNIFORM_INT);
+            if (s_treeCardVars.locLodFade >= 0)
+            {
+                float lodFade[4] = {nearDist, eLod1, 3.0f, 3.0f};
+                SetShaderValue(s_treeCardVars.shader, s_treeCardVars.locLodFade, lodFade, SHADER_UNIFORM_VEC4);
+            }
+            Tree_DrawMeshInstanced(&sys->models[a][3].meshes[0], count);
+        }
+        if (boundCard)
+            Nature_EndWindReceiverShader();
+    }
+
+    if (atlas.id != 0)
     {
         rlActiveTextureSlot(6);
         rlDisableTexture();
@@ -3819,7 +4379,6 @@ void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDi
     rlActiveTextureSlot(0);
     rlDisableTexture();
     rlEnableBackfaceCulling();
-    Nature_EndWindReceiverShader();
 
     if (s_velTreeCount < TREE_VEL_MAX_SYSTEMS)
     {
@@ -3960,119 +4519,140 @@ void MapProp_DrawTreeSystemShadowCasters(const MapTreeSystem *sys, Shader depthS
         return;
 
     Tree_GetShader();
-    Shader sh = s_treeShadowShader;
-    if (sh.id == 0 || sh.id == rlGetShaderIdDefault())
+    Shader shBark = s_treeShadowBarkShader;
+    Shader shLeaf = s_treeShadowLeafShader;
+    if (shLeaf.id == 0 || shLeaf.id == rlGetShaderIdDefault())
         return;
-
-    Nature_BeginWindReceiverShader(sh);
-    Nature_UpdateShadowShader(sh, time, windDirection, windStrength,
-                              false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
-    rlDisableBackfaceCulling();
+    const bool useSplitBark = (shBark.id != 0 && shBark.id != rlGetShaderIdDefault());
 
     const float gDry = sys->globalDryness;
     const float gSco = sys->globalScorch;
-    if (s_treeShadowLocGlobalDryness >= 0)
-        SetShaderValue(sh, s_treeShadowLocGlobalDryness, &gDry, SHADER_UNIFORM_FLOAT);
-    if (s_treeShadowLocGlobalScorch >= 0)
-        SetShaderValue(sh, s_treeShadowLocGlobalScorch, &gSco, SHADER_UNIFORM_FLOAT);
-    if (s_treeShadowLocInstTex >= 0)
-    {
-        int unit0 = 0;
-        SetShaderValue(sh, s_treeShadowLocInstTex, &unit0, SHADER_UNIFORM_INT);
-    }
-
     const Texture2D atlas = Tree_GetFoliageAtlas();
-    const bool atlasBound = (s_treeShadowLocAtlasTex >= 0 && atlas.id != 0);
-    if (atlasBound)
-    {
-        int unit6 = 6;
-        rlActiveTextureSlot(6);
-        rlEnableTexture(atlas.id);
-        SetShaderValue(sh, s_treeShadowLocAtlasTex, &unit6, SHADER_UNIFORM_INT);
-        rlActiveTextureSlot(0);
-    }
-
+    const bool atlasBound = (s_treeShadowLeafLocAtlasTex >= 0 && atlas.id != 0);
     const Matrix mvp = EnvShadow_GetActiveLightVP();
-    SetShaderValueMatrix(sh, sh.locs[SHADER_LOC_MATRIX_MVP], mvp);
     const TreeShadowState *shadow = sys->shadowState;
     const MapPropViewFrustum frustum = Nature_CasterFrustum(mvp);
     const float seismicAmplitude = Nature_CasterSeismicAmplitude();
     const float maxBend = 0.90f + fabsf(s_natureWindImpactStrength);
-    // Bound both horizontal oscillation terms at full leaf compliance.
-    const float bladeFlutterPad = fminf(maxBend * 0.35f, 0.24f) * (0.32f + 0.20f) * 1.414214f;
+    // Bound horizontal oscillation terms at full leaf compliance + 0.28m per-instance crown flex.
+    const float bladeFlutterPad = fminf(maxBend * 0.35f, 0.24f) * (0.32f + 0.20f) * 1.414214f + 0.28f;
     const float lodDistance = sys->preparedThisFrame ? sys->effectiveLod1Dist : sys->lod1Distance;
     const float lodDistanceSq = lodDistance * lodDistance;
     NatureCasterCounters counters = {0};
     unsigned int candidates = 0, blockRejected = 0;
 
-    for (int a = 0; a < MAP_TREE_ARCHETYPE_COUNT; a++)
+    // Two-pass shadow casters: solid bark (no discard, no atlas, culling ON) then cutout foliage.
+    for (int pass = useSplitBark ? 0 : 1; pass < 2; ++pass)
     {
-        if (!sys->modelLoaded[a] || sys->instanceCounts[a] <= 0 || sys->instanceTextures[a].id == 0)
-            continue;
-        if (shadow && shadow->textures[a].id != 0 && s_treeShadowLocBaseOffset >= 0)
+        const bool barkPass = (pass == 0);
+        Shader sh = barkPass ? shBark : shLeaf;
+        const int locInst = barkPass ? s_treeShadowBarkLocInstTex : s_treeShadowLeafLocInstTex;
+        const int locBase = barkPass ? s_treeShadowBarkLocBaseOffset : s_treeShadowLeafLocBaseOffset;
+        const int locDry = barkPass ? s_treeShadowBarkLocGlobalDryness : s_treeShadowLeafLocGlobalDryness;
+        const int locSco = barkPass ? s_treeShadowBarkLocGlobalScorch : s_treeShadowLeafLocGlobalScorch;
+
+        Nature_BeginWindReceiverShader(sh);
+        Nature_UpdateShadowShader(sh, time, windDirection, windStrength,
+                                  false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
+        if (barkPass) rlEnableBackfaceCulling();
+        else rlDisableBackfaceCulling();
+
+        if (locDry >= 0) SetShaderValue(sh, locDry, &gDry, SHADER_UNIFORM_FLOAT);
+        if (locSco >= 0) SetShaderValue(sh, locSco, &gSco, SHADER_UNIFORM_FLOAT);
+        if (locInst >= 0)
         {
+            int unit0 = 0;
+            SetShaderValue(sh, locInst, &unit0, SHADER_UNIFORM_INT);
+        }
+        if (!barkPass && atlasBound)
+        {
+            int unit6 = 6;
+            rlActiveTextureSlot(6);
+            rlEnableTexture(atlas.id);
+            SetShaderValue(sh, s_treeShadowLeafLocAtlasTex, &unit6, SHADER_UNIFORM_INT);
             rlActiveTextureSlot(0);
-            rlEnableTexture(shadow->textures[a].id);
-            const float flutterPad = Tree_HasGeometricFoliage(a) ? bladeFlutterPad : 0.0f;
-            const int count = sys->instanceCounts[a];
-            candidates += (unsigned int)count;
-            int first = 0;
-            int runLod = 0;
-            int step;
-            for (int i = 0; i <= count; i += step)
+        }
+        SetShaderValueMatrix(sh, sh.locs[SHADER_LOC_MATRIX_MVP], mvp);
+
+        for (int a = 0; a < MAP_TREE_ARCHETYPE_COUNT; a++)
+        {
+            if (!sys->modelLoaded[a] || sys->instanceCounts[a] <= 0 || sys->instanceTextures[a].id == 0)
+                continue;
+            if (shadow && shadow->textures[a].id != 0 && locBase >= 0)
             {
-                // A rejected block acts like a run of zeroes. Flush the preceding
-                // run at its first index, even for a short final block.
-                const bool skip = i < count && shadow->blocks[a] && i % TREE_SHADOW_BLOCK_SIZE == 0 &&
-                    Tree_CasterBlockCulled(&frustum, shadow->blocks[a][i / TREE_SHADOW_BLOCK_SIZE],
-                                           maxBend, seismicAmplitude, flutterPad);
-                step = skip ? TREE_SHADOW_BLOCK_SIZE : 1;
-                if (skip) blockRejected += (unsigned int)(count - i < step ? count - i : step);
-                const int lod = i < count && !skip ? Tree_ClassifyCaster(sys->allTexels[a] + (size_t)i * 8u,
-                    shadow->meshBounds[a], &frustum, camera.position, lodDistanceSq,
-                    maxBend, seismicAmplitude, flutterPad) : 0;
-                if (lod == runLod)
-                    continue;
-                if (runLod != 0)
+                rlActiveTextureSlot(0);
+                rlEnableTexture(shadow->textures[a].id);
+                const float flutterPad = (Tree_HasGeometricFoliage(a) ? bladeFlutterPad : 0.28f);
+                const int count = sys->instanceCounts[a];
+                if (pass == (useSplitBark ? 0 : 1))
+                    candidates += (unsigned int)count;
+                int first = 0;
+                int runLod = 0;
+                int step;
+                for (int i = 0; i <= count; i += step)
                 {
-                    SetShaderValue(sh, s_treeShadowLocBaseOffset, &first, SHADER_UNIFORM_INT);
-                    Tree_DrawMeshInstanced(&sys->models[a][runLod].meshes[0], i - first);
-                    counters.lightSpace += (unsigned int)(i - first);
+                    const bool skip = i < count && shadow->blocks[a] && i % TREE_SHADOW_BLOCK_SIZE == 0 &&
+                        Tree_CasterBlockCulled(&frustum, shadow->blocks[a][i / TREE_SHADOW_BLOCK_SIZE],
+                                               maxBend, seismicAmplitude, flutterPad);
+                    step = skip ? TREE_SHADOW_BLOCK_SIZE : 1;
+                    if (skip && pass == (useSplitBark ? 0 : 1))
+                        blockRejected += (unsigned int)(count - i < step ? count - i : step);
+                    const int lod = i < count && !skip ? Tree_ClassifyCaster(sys->allTexels[a] + (size_t)i * 8u,
+                        shadow->meshBounds[a], &frustum, camera.position, lodDistanceSq,
+                        maxBend, seismicAmplitude, flutterPad) : 0;
+                    if (lod == runLod)
+                        continue;
+                    if (runLod != 0)
+                    {
+                        const Mesh *m = &sys->models[a][runLod].meshes[0];
+                        const int totalIdx = m->indices ? (m->triangleCount * 3) : m->vertexCount;
+                        const int barkIdx = (useSplitBark && sys->barkIndexCount[a][runLod] > 0 && sys->barkIndexCount[a][runLod] <= totalIdx)
+                                                ? sys->barkIndexCount[a][runLod] : 0;
+                        const int off = barkPass ? 0 : barkIdx;
+                        const int cnt = barkPass ? barkIdx : (totalIdx - barkIdx);
+                        if (cnt > 0)
+                        {
+                            SetShaderValue(sh, locBase, &first, SHADER_UNIFORM_INT);
+                            Tree_DrawMeshRangeInstanced(m, off, cnt, i - first);
+                            if (pass == 1) counters.lightSpace += (unsigned int)(i - first);
+                            counters.draws++;
+                        }
+                    }
+                    first = i;
+                    runLod = lod;
+                }
+                continue;
+            }
+            const int nearMidCount = sys->lodCounts[a][0] + sys->lodCounts[a][1];
+            const int farCount = sys->lodCounts[a][2];
+            if (nearMidCount + farCount <= 0)
+                continue;
+            rlActiveTextureSlot(0);
+            rlEnableTexture(sys->instanceTextures[a].id);
+            for (int r = 0; r < 2; ++r)
+            {
+                const int lod = r == 0 ? 1 : 2;
+                const int cntInst = r == 0 ? nearMidCount : farCount;
+                if (cntInst <= 0) continue;
+                const Mesh *m = &sys->models[a][lod].meshes[0];
+                const int totalIdx = m->indices ? (m->triangleCount * 3) : m->vertexCount;
+                const int barkIdx = (useSplitBark && sys->barkIndexCount[a][lod] > 0 && sys->barkIndexCount[a][lod] <= totalIdx)
+                                        ? sys->barkIndexCount[a][lod] : 0;
+                const int off = barkPass ? 0 : barkIdx;
+                const int cnt = barkPass ? barkIdx : (totalIdx - barkIdx);
+                if (cnt > 0)
+                {
+                    int offset = r == 0 ? 0 : sys->lodOffsets[a][2];
+                    if (locBase >= 0) SetShaderValue(sh, locBase, &offset, SHADER_UNIFORM_INT);
+                    Tree_DrawMeshRangeInstanced(m, off, cnt, cntInst);
+                    if (pass == 1) counters.fallback += (unsigned int)cntInst;
                     counters.draws++;
                 }
-                first = i;
-                runLod = lod;
             }
-            continue;
         }
-        const int nearMidCount = sys->lodCounts[a][0] + sys->lodCounts[a][1];
-        const int farCount = sys->lodCounts[a][2];
-        if (nearMidCount + farCount <= 0)
-            continue;
-
-        rlActiveTextureSlot(0);
-        rlEnableTexture(sys->instanceTextures[a].id);
-
-        // Cast shadows with LOD1 for close/mid trees and lightweight LOD2 for distant trees (~65% fewer shadow tris).
-        if (nearMidCount > 0)
-        {
-            int offset = 0;
-            if (s_treeShadowLocBaseOffset >= 0)
-                SetShaderValue(sh, s_treeShadowLocBaseOffset, &offset, SHADER_UNIFORM_INT);
-            Tree_DrawMeshInstanced(&sys->models[a][1].meshes[0], nearMidCount);
-            counters.fallback += (unsigned int)nearMidCount;
-            counters.draws++;
-        }
-        if (farCount > 0)
-        {
-            int offset = sys->lodOffsets[a][2];
-            if (s_treeShadowLocBaseOffset >= 0)
-                SetShaderValue(sh, s_treeShadowLocBaseOffset, &offset, SHADER_UNIFORM_INT);
-            Tree_DrawMeshInstanced(&sys->models[a][2].meshes[0], farCount);
-            counters.fallback += (unsigned int)farCount;
-            counters.draws++;
-        }
+        Nature_EndWindReceiverShader();
     }
+
     if (Nature_ShouldTraceCasters())
     {
         Nature_TraceCasters("tree", counters);
@@ -4088,7 +4668,6 @@ void MapProp_DrawTreeSystemShadowCasters(const MapTreeSystem *sys, Shader depthS
     rlActiveTextureSlot(0);
     rlDisableTexture();
     rlEnableBackfaceCulling();
-    Nature_EndWindReceiverShader();
 }
 
 Vector3 MapProp_ResolveTreeSystemCollision(const MapTreeSystem *sys, Vector3 pos, float radius)
@@ -4243,10 +4822,21 @@ void MapProp_UnloadTreeSystem(MapTreeSystem *sys)
             MemFree(sys->visibleTexels[a]);
             sys->visibleTexels[a] = NULL;
         }
+        if (sys->lastLod[a])
+        {
+            MemFree(sys->lastLod[a]);
+            sys->lastLod[a] = NULL;
+        }
+        sys->barkIndexCount[a][0] = sys->barkIndexCount[a][1] = sys->barkIndexCount[a][2] = sys->barkIndexCount[a][3] = 0;
         sys->instanceCounts[a] = 0;
         sys->lodOffsets[a][0] = sys->lodOffsets[a][1] = sys->lodOffsets[a][2] = sys->lodOffsets[a][3] = 0;
         sys->lodCounts[a][0] = sys->lodCounts[a][1] = sys->lodCounts[a][2] = sys->lodCounts[a][3] = 0;
         sys->lastUploadedHash[a] = 0u;
+    }
+    if (sys->spatialTiles)
+    {
+        Tree_FreeSpatialState((TreeSpatialState *)sys->spatialTiles);
+        sys->spatialTiles = NULL;
     }
     if (sys->placements)
     {
@@ -4488,34 +5078,33 @@ static void Landmark_Roots(TreeMeshBuilder *tree, const MapLandmarkTreeConfig *c
     for (int j = 0; j < count; ++j) {
         const uint32_t f = h + (uint32_t)j * 17u;
         const bool planted = pillar && j == 0;
-        // Anchor planted prop-roots tightly near the inner trunk-bough fork so they hug
-        // vertically down into flared buttresses rather than leaning like diagonal tent-poles;
-        // let outer boughs drape delicate hanging aerial root curtains partway down.
-        const float t = planted ? (0.02f + 0.12f * Tree_UnitHash(f + 2u))
+        // Anchor planted prop-roots nearly vertically beneath the inner trunk-bough fork
+        // with a gentle organic S-bow so they read as true banyan pillars, not diagonal tent-poles.
+        const float t = planted ? (0.04f + 0.16f * Tree_UnitHash(f + 2u))
                                 : (0.18f + 0.68f * Tree_UnitHash(f + 2u));
         const Vector3 top = Vector3Lerp(elbow, tip, t);
-        Vector3 bottom = Vector3Add(top, Vector3Scale(side, size * (Tree_UnitHash(f + 3u) - 0.5f) * (planted ? 0.22f : 0.42f)));
+        Vector3 bottom = Vector3Add(top, Vector3Scale(side, size * (Tree_UnitHash(f + 3u) - 0.5f) * (planted ? 0.18f : 0.42f)));
         if (planted) {
-            bottom = Vector3Lerp(bottom, ground, 0.46f);
+            bottom = Vector3Lerp(bottom, ground, 0.08f);
             bottom.y = cfg->sampleGroundY ? cfg->sampleGroundY(bottom.x, bottom.z, cfg->sampleCtx) : ground.y;
             bottom.y -= 0.09f * size;
         } else {
             bottom.y -= size * (0.75f + 1.95f * Tree_UnitHash(f + 4u));
         }
-        const float r = size * (planted ? 0.105f : 0.015f + 0.019f * Tree_UnitHash(f + 5u));
+        const float r = size * (planted ? 0.115f : 0.015f + 0.019f * Tree_UnitHash(f + 5u));
         Vector3 hanging[6];
         float radii[6];
         for (int k = 0; k < 6; ++k) {
             const float u = (float)k / 5;
-            // S-curve sweep: emerges outward from bough underside, then descends gracefully to soil
+            // S-curve sweep: emerges outward from bough underside, then descends vertically into soil
             const float sx = u * u * (3.0f - 2.0f * u);
             hanging[k] = (Vector3){
                 Lerp(top.x, bottom.x, sx),
                 Lerp(top.y, bottom.y, u),
                 Lerp(top.z, bottom.z, sx),
             };
-            hanging[k] = Vector3Add(hanging[k], Vector3Scale(out, size * (planted ? 0.22f * sinf(u * PI) : 0.055f * sinf(u * 5.2f + j + h % 9))));
-            radii[k] = r * (planted ? 0.68f + 1.95f * (u - 0.45f) * (u - 0.45f) : 1.0f - 0.88f * u);
+            hanging[k] = Vector3Add(hanging[k], Vector3Scale(out, size * (planted ? 0.10f * sinf(u * PI) : 0.055f * sinf(u * 5.2f + j + h % 9))));
+            radii[k] = r * (planted ? (0.74f + 0.68f * u * u + 0.18f * (u - 0.45f) * (u - 0.45f)) : 1.0f - 0.88f * u);
         }
         Tree_SweepBranchSpline(tree, hanging, radii, 6, planted ? 8 : 4, bark, ColorBrightness(bark, -0.15f),
                                1, 1, 0, top.y - bottom.y, 2, 0, 0, !planted);
@@ -4546,7 +5135,8 @@ static MapTreeBarkStyle Landmark_BarkStyle(MapLandmarkTreeConfig cfg, uint32_t s
     return pick < 0.50f ? MAP_BARK_FURROWED : (pick < 0.75f ? MAP_BARK_PLATED : MAP_BARK_MOSSY);
 }
 
-static Mesh Landmark_BakeMesh(Vector3 ground, MapLandmarkTreeConfig cfg, bool distant, int instanceLod)
+static Mesh Landmark_BakeMeshEx(Vector3 ground, MapLandmarkTreeConfig cfg, bool distant, int instanceLod,
+                                int *outBarkIndexCount, TreeExposureField *sharedExposure)
 {
     TreeMeshBuilder tree = {0};
     const bool fruitTree = (cfg.style == MAP_LANDMARK_TREE_GUAVA);
@@ -4644,12 +5234,23 @@ static Mesh Landmark_BakeMesh(Vector3 ground, MapLandmarkTreeConfig cfg, bool di
         Landmark_Crown(&tree, crown, spread * 1.56f, fruitTree ? 18 : 22,
                        blade, leafDark, leafLight, seed + 79u * (i + 1));
     }
-    Mesh mesh = TreeBuilder_ToMesh(&tree);
+    if (sharedExposure && instanceLod > 0)
+    {
+        if (instanceLod == 1 && !sharedExposure->valid)
+            Tree_BuildExposureField(&tree, sharedExposure);
+        Tree_ApplyExposureField(&tree, sharedExposure, false);
+    }
+    Mesh mesh = TreeBuilder_ToMeshEx(&tree, outBarkIndexCount);
     TreeBuilder_Free(&tree);
     if (!mesh.vertexCount || instanceLod) return mesh;
     TraceLog(LOG_INFO, "LANDMARK_TREE: seed=%u lod=%d vertices=%d triangles=%d indexed=%d bark=%d",
              seed, distant, mesh.vertexCount, mesh.triangleCount, mesh.indices != NULL, (int)style);
     return mesh;
+}
+
+static Mesh Landmark_BakeMesh(Vector3 ground, MapLandmarkTreeConfig cfg, bool distant, int instanceLod)
+{
+    return Landmark_BakeMeshEx(ground, cfg, distant, instanceLod, NULL, NULL);
 }
 
 static Model Landmark_Bake(Vector3 ground, MapLandmarkTreeConfig cfg, bool distant)

@@ -1558,6 +1558,11 @@ int main(int argc, char **argv) {
     if (gfxRevNow != s_appliedGfxRev) {
         s_appliedGfxRev = gfxRevNow;
         ApplyGfxSettingsToEngine(&postFXConfig);
+        if (benchmarkVisible) {
+            TraceLog(LOG_INFO, "BENCHMARK_GFX: quality=%d aa=%d ssr=%d contact=%d scale=%.2f",
+                     resolvedQuality, GfxSettings_Get()->aaMode, SSR_IsEnabled(),
+                     ContactShadows_IsEnabled(), GfxSettings_Get()->renderScale);
+        }
     }
     ModularSystem_BeginFrame(++renderFrameSerial, rawDt);
 
@@ -3397,7 +3402,10 @@ int main(int argc, char **argv) {
                                          (ssCamMoved ? ((slot & 1u) == 1u) : (slot == 1u)));
             s_ssInterleave++;
             if (runSsrThisFrame) {
-                HiZ_BuildMaxMips(curLinearDepth, 4);
+                // Disabled SSR never has valid history. Don't rebuild its depth
+                // pyramid on every frame while the trace itself is a no-op.
+                if (SSR_IsEnabled() && SSR_GetTexture().id)
+                    HiZ_BuildMaxMips(curLinearDepth, 4);
                 SSR_Render(curColor, curLinearDepth, gbufNrm, gbufVel, camera);
             } else {
                 SSR_KeepActiveFromHistory();
@@ -3818,12 +3826,13 @@ int main(int argc, char **argv) {
                     TraceLog(LOG_INFO, "BENCHMARK_DURATION: first=%d last=%d seconds=%.3f",
                              benchmarkStartFrame, profileFrame, elapsed);
             }
-            TraceLog(LOG_INFO, "UPDATE_PROFILE: frame=%d screen=%.3f terrain=%.3f tuning=%.3f skills=%.3f compose=%.3f particles=%.3f gas=%.3f other=%.3f map=%.3f",
+            TraceLog(LOG_INFO, "UPDATE_PROFILE: frame=%d screen=%.3f terrain=%.3f tuning=%.3f skills=%.3f compose=%.3f particles=%.3f gas=%.3f other=%.3f map=%.3f prepare=%.3f",
                 profileFrame, (updateTime[0]-profileTime[0]-profileAcquireSeconds)*1000.0,
                 (updateTime[1]-updateTime[0])*1000.0, (updateTime[2]-updateTime[1])*1000.0,
                 (updateTime[3]-updateTime[2])*1000.0, (updateTime[4]-updateTime[3])*1000.0,
                 (updateTime[5]-updateTime[4])*1000.0, (updateTime[6]-updateTime[5])*1000.0,
-                (updateTime[7]-updateTime[6])*1000.0, (updateTime[8]-updateTime[7])*1000.0);
+                (updateTime[7]-updateTime[6])*1000.0, (updateTime[8]-updateTime[7])*1000.0,
+                (profileTime[1]-updateTime[8])*1000.0);
             TraceLog(LOG_INFO, "FRAME_PROFILE: frame=%d total=%.3f update=%.3f acquire=%.3f shadow=%.3f opaque=%.3f luma=%.3f transparent=%.3f fog=%.3f exposure=%.3f post=%.3f ui=%.3f present=%.3f delivered=%.3f map_draw=%.3f map_transparent=%.3f screen_vfx=%.3f",
                 profileFrame, (profileTime[11]-profileTime[0])*1000.0,
                 (profileTime[1]-profileTime[0]-profileAcquireSeconds)*1000.0, profileAcquireSeconds*1000.0,

@@ -173,122 +173,101 @@ static void DrawZoneDisc(Vector3 center, float radius, Color cCenter, Color cEdg
     rlEnableBackfaceCulling();
 }
 
+enum { ARENA_RINGS = 36, ARENA_SEGMENTS = 96 };
+typedef struct {
+    Vector3 pos;
+    Color color;
+} ArenaVertex;
+
+// Keep both seam endpoints. The original last sample is sinf(2*pi), which
+// differs slightly from sinf(0), including for displacement and slope queries.
+typedef ArenaVertex ArenaRing[ARENA_SEGMENTS + 1];
+static const Vector3 s_floorCenter = {6.0f, -0.0005f, 4.4f};
+static ArenaRing s_flatFloor[ARENA_RINGS];
+
+static void Arena_BuildFlatFloor(Color centerColor)
+{
+    const Color edge = GetColor(0x131317FF);
+    for (int i = 0; i <= ARENA_SEGMENTS; ++i)
+    {
+        float angle = ((float)i / ARENA_SEGMENTS) * 2.0f * PI;
+        float dx = cosf(angle), dz = sinf(angle);
+        for (int r = 0; r < ARENA_RINGS; ++r)
+        {
+            float t = (float)(r + 1) / ARENA_RINGS;
+            float radius = 18.05f * t;
+            s_flatFloor[r][i] = (ArenaVertex){
+                {s_floorCenter.x + dx * radius, s_floorCenter.y, s_floorCenter.z + dz * radius},
+                ColorLerp(centerColor, edge, t)
+            };
+        }
+    }
+}
+
+static inline ArenaVertex Arena_Displace(ArenaVertex v, bool waveActive)
+{
+    v.pos.y += MapManager_GetGroundHeightAt(v.pos.x, v.pos.z);
+    v.color = ShadeArenaVertex(v.color, v.pos.x, v.pos.z, waveActive);
+    return v;
+}
+
+static inline void Arena_Emit(ArenaVertex v)
+{
+    rlColor4ub(v.color.r, v.color.g, v.color.b, v.color.a);
+    rlVertex3f(v.pos.x, v.pos.y, v.pos.z);
+}
+
 void DrawDefaultArenaMap(void)
 {
-    // Draw the main floor plate with a radial lighting gradient
+    const Vector3 center = s_floorCenter;
+    ArenaVertex origin = {center, GetColor(0x3B3D4DFF)};
+    static bool built;
+    if (!built)
+    {
+        Arena_BuildFlatFloor(origin.color);
+        built = true;
+    }
+
+    // This map has no base height callback. A crack can still displace
+    // vertices even when the wave slope shading is inactive.
+    bool displaced = MapManager_HasGroundDisplacement();
+    Vector4 originDir, params, profile;
+    bool waveActive = displaced && MapManager_GetGroundWaveParams(&originDir, &params, &profile);
+    if (displaced) origin = Arena_Displace(origin, waveActive);
+
     rlDisableBackfaceCulling();
     rlSetTexture(0);
-    GroundShadow_Begin(); // Real Shading P6 — receive the real shadow map (no-op if disabled)
+    GroundShadow_Begin();
 
-    Color cCenter = GetColor(0x3B3D4DFF); // Lighter blue-grey for center highlight (spotlight effect)
-    Color cEdge = GetColor(0x131317FF);   // Darker tone at the edge of the arena
-    float radius = 18.05f;
-    Vector3 center = {6.0f, -0.0005f, 4.4f};
-
-    Vector4 od = {0}, wp = {0}, pr = {0};
-    bool waveActive = MapManager_GetGroundWaveParams(&od, &wp, &pr);
-
-    const int rings = 36;
-    const int segments = 96;
-
-    // Center disc (fan from center to ring 1)
-    float r1 = radius * (1.0f / (float)rings);
-    float t1 = 1.0f / (float)rings;
-    Color cRing1 = ColorLerp(cCenter, cEdge, t1);
-    float yCenter = center.y + MapManager_GetGroundHeightAt(center.x, center.z);
-    Color colCenter = ShadeArenaVertex(cCenter, center.x, center.z, waveActive);
-
-    rlCheckRenderBatchLimit(segments * 3);
-    rlBegin(RL_TRIANGLES);
-    for (int i = 0; i < segments; i++)
+    // Reuse the previous ring so each position and slope is sampled once.
+    // Preserve the immediate vertex order and ground shader's camera space.
+    ArenaRing deformed[2];
+    const ArenaVertex *inner = NULL;
+    for (int r = 0; r < ARENA_RINGS; ++r)
     {
-        float a1 = ((float)i / segments) * 2.0f * PI;
-        float a2 = ((float)(i + 1) / segments) * 2.0f * PI;
-
-        float x1 = center.x + cosf(a1) * r1;
-        float z1 = center.z + sinf(a1) * r1;
-        float y1 = center.y + MapManager_GetGroundHeightAt(x1, z1);
-
-        float x2 = center.x + cosf(a2) * r1;
-        float z2 = center.z + sinf(a2) * r1;
-        float y2 = center.y + MapManager_GetGroundHeightAt(x2, z2);
-
-        Color col1 = ShadeArenaVertex(cRing1, x1, z1, waveActive);
-        Color col2 = ShadeArenaVertex(cRing1, x2, z2, waveActive);
-
-        rlColor4ub(colCenter.r, colCenter.g, colCenter.b, colCenter.a);
-        rlVertex3f(center.x, yCenter, center.z);
-
-        rlColor4ub(col2.r, col2.g, col2.b, col2.a);
-        rlVertex3f(x2, y2, z2);
-
-        rlColor4ub(col1.r, col1.g, col1.b, col1.a);
-        rlVertex3f(x1, y1, z1);
-    }
-    rlEnd();
-
-    // Outer concentric rings (quads)
-    for (int r = 1; r < rings; r++)
-    {
-        float rInner = radius * ((float)r / (float)rings);
-        float rOuter = radius * ((float)(r + 1) / (float)rings);
-        float tInner = (float)r / (float)rings;
-        float tOuter = (float)(r + 1) / (float)rings;
-        Color cIn  = ColorLerp(cCenter, cEdge, tInner);
-        Color cOut = ColorLerp(cCenter, cEdge, tOuter);
-
-        rlCheckRenderBatchLimit(segments * 6);
-        rlBegin(RL_TRIANGLES);
-        for (int i = 0; i < segments; i++)
+        const ArenaVertex *outer = s_flatFloor[r];
+        if (displaced)
         {
-            float a1 = ((float)i / segments) * 2.0f * PI;
-            float a2 = ((float)(i + 1) / segments) * 2.0f * PI;
-
-            float cosA1 = cosf(a1), sinA1 = sinf(a1);
-            float cosA2 = cosf(a2), sinA2 = sinf(a2);
-
-            float inX1 = center.x + cosA1 * rInner;
-            float inZ1 = center.z + sinA1 * rInner;
-            float inY1 = center.y + MapManager_GetGroundHeightAt(inX1, inZ1);
-
-            float inX2 = center.x + cosA2 * rInner;
-            float inZ2 = center.z + sinA2 * rInner;
-            float inY2 = center.y + MapManager_GetGroundHeightAt(inX2, inZ2);
-
-            float outX1 = center.x + cosA1 * rOuter;
-            float outZ1 = center.z + sinA1 * rOuter;
-            float outY1 = center.y + MapManager_GetGroundHeightAt(outX1, outZ1);
-
-            float outX2 = center.x + cosA2 * rOuter;
-            float outZ2 = center.z + sinA2 * rOuter;
-            float outY2 = center.y + MapManager_GetGroundHeightAt(outX2, outZ2);
-
-            Color colIn1 = ShadeArenaVertex(cIn, inX1, inZ1, waveActive);
-            Color colIn2 = ShadeArenaVertex(cIn, inX2, inZ2, waveActive);
-            Color colOut1 = ShadeArenaVertex(cOut, outX1, outZ1, waveActive);
-            Color colOut2 = ShadeArenaVertex(cOut, outX2, outZ2, waveActive);
-
-            // Triangle 1: in1 -> out2 -> out1
-            rlColor4ub(colIn1.r, colIn1.g, colIn1.b, colIn1.a);
-            rlVertex3f(inX1, inY1, inZ1);
-
-            rlColor4ub(colOut2.r, colOut2.g, colOut2.b, colOut2.a);
-            rlVertex3f(outX2, outY2, outZ2);
-
-            rlColor4ub(colOut1.r, colOut1.g, colOut1.b, colOut1.a);
-            rlVertex3f(outX1, outY1, outZ1);
-
-            // Triangle 2: in1 -> in2 -> out2
-            rlColor4ub(colIn1.r, colIn1.g, colIn1.b, colIn1.a);
-            rlVertex3f(inX1, inY1, inZ1);
-
-            rlColor4ub(colIn2.r, colIn2.g, colIn2.b, colIn2.a);
-            rlVertex3f(inX2, inY2, inZ2);
-
-            rlColor4ub(colOut2.r, colOut2.g, colOut2.b, colOut2.a);
-            rlVertex3f(outX2, outY2, outZ2);
+            for (int i = 0; i <= ARENA_SEGMENTS; ++i)
+                deformed[r & 1][i] = Arena_Displace(outer[i], waveActive);
+            outer = deformed[r & 1];
+        }
+        rlCheckRenderBatchLimit(ARENA_SEGMENTS * (inner ? 6 : 3));
+        rlBegin(RL_TRIANGLES);
+        for (int i = 0; i < ARENA_SEGMENTS; ++i)
+        {
+            Arena_Emit(inner ? inner[i] : origin);
+            Arena_Emit(outer[i + 1]);
+            Arena_Emit(outer[i]);
+            if (inner)
+            {
+                Arena_Emit(inner[i]);
+                Arena_Emit(inner[i + 1]);
+                Arena_Emit(outer[i + 1]);
+            }
         }
         rlEnd();
+        inner = outer;
     }
 
     GroundShadow_End();

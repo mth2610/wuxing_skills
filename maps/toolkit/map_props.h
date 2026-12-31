@@ -1824,6 +1824,9 @@ typedef struct MapTreeSystem
     bool ready;
     void *shadowState; // Private immutable caster atlas and mesh bounds.
     float effectiveLeafLod0Dist; // Camera-space distance for broadleaf geometry.
+    int barkIndexCount[MAP_TREE_ARCHETYPE_COUNT][4]; // [0..barkIndexCount) opaque solid bark, rest cutout foliage.
+    void *spatialTiles; // Private per-archetype 36m spatial tile index (TreeSpatialState).
+    unsigned char *lastLod[MAP_TREE_ARCHETYPE_COUNT]; // Per-instance LOD hysteresis state (0..3, 255=unset).
 } MapTreeSystem;
 
 MapTreeSystem MapProp_CreateTreeSystem(const MapTreePlacement *placements, int count,
