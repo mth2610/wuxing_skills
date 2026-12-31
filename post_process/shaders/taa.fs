@@ -142,7 +142,18 @@ void main()
     float closestDepth = dCurr;
     vec2 closestUV = fragTexCoord;
     bool gatheredDepthNeighbors = false;
-    if (u_depthValid > 0.5 && u_hasVelocity > 0.5) {
+    // Lazy velocity dilation: sample the center velocity first and only gather the
+    // 4 depth neighbors when it is actually moving. At a stationary camera most
+    // pixels have zero velocity, and the depth-interval check below still rejects
+    // true disocclusions, so the eager dilation was 4 wasted fetches per pixel.
+    vec2 centerVel = vec2(0.0);
+    bool needDilation = false;
+    if (u_hasVelocity > 0.5) {
+        centerVel = textureLod(u_velocityTex, fragTexCoord, 0.0).rg;
+        needDilation = !isnan(centerVel.x) && !isnan(centerVel.y) &&
+                       dot(centerVel, centerVel) > 1e-10;
+    }
+    if (u_depthValid > 0.5 && u_hasVelocity > 0.5 && needDilation) {
         gatheredDepthNeighbors = true;
         vec2 dStep = max(u_depthTexelSize, u_texelSize);
         vec2 dOffs[4] = vec2[4](
@@ -165,7 +176,8 @@ void main()
     float reactiveMask = 0.0;
     bool usedVelocity = false;
     if (u_hasVelocity > 0.5) {
-        vec2 vel = textureLod(u_velocityTex, closestUV, 0.0).rg;
+        vec2 vel = (closestUV == fragTexCoord) ? centerVel
+                                              : textureLod(u_velocityTex, closestUV, 0.0).rg;
         reactiveMask = clamp(textureLod(u_flagsTex, fragTexCoord, 0.0).g, 0.0, 1.0);
         if (!isnan(vel.x) && !isnan(vel.y) && dot(vel, vel) > 1e-10) {
             prevUV = fragTexCoord - vel;
@@ -201,7 +213,7 @@ void main()
     float currPeak = Peak(curr), histPeak = Peak(hist);
     float difference = Peak(abs(curr - hist));
     if (u_gfxDebugView != 11 && u_gfxDebugView != 12 &&
-        motionMag < 0.02 && difference <= 0.0025 * max(0.5, max(currPeak, histPeak))) {
+        motionMag < 0.02 && difference <= 0.01 * max(0.5, max(currPeak, histPeak))) {
         float fastAlpha = 1.0 / clamp(u_historySamples + 1.0, 2.0, 8.0);
         finalColor = vec4(mix(hist, curr, fastAlpha), alpha);
         return;
@@ -239,7 +251,7 @@ void main()
         for (int y = -1; y <= 1; ++y) {
             for (int x = -1; x <= 1; ++x) {
                 if (x == 0 && y == 0) continue;
-                vec3 sampleRGB = SafeColor(textureLod(texture0, clamp(srcUV + vec2(float(x), float(y)) * u_texelSize, vec2(0.0), vec2(1.0)), 0.0).rgb, curr);
+                vec3 sampleRGB = max(textureLod(texture0, clamp(srcUV + vec2(float(x), float(y)) * u_texelSize, vec2(0.0), vec2(1.0)), 0.0).rgb, vec3(0.0));
                 float sp = Peak(sampleRGB);
                 neighborhoodPeak = max(neighborhoodPeak, sp);
                 vec3 v = RGBToYCoCg(Compress(sampleRGB));
