@@ -30,7 +30,7 @@
   "currentStoryQuestId": 0,
   "storyObjectiveProgress": 0,
   "unlockedLoreMask": 0,
-  "lastRealmId": 1,
+  "lastRealmId": -1,
   "lastPosX": 0.00,
   "lastPosZ": 0.00,
   "potion_0": 1,
@@ -313,5 +313,5 @@
   "sk_unl_KMKP_THU_PHONG_BO": 1,
   "sk_lvl_KMKP_THU_PHONG_BO": 1,
   "sk_xp_KMKP_THU_PHONG_BO": 54,
-  "integrityHash": 114874179
+  "integrityHash": 4269956262
 }

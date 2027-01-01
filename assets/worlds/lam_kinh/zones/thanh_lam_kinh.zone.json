@@ -30,7 +30,12 @@
     { "id": "LAM_KINH_HOE_HOUSE", "x": 2929.0, "z": 310.0 },
     { "id": "LAM_KINH_KAPOK_FERRY", "x": 3070.0, "z": 244.0 },
     { "id": "LAM_KINH_HEN_HOUSE", "x": 3090.0, "z": 260.0 },
-    { "id": "LAM_KINH_CARGO_WHARF", "x": 2870.0, "z": 287.5 }
+    { "id": "LAM_KINH_CARGO_WHARF", "x": 2870.0, "z": 287.5 },
+    { "id": "LAM_KINH_SOUTH_GATE", "x": 2970.0, "z": 342.0 },
+    { "id": "LAM_KINH_WEST_GATE", "x": 2768.0, "z": 180.0 },
+    { "id": "LAM_KINH_EAST_BRIDGE", "x": 3118.0, "z": 229.0 },
+    { "id": "LAM_KINH_PAGODA_SE", "x": 3120.0, "z": 334.0 },
+    { "id": "LAM_KINH_PAGODA_NW", "x": 2820.0, "z": 64.0 }
   ],
   "height_stamps": [],
   "props": [],

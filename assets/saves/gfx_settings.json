@@ -11,7 +11,7 @@
   "gtaoEnabled": 1,
   "ssrEnabled": 1,
   "ssgiEnabled": 1,
-  "fogQuality": 2,
+  "fogQuality": 1,
   "volumetricClouds": 1,
   "aaMode": 2,
   "tonemapMode": 2,
