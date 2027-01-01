@@ -1,4 +1,5 @@
 #include "maps/toolkit/map_foliage_grid.h"
+#include "maps/map_manager.h"
 
 #include "raymath.h"
 
@@ -146,6 +147,8 @@ static bool StepBuild(MapFoliageGrid *grid, MapFoliageCell *cell, float budgetMs
                 density = Clamp(cfg->sampleDensity(x, z, pos.y, norm, cfg->ctx), 0.0f, 1.0f);
                 if (density <= 0.01f || FoliageHash01(seed + 3u) > density) continue;
             }
+            if (grid->grassEditDensity < 1.0f && FoliageHash01(seed ^ 0x8789db4bu) >= grid->grassEditDensity)
+                continue;
 
             const float clHeightMod = 0.80f + 0.42f * FoliageHash01(clSeed + 17u); // ~+-21% cluster height var
             const float clRadiusMod = 0.84f + 0.32f * FoliageHash01(clSeed + 19u); // ~+-16% cluster radius var
@@ -210,6 +213,8 @@ void MapFoliageGrid_Init(MapFoliageGrid *grid, const MapFoliageGridConfig *cfg)
     if (!grid || !cfg) return;
     MapFoliageGrid_Unload(grid);
     grid->cfg = *cfg;
+    grid->authoredGrassStyle = cfg->style;
+    grid->grassEditDensity = 1.0f;
     if (grid->cfg.cellSize < 8.0f) grid->cfg.cellSize = 32.0f;
     if (grid->cfg.halfExtentCells < 1) grid->cfg.halfExtentCells = 3;
     if (grid->cfg.halfExtentCells > 4) grid->cfg.halfExtentCells = 4;
@@ -236,6 +241,29 @@ void MapFoliageGrid_Unload(MapFoliageGrid *grid)
     memset(grid, 0, sizeof(*grid));
 }
 
+void MapFoliageGrid_GetGrassEdits(const MapFoliageGrid *grid, MapGrassEditSettings *out)
+{
+    MapProp_GetMeadowEditDefaults(&grid->cfg.style, out);
+    out->density = grid->grassEditDensity;
+}
+
+bool MapFoliageGrid_ApplyGrassEdits(MapFoliageGrid *grid, const MapGrassEditSettings *settings)
+{
+    if (!grid || !grid->initialized) return false;
+    MapMeadowStyle style = grid->authoredGrassStyle;
+    MapGrassEditSettings next, current;
+    if (!MapProp_ResolveMeadowEdit(&style, settings, &next)) return false;
+    MapFoliageGrid_GetGrassEdits(grid, &current);
+    if (memcmp(&current, &next, sizeof(next)) == 0) return true;
+    grid->cfg.style = style;
+    grid->grassEditDensity = next.density;
+    // Preserve scratch capacity and streaming configuration. Existing cells
+    // are rebuilt nearest first under the normal per-frame streaming budget.
+    for (int i = 0; i < MAP_FOLIAGE_GRID_MAX_CELLS; ++i)
+        if (grid->cells[i].occupied) UnloadCell(&grid->cells[i]);
+    return true;
+}
+
 typedef struct {
     int cx, cz, d2;
 } PendingCell;
@@ -247,7 +275,7 @@ static int ComparePendingCell(const void *a, const void *b)
 
 void MapFoliageGrid_Update(MapFoliageGrid *grid, Vector3 focus, int maxBuildsPerFrame)
 {
-    if (!grid || !grid->initialized) return;
+    if (!grid || !grid->initialized || grid->grassEditDensity <= 0.0f) return;
     const float cellSize = grid->cfg.cellSize;
     const int R = grid->cfg.halfExtentCells;
     const int centerCX = (int)floorf(focus.x / cellSize);

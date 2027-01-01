@@ -951,6 +951,9 @@ void InitGiaDinhMap(void)
     const char *phase = getenv("WUXING_GIA_DINH_PHASE");
     const int initial = phase && phase[0] >= '0' && phase[0] <= '2' && !phase[1] ? phase[0] - '0' : 0;
     MapLighting_SetPhase(&s_lighting, initial, false, &s_sky);
+    static const float devClockTimes[] = {0.583333f, 0.75f, 0.0f};
+    MapLighting_UseDevTime(&s_lighting, &s_sky, devClockTimes);
+    MapManager_SetGrassEditSource(NULL, &s_foliageGrid);
     VillageScene_Sync(&s_scene, &s_lighting, NULL, NULL, GdBeforeBakeCb, NULL);
     if (s_waterSurf.ready && !VillageScene_BakeWaterReflections(&s_scene, &s_waterSurf,
             (Rectangle){-128,-128,352,352}, GD_WATER_Y, 2048))

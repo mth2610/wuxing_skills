@@ -161,6 +161,16 @@ canvas goes black-and-white and fades back on exit.
 - Equipped-skill loadout UI: `Agent.equippedSkills` starts empty; equipping
   is currently programmatic (`Entity_SetEquippedSkill`).
 
+## Open World landscape controls
+
+In Open World, the F9 dev toggle opens **Cảnh quan**. Close it with **Đóng**
+or Escape and reopen it from the HUD while dev mode is active.
+`game_screen.c` routes the clock slider to the active map's lighting preview
+and queues grass edits when the player selects **Áp dụng**. It applies those
+edits before the map update and refreshes the controls from the resulting
+settings. **Theo cảnh** restores the map clock. **Mặc định** restores that
+map's authored grass settings.
+
 ## Autotest
 
 `game_mode_loop` in `main.c`: intro → boss spawn → FIGHTING; boss death →
@@ -170,6 +180,7 @@ VICTORY; player death → DEFEAT; rule-table spot checks.
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2027-01-01 | Codex | Open World landscape controls | `game_screen.c` | Ground-truth |
 | 2026-12-18 | Codex | Six-episode Lam Kinh walkthrough and training counters | `bai_dau_episode.c`, `tests/bai_dau_walkthrough.c` | Ground-truth |
 | 2026-12-18 | Codex | Chapter cast preparation and cancellation | `game_screen.c`, `bai_dau_episode.c` | Ground-truth |
 | 2026-12-12 | Codex | Lam Kinh replay and Open World walkthrough | `game_screen.c`, `tests/bai_dau_walkthrough.h/.c`, `main.c` | Ground-truth |

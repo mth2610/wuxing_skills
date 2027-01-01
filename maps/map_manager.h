@@ -150,6 +150,34 @@ float        MapManager_GetWorldScaleXZ(void);
 float        MapManager_GetWorldScaleY(void);
 bool         MapManager_GetActivePlayableRect(float *minX, float *maxX, float *minZ, float *maxZ);
 
+/* Open World development preview. Bounds use meters and density is a fraction
+ * of the authored grass roots, in [0, 1]. Tier indices are short, medium, tall. */
+#define MAP_GRASS_EDIT_TIER_COUNT 3
+typedef struct MapGrassEditTier { float minHeight, maxHeight, minWidth, maxWidth; } MapGrassEditTier;
+typedef struct MapGrassEditSettings {
+    MapGrassEditTier tiers[MAP_GRASS_EDIT_TIER_COUNT];
+    float density;
+} MapGrassEditSettings;
+
+unsigned int MapManager_GetGrassEditTierMask(void);
+bool MapManager_GetGrassEditLimits(int tier, MapGrassEditTier *out);
+bool MapManager_GetGrassEditSettings(MapGrassEditSettings *current, MapGrassEditSettings *defaults);
+/* Apply outside render passes. Failure leaves the currently displayed meadow intact. */
+bool MapManager_ApplyGrassEditSettings(const MapGrassEditSettings *settings);
+
+struct MapFloraSystem;
+struct MapFoliageGrid;
+void MapManager_SetGrassEditSource(struct MapFloraSystem *flora, struct MapFoliageGrid *grid);
+
+/* Time of day in [0, 1], where zero is midnight. Reset returns to map/story lighting. */
+bool MapManager_GetDevTime(float *outTime);
+bool MapManager_SetDevTime(float normalizedTime);
+void MapManager_ResetDevTime(void);
+/* A map registers these during activation. A NULL time asks it to end preview. */
+void MapManager_SetDevTimeSource(bool (*getTime)(float *), void (*previewTime)(const float *));
+/* Use the active Environment time-of-day presets on shared worlds. */
+void MapManager_UseEnvironmentDevTime(void);
+
 // --- Virtual Trigger Zones (MODULES_ROADMAP.md Module 2) ---
 // Map = pure data: a map declares WHERE its nature zones are; the gameplay
 // modifier rules (Thủy -50% cooldown in a river, etc.) live in the consumer

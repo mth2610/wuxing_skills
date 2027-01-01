@@ -209,6 +209,14 @@ static void CheckGrassTier(MapGrassTier tier, MapGrassTierSpec overrideSpec,
             if (d.isSeedhead) seedheads++;
             samples++;
         }
+        p.height = resolved.maxBladeHeight * 1.4f;
+        int atCeiling = 0;
+        for (int b = 0; b < 7; ++b) {
+            NatureBladeDescriptor d = Nature_DescribeMeadowBlade(&p, clump, b, style, 7, 4, 1.0f);
+            const float height = BladeNominalHeight(&d, MAP_MEADOW_GROWTH_GRASS, b);
+            if (height >= resolved.maxBladeHeight - 1e-5f) atCeiling++;
+        }
+        assert(atCeiling <= 1);
     }
     *outMeanH = (float)(sumH / samples);
     *outMeanW = (float)(sumW / samples);
@@ -293,18 +301,20 @@ typedef struct { unsigned char r, g, b, a; } Color;
 """
 
 
-def test_world_configs_specify_blade_bounds():
+def test_world_configs_select_blade_profiles():
     for rel in (
-        "maps/worlds/song_quao/song_quao.c",
         "maps/worlds/ly_son/ly_son.c",
         "maps/worlds/mau_son/mau_son.c",
         "maps/worlds/ninh_thuan/ninh_thuan.c",
         "maps/worlds/phu_quoc/phu_quoc.c",
-        "maps/worlds/bai_dau/bai_dau_flora.inl",
     ):
         txt = (ROOT / rel).read_text(encoding="utf-8")
         for key in ("minBladeHeight", "maxBladeHeight", "minBladeWidth", "maxBladeWidth", "clumpHeightVariation"):
             assert key in txt, f"{rel} missing {key}"
+
+    for rel in ("maps/worlds/song_quao/song_quao.c", "maps/worlds/bai_dau/bai_dau_flora.inl"):
+        txt = (ROOT / rel).read_text(encoding="utf-8")
+        assert ".useGrassTiers = true" in txt, f"{rel} missing shared grass tiers"
 
 
 def main():
@@ -322,7 +332,7 @@ def main():
             check=True,
         )
         subprocess.run([str(exe)], check=True)
-    test_world_configs_specify_blade_bounds()
+    test_world_configs_select_blade_profiles()
     print("Grass blade bounds & clump variation check: PASSED")
 
 

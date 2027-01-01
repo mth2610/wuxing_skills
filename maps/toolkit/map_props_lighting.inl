@@ -1,6 +1,12 @@
 // Generalized Multi-Phase Lighting, Atmosphere & PostFX Controller
 // Included into map_props.c — not a standalone compilation unit.
 
+static MapLightingController *s_devLighting;
+static MapSkyDome *s_devLightingSky;
+static const float *s_devLightingTimes;
+static MapLightingController s_devSavedLighting;
+static bool s_devLightingPreview;
+
 static MapLightingPhase MapLighting_BlendPhase(MapLightingPhase a, MapLightingPhase b, float t)
 {
     MapLightingPhase out = b;
@@ -106,6 +112,12 @@ void MapLighting_Apply(const MapLightingController *ctrl, MapSkyDome *sky)
 void MapLighting_SetPhase(MapLightingController *ctrl, int phase, bool allowBlend, MapSkyDome *sky)
 {
     if (!ctrl || !ctrl->phases || phase < 0 || phase >= ctrl->phaseCount) return;
+    if (ctrl == s_devLighting && s_devLightingPreview)
+    {
+        // Story phase changes still arrive while its lighting is previewed.
+        ctrl->currentPhase = phase;
+        return;
+    }
     if (ctrl->initialized && phase == ctrl->currentPhase) return;
     const bool blend = ctrl->initialized && allowBlend && phase == ctrl->currentPhase + 1;
     ctrl->initialized = true;
@@ -126,6 +138,7 @@ void MapLighting_SetPhase(MapLightingController *ctrl, int phase, bool allowBlen
 void MapLighting_Update(MapLightingController *ctrl, float dt, MapSkyDome *sky)
 {
     if (!ctrl || !ctrl->phases || ctrl->phaseCount <= 0 || ctrl->progress >= 1.0f || dt <= 0.0f) return;
+    if (ctrl == s_devLighting && s_devLightingPreview) return;
     const float duration = fmaxf(ctrl->transitionSeconds, 0.05f);
     ctrl->progress = fminf(1.0f, ctrl->progress + dt / duration);
     const MapLightingPhase target = ctrl->phases[ctrl->currentPhase];
@@ -137,6 +150,69 @@ void MapLighting_Update(MapLightingController *ctrl, float dt, MapSkyDome *sky)
         EnvShadow_InvalidateStaticCache();
     }
     MapLighting_Apply(ctrl, sky);
+}
+
+static MapLightingPhase MapLighting_SampleClock(const MapLightingController *ctrl,
+                                                  const float *phaseTimes, float time)
+{
+    time -= floorf(time);
+    int before = 0, after = 0;
+    float elapsed = 1.0f, remaining = 1.0f;
+    for (int i = 0; i < ctrl->phaseCount; ++i)
+    {
+        const float delta = time - phaseTimes[i];
+        const float from = delta < 0.0f ? delta + 1.0f : delta;
+        const float to = delta > 0.0f ? 1.0f - delta : -delta;
+        if (from < elapsed)
+        {
+            before = i;
+            elapsed = from;
+        }
+        if (to < remaining)
+        {
+            after = i;
+            remaining = to;
+        }
+    }
+    if (before == after) return ctrl->phases[before];
+    return MapLighting_BlendPhase(ctrl->phases[before], ctrl->phases[after], elapsed / (elapsed + remaining));
+}
+
+static bool MapLighting_GetDevTime(float *time)
+{
+    if (!s_devLighting || !s_devLightingTimes) return false;
+    *time = s_devLightingTimes[s_devLighting->currentPhase];
+    return true;
+}
+
+static void MapLighting_PreviewTime(const float *time)
+{
+    MapLightingController *ctrl = s_devLighting;
+    if (!time)
+    {
+        const int storyPhase = ctrl->currentPhase;
+        *ctrl = s_devSavedLighting;
+        s_devLightingPreview = false;
+        if (storyPhase != ctrl->currentPhase)
+            MapLighting_SetPhase(ctrl, storyPhase, false, s_devLightingSky);
+        else
+            MapLighting_Apply(ctrl, s_devLightingSky);
+        return;
+    }
+    if (!s_devLightingPreview) s_devSavedLighting = *ctrl;
+    s_devLightingPreview = true;
+    ctrl->current = MapLighting_SampleClock(ctrl, s_devLightingTimes, *time);
+    MapLighting_Apply(ctrl, s_devLightingSky);
+}
+
+void MapLighting_UseDevTime(MapLightingController *ctrl, MapSkyDome *sky, const float *phaseTimes)
+{
+    MapManager_SetDevTimeSource(NULL, NULL);
+    if (!ctrl || !ctrl->phases || ctrl->phaseCount < 2 || !phaseTimes) return;
+    s_devLighting = ctrl;
+    s_devLightingSky = sky;
+    s_devLightingTimes = phaseTimes;
+    MapManager_SetDevTimeSource(MapLighting_GetDevTime, MapLighting_PreviewTime);
 }
 
 MapSurfaceLightingState MapLighting_GetSurfaceState(const MapLightingController *ctrl)

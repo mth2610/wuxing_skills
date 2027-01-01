@@ -879,6 +879,9 @@ void InitHoCitadelMap(void)
     Environment_SetTimeOfDaySpeed(0.0f);
     MapLighting_Init(&s_lighting, kHoCitadelLighting, 3);
     MapLighting_SetPhase(&s_lighting, 0, false, &s_sky);
+    static const float devClockTimes[] = {0.583333f, 0.75f, 0.0f};
+    MapLighting_UseDevTime(&s_lighting, &s_sky, devClockTimes);
+    MapManager_SetGrassEditSource(NULL, &s_foliageGrid);
     MapLighting_Apply(&s_lighting, &s_sky);
     VillageScene_Sync(&s_scene, &s_lighting, NULL, NULL, HcBeforeBakeCb, NULL);
     EnvShadow_SetFocus(s_focus, 52.0f);

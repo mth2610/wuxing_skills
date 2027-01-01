@@ -1054,8 +1054,7 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
 
         const float lowMul = 1.0f - 0.48f * clumpVar;  // ~0.52x for graceful basal shoots
         const float highMul = 1.0f + 0.56f * clumpVar; // ~1.56x for tall sweeping hero spires
-        float bladeMul = (lowMul + (highMul - lowMul) * tierNorm) * (0.94f + 0.12f * bHash3);
-        height = clumpBase * bladeMul;
+        float stature = clumpBase * (0.94f + 0.12f * bHash3);
 
         // Graceful cantilevered posture stratified by tier + correlated per-clump curvature & lean:
         // outer rosette blades arch broadly outward (35-55 deg) for lush overhead coverage while
@@ -1066,6 +1065,12 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
         {
             leanFactor *= ctx->tierSpec.leanScale;
             droopFactor *= ctx->tierSpec.droopScale;
+            if (ctx->grassTier == MAP_GRASS_TIER_TALL)
+            {
+                // The taller stalks stand above the outward-sweeping basal leaves.
+                leanFactor *= 1.0f - 0.20f * tierNorm;
+                droopFactor *= 1.0f - 0.32f * tierNorm;
+            }
         }
         if (ctx->biomeForm == 1)
         {
@@ -1091,13 +1096,24 @@ static NatureBladeDescriptor Nature_DescribeMeadowBladeCtx(const MapMeadowPlacem
             else if (bHash2 < 0.16f)
                 stretch *= 1.08f;
             stretch = 1.0f + (stretch - 1.0f) * ctx->botanical;
-            height *= stretch;
+            stature *= stretch;
             leanFactor *= 1.0f + ctx->botanical * (0.05f + 0.08f * ctx->habit);
             droopFactor += ctx->botanical * 0.04f * ctx->habit;
         }
 
-        // Strict physical blade height bounds [minH, maxH]
-        height = fminf(fmaxf(height, minH), maxH);
+        if (isTiered)
+        {
+            // Fit the clump's range first so several blade ranks cannot hit the
+            // same ceiling and produce a flat canopy in well-grown stands.
+            const float basalHeight = fminf(fmaxf(stature * lowMul, minH), maxH);
+            const float crownHeight = fminf(fmaxf(stature * highMul, minH), maxH);
+            height = basalHeight + (crownHeight - basalHeight) * tierNorm;
+        }
+        else
+        {
+            height = stature * (lowMul + (highMul - lowMul) * tierNorm);
+            height = fminf(fmaxf(height, minH), maxH);
+        }
 
         // Tier-appropriate botanical width coupled to blade height and clamped strictly to [minW, maxW]
         const float hFrac = fminf(fmaxf((height - minH) / fmaxf(maxH - minH, 0.01f), 0.0f), 1.0f);

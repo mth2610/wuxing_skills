@@ -2157,25 +2157,23 @@ static float WorldFoliage_DensityCb(float x, float z, float y, Vector3 normal, v
 {
     (void)ctx;
     if (y < REGIONAL_WATER_Y + 0.10f) return 0.0f;
-    // Continuous lush meadow density across the entire 15x12 km valley (matches Bãi Dâu's fullness)
     const float wave = 0.84f + 0.16f * sinf(x * 0.023f + z * 0.017f) * cosf(z * 0.029f - x * 0.011f);
     const float slopeFactor = Smooth(0.70f, 0.85f, normal.y);
     const float altFactor = 1.0f - 0.35f * Smooth(70.0f, 130.0f, y);
     const float lowland = 1.0f - Smooth(6.0f, 30.0f, y - REGIONAL_WATER_Y);
     const float riparian = 1.0f - Smooth(4.0f, 30.0f, RegionalRiverDistance(x, z));
     const float moisture = Clamp(0.45f * lowland + 0.55f * riparian, 0.0f, 1.0f);
-    const float patch = 0.95f + 0.05f * sinf(x * 0.31f + sinf(z * 0.23f) * 2.0f) * cosf(z * 0.27f + sinf(x * 0.19f) * 1.7f);
+    const float cover = MapFlora_MeadowCover(x, z, wave * altFactor * (0.80f + 0.20f * moisture));
     // Feather road shoulders and paddy rims organically instead of cutting along a straight corridor edge.
     const float roadEdge = fminf(VillageRoadClearance(x, z) - 0.30f, ApproachEdgeDist(x, z) - 0.25f);
     const float vergeFade = MapFlora_SoftEdgeFactor(roadEdge, 2.50f, 0.95f, x, z);
     const float paddyFade = 1.0f - Smooth(0.0f, 0.45f, RicePaddyBasinMask(x, z) + 0.12f * MapFlora_EdgeNoise(x, z));
-    return Clamp(wave * slopeFactor * altFactor * (0.80f + 0.20f * moisture) * patch * vergeFade * paddyFade, 0.0f, 1.0f);
+    return cover * slopeFactor * vergeFade * paddyFade;
 }
 
 static MapGrassTier WorldFoliage_TierCb(float x, float z, float y, Vector3 normal, float density, void *ctx)
 {
     (void)normal;
-    (void)density;
     (void)ctx;
     const float edgeWarp = MapFlora_EdgeNoise(x * 0.45f, z * 0.45f);
     const float roadEdge = fminf(VillageRoadClearance(x, z), ApproachEdgeDist(x, z));
@@ -2191,19 +2189,16 @@ static MapGrassTier WorldFoliage_TierCb(float x, float z, float y, Vector3 norma
     const float micro = MapFlora_MeadowPatch(x * 0.55f + 3.1f, z * 0.52f - 4.7f);
 
     float shortWeight = 1.0f - Smooth(1.20f, 3.40f, roadEdge - 0.75f * edgeWarp);
+    shortWeight = fmaxf(shortWeight, 0.82f * (1.0f - Smooth(0.20f, 0.42f, density)));
     shortWeight = fmaxf(shortWeight, Smooth(28.0f, 44.0f, y - REGIONAL_WATER_Y) * (1.0f - Smooth(0.35f, 0.65f, colony)) * 0.82f);
     if (moisture < 0.36f && micro < 0.38f)
         shortWeight = fmaxf(shortWeight, Smooth(0.36f, 0.20f, moisture) * Smooth(0.38f, 0.18f, micro) * 0.78f);
 
     float tallWeight = Smooth(0.32f, 0.62f, riparian) * Smooth(0.24f, 0.52f, colony) * 0.88f;
     tallWeight = fmaxf(tallWeight, Smooth(0.80f, 1.02f, moisture + 0.35f * colony + 0.18f * micro) * 0.82f);
-    tallWeight *= Smooth(1.80f, 3.80f, roadEdge);
+    tallWeight *= Smooth(1.80f, 3.80f, roadEdge) * Smooth(0.28f, 0.64f, density);
 
-    if (shortWeight > tallWeight)
-        return (dice < shortWeight) ? MAP_GRASS_TIER_SHORT : MAP_GRASS_TIER_MEDIUM;
-    if (tallWeight > 0.08f && dice < tallWeight)
-        return MAP_GRASS_TIER_TALL;
-    return MAP_GRASS_TIER_MEDIUM;
+    return VillageBlendGrassTiers(shortWeight, tallWeight, dice);
 }
 
 static void InitWorldFoliageGrid(void)
@@ -3114,6 +3109,9 @@ void InitLamKinhMap(void)
     MapLighting_Init(&s_lighting, kLightingPhases, (int)(sizeof(kLightingPhases) / sizeof(kLightingPhases[0])));
     s_lighting.applyMistCallback = ApplyVillageMistPhase;
     BaiDau_SetStoryLighting(1);
+    static const float devClockTimes[] = {0.25f, 0.375f, 0.50f, 0.625f, 0.75f, 0.875f, 0.0f};
+    MapLighting_UseDevTime(&s_lighting, &s_sky, devClockTimes);
+    MapManager_SetGrassEditSource(&s_flora, &s_worldFoliage);
     if (s_region.heights) {
         const Vector3 sunToLight = Vector3Normalize(Vector3Negate(s_lighting.current.sunDirection));
         MapProp_BakeRegionMacroMap(&s_region, BaiDau_RegionCanopyCb, NULL, sunToLight);

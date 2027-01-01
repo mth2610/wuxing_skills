@@ -1,11 +1,14 @@
 #include "maps/map_manager.h"
+#include "maps/toolkit/map_foliage_grid.h"
 #include "maps/toolkit/map_props.h"
 #include "environment/environment_system.h"
+#include "environment/env_shadow.h"
 #include "environment/atmosphere.h"
 #include "environment/weather_system.h"
 #include "environment/wind/wind_system.h"
 #include "environment/volumetric/volumetric_fog.h"
 #include "post_process/post_fx.h"
+#include "post_process/scene_targets.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -22,9 +25,157 @@ static bool s_initialized = false;
 static bool MapManager_Finite3(Vector3 v) { return isfinite(v.x) && isfinite(v.y) && isfinite(v.z); }
 static int s_activeMapIndex = 0;
 static MapBeforeSwitchFn s_beforeSwitchCb = NULL;
+static MapFloraSystem *s_grassEditFlora;
+static MapFoliageGrid *s_grassEditGrid;
+static bool (*s_getDevTime)(float *);
+static void (*s_previewDevTime)(const float *);
+static bool s_devTimeOverride;
+static float s_devTimeValue;
 
 void MapManager_SetBeforeSwitchCallback(MapBeforeSwitchFn fn) {
     s_beforeSwitchCb = fn;
+}
+
+void MapManager_SetGrassEditSource(MapFloraSystem *flora, MapFoliageGrid *grid)
+{
+    s_grassEditFlora = flora;
+    s_grassEditGrid = grid;
+}
+
+static const MapMeadowStyle *MapManager_GrassEditStyle(void)
+{
+    if (s_scaleMode != MAP_SCALE_OPEN_WORLD) return NULL;
+    const MapMeadowStyle *style = MapProp_GetFloraGrassEditStyle(s_grassEditFlora);
+    if (!style && s_grassEditGrid && s_grassEditGrid->initialized)
+        style = &s_grassEditGrid->authoredGrassStyle;
+    return style;
+}
+
+unsigned int MapManager_GetGrassEditTierMask(void)
+{
+    return MapProp_GetMeadowEditTierMask(MapManager_GrassEditStyle());
+}
+
+bool MapManager_GetGrassEditLimits(int tier, MapGrassEditTier *out)
+{
+    return MapProp_GetMeadowEditLimits(MapManager_GrassEditStyle(), tier, out);
+}
+
+bool MapManager_GetGrassEditSettings(MapGrassEditSettings *current, MapGrassEditSettings *defaults)
+{
+    const MapMeadowStyle *style = MapManager_GrassEditStyle();
+    if (!MapProp_GetMeadowEditTierMask(style)) return false;
+    if (defaults) MapProp_GetMeadowEditDefaults(style, defaults);
+    if (current)
+    {
+        if (MapProp_GetFloraGrassEditStyle(s_grassEditFlora))
+            MapProp_GetFloraGrassEditSettings(s_grassEditFlora, current);
+        else
+            MapFoliageGrid_GetGrassEdits(s_grassEditGrid, current);
+    }
+    return true;
+}
+
+bool MapManager_ApplyGrassEditSettings(const MapGrassEditSettings *settings)
+{
+    if (!settings || !MapManager_GetGrassEditTierMask()) return false;
+    if (MapProp_GetFloraGrassEditStyle(s_grassEditFlora))
+    {
+        if (!MapProp_ApplyFloraGrassEdit(s_grassEditFlora, settings)) return false;
+        if (s_grassEditGrid && s_grassEditGrid->initialized)
+        {
+            MapGrassEditSettings applied;
+            MapProp_GetFloraGrassEditSettings(s_grassEditFlora, &applied);
+            MapFoliageGrid_ApplyGrassEdits(s_grassEditGrid, &applied);
+        }
+    }
+    else if (!MapFoliageGrid_ApplyGrassEdits(s_grassEditGrid, settings)) return false;
+    EnvShadow_InvalidateStaticCache();
+    SceneTargets_InvalidateViewHistory();
+    return true;
+}
+
+static void MapManager_InvalidateDevLighting(void)
+{
+    EnvShadow_InvalidateStaticCache();
+    VolumetricFog_InvalidateTemporal();
+    SceneTargets_InvalidateViewHistory();
+}
+
+void MapManager_SetDevTimeSource(bool (*getTime)(float *), void (*previewTime)(const float *))
+{
+    MapManager_ResetDevTime();
+    s_getDevTime = getTime;
+    s_previewDevTime = previewTime;
+}
+
+bool MapManager_GetDevTime(float *outTime)
+{
+    if (!outTime || s_scaleMode != MAP_SCALE_OPEN_WORLD || !s_getDevTime) return false;
+    if (s_devTimeOverride)
+    {
+        *outTime = s_devTimeValue;
+        return true;
+    }
+    return s_getDevTime(outTime);
+}
+
+bool MapManager_SetDevTime(float normalizedTime)
+{
+    if (!isfinite(normalizedTime) || s_scaleMode != MAP_SCALE_OPEN_WORLD || !s_previewDevTime)
+        return false;
+    const float next = fminf(1.0f, fmaxf(0.0f, normalizedTime));
+    if (s_devTimeOverride && s_devTimeValue == next) return true;
+    s_previewDevTime(&next);
+    s_devTimeValue = next;
+    s_devTimeOverride = true;
+    MapManager_InvalidateDevLighting();
+    return true;
+}
+
+void MapManager_ResetDevTime(void)
+{
+    if (!s_devTimeOverride) return;
+    if (s_previewDevTime) s_previewDevTime(NULL);
+    s_devTimeOverride = false;
+    MapManager_InvalidateDevLighting();
+}
+
+static float s_devSavedEnvironmentTime;
+static EnvLightingPreset s_devSavedEnvironmentLighting;
+
+static bool MapManager_ReadEnvironmentDevTime(float *time)
+{
+    *time = Environment_GetTimeOfDay();
+    return true;
+}
+
+static void MapManager_PreviewEnvironmentDevTime(const float *time)
+{
+    if (!time)
+    {
+        Environment_SetTimeOfDay(s_devSavedEnvironmentTime);
+        Environment_ApplyProfile(&s_devSavedEnvironmentLighting);
+        return;
+    }
+    if (!s_devTimeOverride)
+    {
+        s_devSavedEnvironmentTime = Environment_GetTimeOfDay();
+        s_devSavedEnvironmentLighting = (EnvLightingPreset){
+            .ambientColor = Environment_GetAmbientColor(),
+            .sunColor = Environment_GetSunColor(),
+            .sunDirection = Environment_GetSunDirection(),
+            .shadowColor = Environment_GetShadowColor(),
+            .fog = Environment_GetFogConfig(),
+            .atmosphere = Environment_GetAtmosphereProfile(),
+        };
+    }
+    Environment_SetTimeOfDay(*time);
+}
+
+void MapManager_UseEnvironmentDevTime(void)
+{
+    MapManager_SetDevTimeSource(MapManager_ReadEnvironmentDevTime, MapManager_PreviewEnvironmentDevTime);
 }
 
 static MapSpatialMetadata s_activeMetadata = {
@@ -498,6 +649,8 @@ static void MapManager_ResetVegetationInteraction(void) {
 }
 
 void MapManager_Unload(void) {
+    MapManager_SetDevTimeSource(NULL, NULL);
+    MapManager_SetGrassEditSource(NULL, NULL);
     if (s_initialized && s_mapCount > 0) {
         Wind_SetTerrainHeightQuery(NULL, NULL);
         MapManager_ResetVegetationInteraction();
@@ -534,6 +687,8 @@ int MapManager_GetActiveIndex(void) {
 
 void MapManager_SetActiveIndex(int index) {
     if (index >= 0 && index < s_mapCount) {
+        MapManager_SetDevTimeSource(NULL, NULL);
+        MapManager_SetGrassEditSource(NULL, NULL);
         if (s_beforeSwitchCb) s_beforeSwitchCb();
         // A wind terrain callback must not sample a map while its cached
         // terrain/vegetation resources are being destroyed or rebuilt.

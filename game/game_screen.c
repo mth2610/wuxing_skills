@@ -112,6 +112,23 @@ static float s_failoverBannerTimer = 0.0f;
 static Camera3D s_hudCamera = { 0 };
 static UITouchCombatInput s_gameTouchInput = {0};
 
+static struct {
+    MapGrassEditSettings pending;
+    MapGrassEditSettings defaults;
+    unsigned int tierMask;
+    int mapIndex;
+    int tier;
+    int dragRow;
+    bool enabled;
+    bool open;
+    bool dirty;
+    bool applyQueued;
+    bool timeQueued;
+    bool resetTimeQueued;
+    float time;
+    const char *status;
+} s_landscapeEditor;
+
 typedef struct {
     bool      active;
     int       agentId;
@@ -546,6 +563,7 @@ static void GameScreen_ToggleDevUnlockAll(PlayerEntity *player)
 {
     bool on = !PlayerProfile_IsDevUnlockAll();
     PlayerProfile_SetDevUnlockAll(on);
+    if (on) UI_SetHudHidden(false);
     if (player && Entity_GetAgent(player->agentId)) {
         EquipDefaultLoadout(player->agentId);
         ApplyModeBalanceToPlayer(player->agentId);
@@ -555,6 +573,235 @@ static void GameScreen_ToggleDevUnlockAll(PlayerEntity *player)
                         on ? "DEV [F9]: Đã Học Hết Võ Học!" : "DEV [F9]: Tắt Học Hết Võ Học",
                         GOLD, 17.0f, 1.6f);
     }
+}
+
+static bool GameScreen_LandscapeEditorOpen(void)
+{
+    return s_landscapeEditor.open && s_mode == GAME_MODE_EXPLORE && !s_benchmarkReplay &&
+           s_state == GAME_FIGHTING && PlayerProfile_IsDevUnlockAll() && !UI_IsHudHidden();
+}
+
+static void GameScreen_CloseLandscapeEditor(void)
+{
+    s_landscapeEditor.open = false;
+    s_landscapeEditor.dragRow = 0;
+}
+
+static void GameScreen_ResetLandscapeEditor(void)
+{
+    if (s_landscapeEditor.enabled)
+        MapManager_ResetDevTime();
+    memset(&s_landscapeEditor, 0, sizeof(s_landscapeEditor));
+    s_landscapeEditor.mapIndex = -1;
+}
+
+static void GameScreen_UpdateLandscapeEditor(void)
+{
+    const bool enabled = s_mode == GAME_MODE_EXPLORE && !s_benchmarkReplay && PlayerProfile_IsDevUnlockAll();
+    if (!enabled)
+    {
+        if (s_landscapeEditor.enabled) GameScreen_ResetLandscapeEditor();
+        return;
+    }
+    if (!s_landscapeEditor.enabled)
+    {
+        s_landscapeEditor.enabled = true;
+        s_landscapeEditor.open = true;
+        s_landscapeEditor.mapIndex = -1;
+    }
+    if (s_state != GAME_FIGHTING)
+        return;
+
+    // A map switch invalidates the previous HUD's pending edits.
+    const int mapIndex = MapManager_GetActiveIndex();
+    if (s_landscapeEditor.mapIndex != mapIndex)
+    {
+        s_landscapeEditor.mapIndex = mapIndex;
+        s_landscapeEditor.tierMask = 0;
+        s_landscapeEditor.dragRow = 0;
+        s_landscapeEditor.dirty = false;
+        s_landscapeEditor.applyQueued = false;
+        s_landscapeEditor.timeQueued = false;
+        s_landscapeEditor.resetTimeQueued = false;
+        s_landscapeEditor.status = NULL;
+        if (MapManager_GetGrassEditSettings(&s_landscapeEditor.pending, &s_landscapeEditor.defaults))
+        {
+            s_landscapeEditor.tierMask = MapManager_GetGrassEditTierMask();
+            for (int tier = 0; tier < MAP_GRASS_EDIT_TIER_COUNT; ++tier)
+            {
+                if ((s_landscapeEditor.tierMask & (1u << tier)) == 0) continue;
+                s_landscapeEditor.tier = tier;
+                break;
+            }
+        }
+    }
+
+    // Commit edits before the map update and outside scene/UI drawing.
+    if (s_landscapeEditor.applyQueued)
+    {
+        s_landscapeEditor.applyQueued = false;
+        if (MapManager_ApplyGrassEditSettings(&s_landscapeEditor.pending))
+        {
+            MapManager_GetGrassEditSettings(&s_landscapeEditor.pending, NULL);
+            s_landscapeEditor.dirty = false;
+            s_landscapeEditor.status = "Đã cập nhật cỏ";
+        }
+        else
+        {
+            s_landscapeEditor.status = "Không áp dụng được";
+        }
+    }
+    if (s_landscapeEditor.resetTimeQueued)
+        MapManager_ResetDevTime();
+    else if (s_landscapeEditor.timeQueued)
+        MapManager_SetDevTime(s_landscapeEditor.time);
+    s_landscapeEditor.timeQueued = false;
+    s_landscapeEditor.resetTimeQueued = false;
+}
+
+static bool GameScreen_DrawLandscapeSlider(const WuxiaUIContext *ctx, Rectangle row,
+                                           float scale, int id, const char *label,
+                                           const char *readout, float *value,
+                                           float minimum, float maximum, float step)
+{
+    const float labelWidth = WuxiaUI_MeasureText(label, 13.0f * scale) + 12.0f * scale;
+    Rectangle track = {row.x + labelWidth, row.y, row.width - labelWidth - 65.0f * scale, row.height};
+    const bool hover = CheckCollisionPointRec(ctx->pointerPos, track);
+    if (hover && ctx->pointerPressed && !WuxiaUI_IsPointerConsumed())
+        s_landscapeEditor.dragRow = id;
+
+    bool changed = false;
+    if (s_landscapeEditor.dragRow == id && (ctx->pointerDown || ctx->pointerPressed))
+    {
+        const float ratio = Clamp((ctx->pointerPos.x - track.x) / track.width, 0.0f, 1.0f);
+        const float raw = minimum + (maximum - minimum) * ratio;
+        const float next = Clamp(roundf(raw / step) * step, minimum, maximum);
+        changed = *value != next;
+        *value = next;
+        WuxiaUI_ConsumePointer();
+    }
+    const float centerY = row.y + 0.5f * row.height;
+    const float fraction = maximum > minimum ? Clamp((*value - minimum) / (maximum - minimum), 0.0f, 1.0f) : 0.0f;
+    const float knobX = track.x + track.width * fraction;
+    const Color accent = (hover || s_landscapeEditor.dragRow == id) ? WUXIA_GOLD_BRIGHT : WUXIA_JADE;
+    DrawRectangleRec((Rectangle){track.x, centerY - 2.0f * scale, track.width, 4.0f * scale},
+                     WUXIA_BRONZE_DEEP);
+    DrawRectangleRec((Rectangle){track.x, centerY - 2.0f * scale, knobX - track.x, 4.0f * scale}, accent);
+    DrawCircleV((Vector2){knobX, centerY}, 5.0f * scale, accent);
+    WuxiaUI_DrawText(label, row.x, centerY - 6.5f * scale, 13.0f * scale, WUXIA_TEXT_PRIMARY);
+    WuxiaUI_DrawTextRight(readout, row.x + row.width, centerY - 6.25f * scale, 12.5f * scale, accent);
+    return changed;
+}
+
+static void GameScreen_DrawLandscapeEditor(const WuxiaUIContext *ctx)
+{
+    const Rectangle safe = ctx->safeRect;
+    const float s = fminf(ctx->scale, fminf(safe.width / 360.0f, safe.height / 368.0f));
+    const float height = s_landscapeEditor.tierMask == 0 ? 126.0f : 352.0f;
+    const Rectangle panel = {safe.x + safe.width - 352.0f * s, safe.y + 8.0f * s, 344.0f * s, height * s};
+    const float left = panel.x + 16.0f * s;
+    const float top = panel.y;
+    const float width = panel.width - 32.0f * s;
+    const float right = left + width;
+    const bool dragging = s_landscapeEditor.dragRow != 0;
+    if (!ctx->pointerDown && !ctx->pointerPressed)
+        s_landscapeEditor.dragRow = 0;
+
+    WuxiaUI_DrawPanelAlpha(panel, WUXIA_GOLD, true, 0.95f);
+    WuxiaUI_DrawTextTitle("Cảnh quan", left, top + 10.0f * s, 21.0f * s, WUXIA_GOLD_BRIGHT);
+    if (WuxiaUI_DrawTagChip((Rectangle){right - 55.0f * s, top + 10.0f * s, 55.0f * s, 23.0f * s},
+                            "Đóng", WUXIA_GOLD_DIM, false) && !dragging)
+    {
+        GameScreen_CloseLandscapeEditor();
+        return;
+    }
+
+    float time;
+    if (MapManager_GetDevTime(&time))
+    {
+        const int minute = (int)(Clamp(time, 0.0f, 1.0f - 1.0f / 1440.0f) * 1440.0f + 0.5f);
+        s_landscapeEditor.timeQueued = GameScreen_DrawLandscapeSlider(
+            ctx, (Rectangle){left, top + 42.0f * s, width - 76.0f * s, 29.0f * s}, s, 1, "Giờ",
+            TextFormat("%02d:%02d", minute / 60, minute % 60), &time,
+            0.0f, 1.0f - 1.0f / 1440.0f, 1.0f / 1440.0f);
+        if (s_landscapeEditor.timeQueued) s_landscapeEditor.time = time;
+        if (WuxiaUI_DrawTagChip((Rectangle){right - 66.0f * s, top + 45.0f * s, 66.0f * s, 23.0f * s},
+                                "Theo cảnh", WUXIA_GOLD_DIM, false) && !dragging)
+            s_landscapeEditor.resetTimeQueued = true;
+    }
+    else
+    {
+        WuxiaUI_DrawText("Bản đồ dùng ánh sáng cố định", left, top + 50.0f * s, 12.0f * s, WUXIA_TEXT_MUTED);
+    }
+    WuxiaUI_DrawHairlineDivider(left, top + 76.0f * s, width, WUXIA_GOLD_DIM, false);
+
+    if (s_landscapeEditor.tierMask == 0)
+    {
+        WuxiaUI_DrawText("Bản đồ chưa hỗ trợ chỉnh cỏ", left, top + 92.0f * s, 13.0f * s, WUXIA_TEXT_MUTED);
+        return;
+    }
+    if (s_landscapeEditor.tierMask == 2u)
+    {
+        WuxiaUI_DrawTextMedium("Cỏ bản địa", left, top + 87.0f * s, 14.0f * s, WUXIA_TEXT_PRIMARY);
+    }
+    else
+    {
+        static const char *const labels[] = {"Cỏ thấp", "Cỏ trung", "Cỏ cao"};
+        for (int i = 0; i < MAP_GRASS_EDIT_TIER_COUNT; ++i)
+        {
+            if ((s_landscapeEditor.tierMask & (1u << i)) == 0) continue;
+            Rectangle tab = {left + i * width / 3.0f, top + 81.0f * s, width / 3.0f, 26.0f * s};
+            if (WuxiaUI_DrawUnderlineTab(tab, labels[i], WUXIA_JADE, i == s_landscapeEditor.tier, 13.0f * s) && !dragging)
+                s_landscapeEditor.tier = i;
+        }
+    }
+
+    MapGrassEditTier limits;
+    if (!MapManager_GetGrassEditLimits(s_landscapeEditor.tier, &limits)) return;
+    MapGrassEditTier *tier = &s_landscapeEditor.pending.tiers[s_landscapeEditor.tier];
+    const struct {
+        const char *label;
+        const char *format;
+        float *value;
+        float minimum;
+        float maximum;
+        float step;
+        float units;
+    } sliders[] = {
+        {"Cao tối thiểu", "%.0f cm", &tier->minHeight, limits.minHeight, tier->maxHeight, 0.01f, 100.0f},
+        {"Cao tối đa", "%.0f cm", &tier->maxHeight, tier->minHeight, limits.maxHeight, 0.01f, 100.0f},
+        {"Rộng tối thiểu", "%.1f mm", &tier->minWidth, limits.minWidth, tier->maxWidth, 0.0005f, 1000.0f},
+        {"Rộng tối đa", "%.1f mm", &tier->maxWidth, tier->minWidth, limits.maxWidth, 0.0005f, 1000.0f},
+        {"Mật độ cỏ", "%.0f%%", &s_landscapeEditor.pending.density, 0.0f, 1.0f, 0.01f, 100.0f},
+    };
+    for (int i = 0; i < 5; ++i)
+    {
+        const Rectangle row = {left, top + (112.0f + i * 32.0f) * s, width, 29.0f * s};
+        if (GameScreen_DrawLandscapeSlider(ctx, row, s, i + 2, sliders[i].label,
+                                            TextFormat(sliders[i].format, *sliders[i].value * sliders[i].units),
+                                            sliders[i].value, sliders[i].minimum, sliders[i].maximum, sliders[i].step))
+        {
+            s_landscapeEditor.dirty = true;
+            s_landscapeEditor.status = NULL;
+        }
+    }
+
+    WuxiaUI_DrawHairlineDivider(left, top + 278.0f * s, width, WUXIA_GOLD_DIM, false);
+    if (WuxiaUI_DrawButton((Rectangle){left, top + 286.0f * s, 104.0f * s, 32.0f * s},
+                            "Mặc định", WUXIA_GOLD_DIM, false, 13.0f * s) && !dragging)
+    {
+        s_landscapeEditor.pending = s_landscapeEditor.defaults;
+        s_landscapeEditor.dirty = true;
+        s_landscapeEditor.applyQueued = true;
+    }
+    if (WuxiaUI_DrawButton((Rectangle){right - 112.0f * s, top + 286.0f * s, 112.0f * s, 32.0f * s},
+                            "Áp dụng", s_landscapeEditor.dirty ? WUXIA_JADE : WUXIA_GOLD_DIM,
+                            s_landscapeEditor.dirty, 13.0f * s) && !dragging && s_landscapeEditor.dirty)
+        s_landscapeEditor.applyQueued = true;
+    if (s_landscapeEditor.status)
+        WuxiaUI_DrawText(s_landscapeEditor.status, left, top + 328.0f * s, 12.0f * s, WUXIA_TEXT_MUTED);
+    else if (s_landscapeEditor.dirty)
+        WuxiaUI_DrawText("Có thay đổi chờ áp dụng", left, top + 328.0f * s, 12.0f * s, WUXIA_GOLD_BRIGHT);
 }
 
 static void EquipBotVariedLoadout(int botId, int seed)
@@ -712,6 +959,7 @@ void GameScreen_SetMode(GameMode mode)
 {
     s_mode = mode;
     if (mode != GAME_MODE_EXPLORE) {
+        GameScreen_ResetLandscapeEditor();
         s_exploreLamKinh = false;
         s_exploreLamKinhCitadel = false;
         s_exploreNuiMatRong = false;
@@ -912,6 +1160,7 @@ static void PlaceHeroesAtTeamSpawns(void)
 
 void GameScreen_Init(PlayerEntity *player)
 {
+    GameScreen_ResetLandscapeEditor();
     s_animOwnerPlayer = player;
     SkillManager_SetAgentAnimProvider(GameScreen_GetAgentAnimState);
     s_camAngle = 0.0f;
@@ -925,6 +1174,14 @@ void GameScreen_Init(PlayerEntity *player)
 void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
 {
     const bool lamKinh = GameScreen_IsExploreLamKinh();
+    if (s_mode == GAME_MODE_EXPLORE && s_state == GAME_FIGHTING && IsKeyPressed(KEY_F9) &&
+        !(s_chapterActive && BaiDauEpisode_IsSceneActive()) && !s_pauseMenuOpen && !s_ch1EpilogueOpen &&
+        !UI_Settings_IsOpen() && !UI_Hub_IsModalOpen() && !UI_IsLoadoutOpen() &&
+        !UI_DevDrawer_IsOpen() && !OW_IsBlockingGameplayInput())
+        GameScreen_ToggleDevUnlockAll(player);
+    GameScreen_UpdateLandscapeEditor();
+    const bool landscapeOpen = GameScreen_LandscapeEditorOpen();
+
     if (IsKeyPressed(KEY_ESCAPE))
     {
         if (UI_Settings_IsOpen())
@@ -944,6 +1201,11 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
             ApplyModeBalanceToPlayer(player->agentId);
             return;
         }
+        if (landscapeOpen)
+        {
+            GameScreen_CloseLandscapeEditor();
+            return;
+        }
         if (UI_IsLoadoutOpen())
         {
             UI_ToggleLoadout(); // ESC closes the panel first, not the match
@@ -956,7 +1218,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     }
 
     // TAB opens full Global Hub Modal in Explore Mode, or quick Loadout in PvP
-    if (s_state == GAME_FIGHTING && IsKeyPressed(KEY_TAB))
+    if (s_state == GAME_FIGHTING && !landscapeOpen && IsKeyPressed(KEY_TAB))
     {
         if (s_mode == GAME_MODE_EXPLORE)
         {
@@ -1494,7 +1756,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
         else if (lamKinh)
         {
             OW_Update(player, dt);
-            if (IsKeyPressed(KEY_F10)) UI_SetHudHidden(!UI_IsHudHidden());
+            if (!landscapeOpen && IsKeyPressed(KEY_F10)) UI_SetHudHidden(!UI_IsHudHidden());
             if (!Entity_GetAgent(player->agentId)) {
                 Vector3 spawn = MapManager_GetActiveSpawnPoint();
                 player->agentId = Entity_SpawnAgent(spawn, 100.0f, 0, TEAM_ALLY, ARCH_HERO);
@@ -1961,7 +2223,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
                         Net_GetMode() == NET_MODE_OFF;
     PlayerIntent intent = {.castSkillSlot = -1};
     // Release cursor lock automatically if entering a modal, cutscene, or leaving Open World
-    if (s_camMouseLook && (chapterScene || UI_IsLoadoutOpen() || UI_Hub_IsModalOpen() ||
+    if (s_camMouseLook && (chapterScene || landscapeOpen || UI_IsLoadoutOpen() || UI_Hub_IsModalOpen() ||
                            UI_Settings_IsOpen() || s_pauseMenuOpen ||
                            s_mode != GAME_MODE_EXPLORE || IsKeyPressed(KEY_ESCAPE) ||
                            IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT))) {
@@ -1974,7 +2236,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
         if (s_state == GAME_FIGHTING && !chapterScene)
             intent = BenchmarkReplay_ReadIntent(player->position);
     }
-    else if (!chapterScene && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen() &&
+    else if (!chapterScene && !landscapeOpen && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen() &&
              !UI_Settings_IsOpen() && !s_pauseMenuOpen)
     {
         if (IsKeyDown(KEY_Q) || IsKeyDown(KEY_LEFT))
@@ -2071,8 +2333,8 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     Control_SetCamera(s_camAngle, camera);
     UI_SetCamera(camera);
     UI_Update(dt);
-    if (!replay) intent = Control_ReadIntent();
-    if (!replay && s_desktopMeditateReq)
+    if (!replay && !landscapeOpen) intent = Control_ReadIntent();
+    if (!replay && !landscapeOpen && s_desktopMeditateReq)
     {
         intent.meditate = true;
         s_desktopMeditateReq = false;
@@ -2081,7 +2343,7 @@ void GameScreen_Update(PlayerEntity *player, Camera3D *camera, float dt)
     UITouchSkillSlot touchSlots[7];
     BuildGameTouchSlots(player, touchSlots);
     int touchExtraSkillIdx = -1;
-    bool owModalBlocked = chapterScene || s_pauseMenuOpen || UI_Settings_IsOpen() ||
+    bool owModalBlocked = chapterScene || landscapeOpen || s_pauseMenuOpen || UI_Settings_IsOpen() ||
                           (s_mode == GAME_MODE_EXPLORE && OW_IsBlockingGameplayInput());
     if (!replay && s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen() && !owModalBlocked)
     {
@@ -3195,9 +3457,12 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
     PlayerProfile *prof = PlayerProfile_GetGlobal();
     bool lamKinh = GameScreen_IsExploreLamKinh();
     bool chapterScene = s_chapterActive && BaiDauEpisode_IsSceneActive();
+    const bool landscapeOpen = GameScreen_LandscapeEditorOpen();
     bool owModalBlocked = chapterScene || s_ch1EpilogueOpen || s_pauseMenuOpen ||
                           UI_Settings_IsOpen() || UI_DevDrawer_IsOpen() ||
                           (s_mode == GAME_MODE_EXPLORE && OW_IsBlockingGameplayInput());
+    const bool drawLandscape = landscapeOpen && !owModalBlocked &&
+                               !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen();
 
     if (UI_IsHudHidden() && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen()) {
         if (chapterScene)
@@ -3535,13 +3800,14 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
     }
 
     // --- 5. OPEN WORLD HUD (Left 3x3 Toolbox, Interact Prompt, NPC Dialogs) ---
-    if (s_mode == GAME_MODE_EXPLORE && s_exploreRealm >= 0 && s_exploreRealm <= 4 && s_state == GAME_FIGHTING)
+    if (s_mode == GAME_MODE_EXPLORE && s_exploreRealm >= 0 && s_exploreRealm <= 4 &&
+        s_state == GAME_FIGHTING && !drawLandscape)
     {
         OW_DrawHUD(player, s_hudCamera);
     }
 
     // --- 6. TOP-RIGHT: Minimalist WWM Medallion Strip + Subtle Sub-line ---
-    if (s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen() && !owModalBlocked)
+    if (s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen() && !owModalBlocked && !landscapeOpen)
     {
         static float s_hudFrameMsAvg = 16.6f;
         float curMs = GetFrameTime() * 1000.0f;
@@ -3620,9 +3886,6 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
         // Click chip or press [F9] — same underlying flag as the F12 dev
         // drawer's "Unlock All" button (PlayerProfile_SetDevUnlockAll).
         if (s_mode == GAME_MODE_EXPLORE) {
-            if (IsKeyPressed(KEY_F9)) {
-                GameScreen_ToggleDevUnlockAll((PlayerEntity *)player);
-            }
             bool devAll = PlayerProfile_IsDevUnlockAll();
             const char *devLbl = touchHud
                 ? (devAll ? "DEV Học Hết Skill: BẬT" : "DEV Học Hết Skill: TẮT")
@@ -3632,8 +3895,15 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
                                     devLbl, devAll ? WUXIA_GOLD_BRIGHT : WUXIA_TEXT_MUTED, devAll)) {
                 GameScreen_ToggleDevUnlockAll((PlayerEntity *)player);
             }
+            if (devAll && !s_benchmarkReplay &&
+                WuxiaUI_DrawTagChip((Rectangle){rightEdge - 92.0f * s, subY + 45.0f * s, 92.0f * s, 22.0f * s},
+                                    "Cảnh quan", WUXIA_JADE, false))
+                s_landscapeEditor.open = true;
         }
     }
+
+    if (drawLandscape)
+        GameScreen_DrawLandscapeEditor(ctx);
 
     // --- 7. CENTER STATE OVERLAYS ---
     if (s_state == GAME_ARENA_INTRO)
@@ -3666,7 +3936,7 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
     EndMode2D();
     EndBlendMode();
 
-    if (s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen() && !owModalBlocked)
+    if (s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen() && !owModalBlocked && !landscapeOpen)
     {
         UITouchSkillSlot touchSlots[7];
         BuildGameTouchSlots(player, touchSlots);
@@ -3790,6 +4060,7 @@ bool GameScreen_RequestedBackToMenu(void)
 {
     bool req = s_backToMenu;
     s_backToMenu = false;
+    if (req) GameScreen_ResetLandscapeEditor();
     return req;
 }
 

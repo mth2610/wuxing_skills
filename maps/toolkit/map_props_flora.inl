@@ -566,7 +566,13 @@ float MapFlora_MeadowPatch(float x, float z)
 
 float MapFlora_MeadowCover(float x, float z, float fertility)
 {
-    return (0.13f + 1.25f * fertility) * (0.20f + 1.28f * MapFlora_MeadowPatch(x, z));
+    const float fill = fminf(1.0f, fmaxf(0.0f, fertility));
+    const float patch = MapFlora_MeadowPatch(x, z);
+    const float t = fminf(1.0f, fmaxf(0.0f, (patch - 0.22f) / 0.56f));
+    const float core = t * t * (3.0f - 2.0f * t);
+    const float betweenStands = fill * (0.23f + 0.62f * fill);
+    const float insideStand = fminf(1.0f, 2.04f * fill);
+    return betweenStands + (insideStand - betweenStands) * core;
 }
 
 // Multi-scale non-grid-aligned warp in [-1, 1] for breaking straight region borders
@@ -587,6 +593,19 @@ float MapFlora_SoftEdgeFactor(float distMeters, float featherMeters, float warpA
     const float d = distMeters + warpAmp * MapFlora_EdgeNoise(x, z);
     const float t = fmaxf(0.0f, fminf(1.0f, d / f));
     return t * t * (3.0f - 2.0f * t);
+}
+
+static MapGrassTier Flora_DefaultGrassTier(float x, float z, float vigour, float edge, float phase)
+{
+    // Broad stands set the canopy height. The smaller cover patches break up
+    // their margins, with a narrow per-tuft blend between adjacent heights.
+    const float stand = MapFlora_MeadowPatch(x * 0.29f + 5.2f, z * 0.27f - 3.7f);
+    const float patch = MapFlora_MeadowPatch(x, z);
+    const float stature = 0.55f * stand + 0.25f * patch + 0.20f * vigour
+                          - 0.41f * (1.0f - edge) + 0.055f * (phase - 0.5f);
+    if (stature < 0.35f) return MAP_GRASS_TIER_SHORT;
+    if (stature > 0.65f) return MAP_GRASS_TIER_TALL;
+    return MAP_GRASS_TIER_MEDIUM;
 }
 
 int MapFlora_GenerateMeadowPlacements(
@@ -717,12 +736,11 @@ int MapFlora_GenerateMeadowPlacements(
         clump->height = (tieredBase + heightNorm * 0.16f + highTypePatch) * (0.68f + 0.34f * stratum);
         clump->height = fmaxf(0.28f, fminf(clump->height, 0.80f));
 
-        if (config.flowerClusters && config.flowerClusterCount > 0)
-        {
-            float understorey = MapFlora_EvaluateFlowerUnderstorey(
-                cx, cz, config.flowerClusters, config.flowerClusterCount);
-            clump->height *= understorey;
-        }
+        const float understorey = (config.flowerClusters && config.flowerClusterCount > 0)
+                                     ? MapFlora_EvaluateFlowerUnderstorey(
+                                           cx, cz, config.flowerClusters, config.flowerClusterCount)
+                                     : 1.0f;
+        clump->height *= understorey;
 
         // Tinh chỉnh bán kính cụm cỏ theo GoT Voronoi Clumping: gọn gàng, tránh đâm xuyên 360 độ
         clump->radius = 0.22f + biome * 0.08f;
@@ -740,45 +758,9 @@ int MapFlora_GenerateMeadowPlacements(
             float moistGrowth = 0.45f * moistureVal + 0.55f * MapFlora_MeadowPatch(cx, cz);
             clump->height *= 0.54f + 0.46f * moistGrowth;
         }
-        if (config.grassTierFn)
-        {
-            const MapGrassTier tier = config.grassTierFn(cx, cz, moistureVal, taper, config.grassTierUserData);
-            clump->tier = (unsigned char)tier;
-            // Meso-clump correlated height variation (Voronoi patchHash2 + clumpCore) so tufts in
-            // the same 1.5-3m clump share coherent stature instead of per-tuft salt-and-pepper chatter.
-            const float localVar = fminf(1.0f, fmaxf(0.0f, 0.44f * patchHash2 + 0.28f * clumpCore + 0.16f * stratum + 0.12f * heightNorm));
-            const float edgeHeightMul = config.edgeTaperFn ? (0.48f + 0.52f * taper) : 1.0f;
-            const float edgeRadMul = config.edgeTaperFn ? (0.76f + 0.24f * taper) : 1.0f;
-            const float moistMul = config.moistureFn ? (0.86f + 0.24f * moistureVal) : 1.0f;
-            if (tier == MAP_GRASS_TIER_SHORT)
-            {
-                clump->height = (0.10f + 0.095f * localVar) * edgeHeightMul * moistMul;
-                clump->radius = (0.24f + 0.09f * (0.5f * biome + 0.5f * clumpCore)) * edgeRadMul;
-            }
-            else if (tier == MAP_GRASS_TIER_TALL)
-            {
-                clump->height = (0.56f + 0.28f * localVar) * edgeHeightMul * moistMul;
-                clump->radius = (0.19f + 0.08f * (0.5f * biome + 0.5f * clumpCore)) * edgeRadMul;
-            }
-            else if (tier == MAP_GRASS_TIER_MEDIUM)
-            {
-                clump->height = (0.28f + 0.18f * localVar) * edgeHeightMul * moistMul;
-                clump->radius = (0.22f + 0.09f * (0.5f * biome + 0.5f * clumpCore)) * edgeRadMul;
-            }
-            if (config.flowerClusters && config.flowerClusterCount > 0 && tier != MAP_GRASS_TIER_SHORT)
-            {
-                float understorey = MapFlora_EvaluateFlowerUnderstorey(
-                    cx, cz, config.flowerClusters, config.flowerClusterCount);
-                clump->height *= understorey;
-            }
-        }
-        if (config.heightScaleFn)
-        {
-            float scale = config.heightScaleFn(cx, cz, config.heightScaleUserData);
-            if (isfinite(scale) && scale > 0.0f) clump->height *= scale;
-        }
         // Probe the same habitat used for placement. Vary the reach per tuft
         // so hard exclusions have a broken fringe even along straight paths.
+        bool atHabitatEdge = false;
         if (config.densityFn)
         {
             const float reach = 0.24f + 0.92f * clump->phase;
@@ -790,16 +772,53 @@ int MapFlora_GenerateMeadowPlacements(
                     z < config.minBounds.y || z > config.maxBounds.y ||
                     !(config.densityFn(x, z, config.densityUserData) > 0.0f))
                 {
-                    clump->height *= 0.66f + 0.24f * clump->phase + 0.10f * hash;
-                    clump->radius *= 0.82f + 0.16f * clump->phase;
-                    if (config.grassTierFn && clump->tier == MAP_GRASS_TIER_TALL)
-                        clump->tier = MAP_GRASS_TIER_MEDIUM;
+                    atHabitatEdge = true;
                     break;
                 }
             }
         }
-        if (config.grassTierFn)
-            clump->height = fmaxf(0.09f, fminf(clump->height, 1.05f));
+
+        const bool tieredMeadow = config.useGrassTiers || config.grassTierFn;
+        if (tieredMeadow)
+        {
+            const float edge = taper * understorey * (atHabitatEdge ? 0.66f : 1.0f);
+            MapGrassTier tier = config.grassTierFn
+                                    ? config.grassTierFn(cx, cz, moistureVal, taper, config.grassTierUserData)
+                                    : Flora_DefaultGrassTier(cx, cz, stratum, edge, clump->phase);
+            if (atHabitatEdge && tier == MAP_GRASS_TIER_TALL)
+                tier = MAP_GRASS_TIER_MEDIUM;
+
+            if (tier >= MAP_GRASS_TIER_SHORT && tier <= MAP_GRASS_TIER_TALL)
+            {
+                const MapGrassTierSpec bounds = MapProp_DefaultGrassTierSpec(tier);
+                const float localVar = 0.44f * patchHash2 + 0.24f * clumpCore + 0.16f * stratum
+                                       + 0.16f * heightNorm;
+                const float target = bounds.minBladeHeight +
+                                     (bounds.maxBladeHeight - bounds.minBladeHeight) * (0.25f + 0.44f * localVar);
+                const float moistMul = config.moistureFn ? (0.91f + 0.16f * moistureVal) : 1.0f;
+                clump->height = target * (0.55f + 0.45f * taper) * moistMul;
+                if (tier != MAP_GRASS_TIER_SHORT)
+                    clump->height *= understorey;
+                // Short grass spreads at the base. Tall grass gets a smaller
+                // footprint and fills out through its longer arched blades.
+                static const float radius[3] = {0.26f, 0.23f, 0.20f};
+                clump->radius = radius[tier - 1] * (0.84f + 0.24f * biome + 0.16f * clumpCore)
+                                * (0.76f + 0.24f * taper);
+                clump->tier = (unsigned char)tier;
+            }
+        }
+        if (config.heightScaleFn)
+        {
+            float scale = config.heightScaleFn(cx, cz, config.heightScaleUserData);
+            if (isfinite(scale) && scale > 0.0f) clump->height *= scale;
+        }
+        if (atHabitatEdge)
+        {
+            clump->height *= 0.66f + 0.24f * clump->phase + 0.10f * hash;
+            clump->radius *= 0.82f + 0.16f * clump->phase;
+        }
+        if (tieredMeadow)
+            clump->height = fmaxf(MAP_GRASS_SHORT_HEIGHT_HARD_MIN, fminf(clump->height, MAP_GRASS_TALL_HEIGHT_HARD_MAX));
         else
             clump->height = fmaxf(0.26f, fminf(clump->height, 0.82f));
         outPlacements[writeCount++] = *clump;
@@ -1007,6 +1026,49 @@ int MapFlora_GeneratePampasPlacements(
 }
 
 #include "maps/toolkit/map_props_wildflowers.inl"
+#include "maps/toolkit/map_props_grass_edit.inl"
+
+static MapMeadowStyle Flora_MeadowStyle(MapFloraStyle style)
+{
+    float lodDist = (style.lodDistance > 0.0f) ? style.lodDistance : 38.0f;
+    float midDist = (style.midLodDistance > 0.0f) ? style.midLodDistance : (lodDist * 0.68f);
+    float owWidthScale = (MapManager_GetWorldScaleXZ() > 1.5f) ? 1.08f : 1.0f;
+    return (MapMeadowStyle){
+        .rootColor = (style.grassRootColor.a > 0) ? style.grassRootColor : (Color){28, 48, 20, 255},
+        .tipColor = (style.grassTipColor.a > 0) ? style.grassTipColor : (Color){126, 178, 66, 255},
+        .bladesPerClump = (style.bladesPerClump > 0) ? style.bladesPerClump : 7,
+        .bladeSegments = (style.bladeSegments > 0) ? style.bladeSegments : 4,
+        .bladeWidthScale = ((style.bladeWidthScale > 0.0f) ? style.bladeWidthScale : 0.12f) * owWidthScale,
+        .chunkSize = 8.5f,
+        .lodDistance = lodDist,
+        .midLodDistance = midDist,
+        .drawDistance = (style.drawDistance > 0.0f) ? style.drawDistance : 120.0f,
+        .shadowDistance = (style.shadowDistance < 0.0f) ? 0.0f : ((style.shadowDistance > 0.0f) ? style.shadowDistance : 10.0f),
+        .texturePath = NULL,
+        .botanicalVariation = style.botanicalVariation,
+        .growthForm = (style.grassGrowthForm != MAP_MEADOW_GROWTH_AUTO)
+                          ? style.grassGrowthForm
+                          : MAP_MEADOW_GROWTH_GRASS,
+        .grassState = style.grassState,
+        .dryness = style.dryness,
+        .scorch = style.scorch,
+        .placementSeeds = style.grassPlacementSeeds,
+        .minBladeHeight = style.minBladeHeight,
+        .maxBladeHeight = style.maxBladeHeight,
+        .minBladeWidth = style.minBladeWidth,
+        .maxBladeWidth = style.maxBladeWidth,
+        .clumpHeightVariation = style.clumpHeightVariation,
+        .fullCurveDistance = style.fullCurveDistance,
+        .packedAtlas = style.packedAtlas,
+        .noFocalLod = style.noFocalLod,
+        .useGrassTiers = style.useGrassTiers,
+        .grassTiers = {
+            style.grassTiers[0],
+            style.grassTiers[1],
+            style.grassTiers[2],
+        },
+    };
+}
 
 MapFloraSystem MapProp_CreateFloraSystem(
     const MapMeadowPlacement *grassPlacements, int grassCount,
@@ -1018,49 +1080,17 @@ MapFloraSystem MapProp_CreateFloraSystem(
     flora.windDirection = (Vector2){0.95f, -0.31f};
     flora.windStrength = 0.088f;
 
-    // 1. Valley / Meadow Grass (8.5m fine chunks cull off-screen margins without starving batching)
+    // Valley / meadow grass uses fine chunks to cull margins without losing batching.
     if (grassPlacements && grassCount > 0)
     {
-        float lodDist = (style.lodDistance > 0.0f) ? style.lodDistance : 38.0f;
-        float midDist = (style.midLodDistance > 0.0f) ? style.midLodDistance : (lodDist * 0.68f);
-        float owWidthScale = (MapManager_GetWorldScaleXZ() > 1.5f) ? 1.08f : 1.0f;
-        flora.valleyMeadow = MapProp_CreateMeadow(grassPlacements, grassCount,
-                                                  (MapMeadowStyle){
-                                                      .rootColor = (style.grassRootColor.a > 0) ? style.grassRootColor : (Color){28, 48, 20, 255},
-                                                      .tipColor = (style.grassTipColor.a > 0) ? style.grassTipColor : (Color){126, 178, 66, 255},
-                                                      .bladesPerClump = (style.bladesPerClump > 0) ? style.bladesPerClump : 7,
-                                                      .bladeSegments = (style.bladeSegments > 0) ? style.bladeSegments : 4,
-                                                      .bladeWidthScale = ((style.bladeWidthScale > 0.0f) ? style.bladeWidthScale : 0.12f) * owWidthScale,
-                                                      .chunkSize = 8.5f,
-                                                      .lodDistance = lodDist,
-                                                      .midLodDistance = midDist,
-                                                      .drawDistance = (style.drawDistance > 0.0f) ? style.drawDistance : 120.0f,
-                                                      .shadowDistance = (style.shadowDistance < 0.0f) ? 0.0f : ((style.shadowDistance > 0.0f) ? style.shadowDistance : 10.0f),
-                                                      .texturePath = NULL,
-                                                      .botanicalVariation = style.botanicalVariation,
-                                                      .growthForm = (style.grassGrowthForm != MAP_MEADOW_GROWTH_AUTO)
-                                                                        ? style.grassGrowthForm
-                                                                        : MAP_MEADOW_GROWTH_GRASS,
-                                                      .grassState = style.grassState,
-                                                      .dryness = style.dryness,
-                                                      .scorch = style.scorch,
-                                                      .placementSeeds = style.grassPlacementSeeds,
-                                                      .minBladeHeight = style.minBladeHeight,
-                                                      .maxBladeHeight = style.maxBladeHeight,
-                                                      .minBladeWidth = style.minBladeWidth,
-                                                      .maxBladeWidth = style.maxBladeWidth,
-                                                      .clumpHeightVariation = style.clumpHeightVariation,
-                                                      .fullCurveDistance = style.fullCurveDistance,
-                                                      .packedAtlas = style.packedAtlas,
-                                                      .noFocalLod = style.noFocalLod,
-                                                      .useGrassTiers = style.useGrassTiers,
-                                                      .grassTiers = {
-                                                          style.grassTiers[0],
-                                                          style.grassTiers[1],
-                                                          style.grassTiers[2],
-                                                      },
-                                                  });
-        flora.valleyGrassCount = flora.valleyMeadow.ready ? grassCount : 0;
+        const MapMeadowStyle meadowStyle = Flora_MeadowStyle(style);
+        flora.valleyMeadow = MapProp_CreateMeadow(grassPlacements, grassCount, meadowStyle);
+        if (flora.valleyMeadow.ready)
+        {
+            flora.valleyGrassCount = grassCount;
+            if (style.editableGrass && MapManager_GetScaleMode() == MAP_SCALE_OPEN_WORLD)
+                flora.grassEdit = Flora_CreateGrassEdit(grassPlacements, grassCount, meadowStyle);
+        }
     }
 
     MapEcology *eco = style.groundEcology;
@@ -1491,6 +1521,7 @@ void MapProp_UnloadFloraSystem(MapFloraSystem *flora)
         MapProp_UnloadMeadow(&flora->valleyMeadow);
         flora->valleyGrassCount = 0;
     }
+    Flora_DestroyGrassEdit(flora->grassEdit);
     memset(flora, 0, sizeof(*flora));
 }
 

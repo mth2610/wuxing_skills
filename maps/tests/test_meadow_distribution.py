@@ -17,6 +17,12 @@ meadow_path = ROOT/'maps/toolkit/map_props_meadow.inl' if (ROOT/'maps/toolkit/ma
 s=meadow_path.read_text()
 a=s.index('void MapProp_BakeMeadowCoverage');b=s.index('static inline Vector3 Nature_EvalCubicBezier',a)
 production=s[a:b]
+flora=(ROOT/'maps/toolkit/map_props_flora.inl').read_text()
+for signature in ('float MapFlora_MeadowPatch(', 'float MapFlora_MeadowCover(', 'static MapGrassTier Flora_DefaultGrassTier('):
+ a=flora.index(signature)
+ production+='\n'+flora[a:flora.index('\n}',a)+2]
+b=header.index('} MapGrassTier;')+len('} MapGrassTier;')
+grass_tier=header[header.rindex('typedef enum',0,b):b]
 stub=r'''
 #include <assert.h>
 #include <limits.h>
@@ -75,9 +81,29 @@ int main(void) {
   if(i!=0 && i!=10) assert(packed[i].b==0);
  }
  printf("budgeted meadow: north=%d south=%d mean_z=%.2f deterministic and habitat-safe\n",north,south,sum/32);
+
+ int tiers[4]={0}, denseCores=0, sparseCores=0, sparseGaps=0;
+ for(int iz=0;iz<128;iz++) for(int ix=0;ix<128;ix++){
+  const float x=ix*0.5f,z=iz*0.5f;
+  const float sparse=MapFlora_MeadowCover(x,z,0.20f);
+  const float dense=MapFlora_MeadowCover(x,z,0.95f);
+  assert(MapFlora_MeadowCover(x,z,0.0f)==0.0f);
+  assert(0.0f<sparse && sparse<dense && dense<=1.0f);
+  sparseCores+=sparse>0.33f;
+  sparseGaps+=sparse<0.12f;
+  denseCores+=dense>0.90f;
+  const MapGrassTier interior=Flora_DefaultGrassTier(x,z,0.65f,1.0f,0.50f);
+  const MapGrassTier edge=Flora_DefaultGrassTier(x,z,0.65f,0.28f,0.50f);
+  assert(edge<=interior && edge!=MAP_GRASS_TIER_TALL);
+  tiers[interior]++;
+ }
+ assert(tiers[MAP_GRASS_TIER_SHORT]>900 && tiers[MAP_GRASS_TIER_MEDIUM]>6500 && tiers[MAP_GRASS_TIER_TALL]>1800);
+ assert(sparseCores>1800 && sparseGaps>2500 && denseCores>6500);
+ printf("meadow tiers: short=%d medium=%d tall=%d; sparse cores=%d gaps=%d dense cores=%d\n",
+        tiers[1],tiers[2],tiers[3],sparseCores,sparseGaps,denseCores);
 }
 '''
 with tempfile.TemporaryDirectory() as d:
- p=Path(d);(p/'test.c').write_text('\n'.join((stub,distribution,smooth,rng,production,main)))
+ p=Path(d);(p/'test.c').write_text('\n'.join((stub,distribution,grass_tier,smooth,rng,production,main)))
  subprocess.run(['cc','-std=c99','-Wall','-Wextra','-Werror',str(p/'test.c'),'-lm','-o',str(p/'test')],check=True)
  subprocess.run([str(p/'test')],check=True)

@@ -49,16 +49,20 @@ typedef struct {
     float            buildMinY, buildMaxY;
 } MapFoliageCell;
 
-typedef struct {
+typedef struct MapFoliageGrid {
     MapFoliageGridConfig cfg;
     MapFoliageCell       cells[MAP_FOLIAGE_GRID_MAX_CELLS];
     MapMeadowPlacement  *scratch;
     int                  scratchCap;
     bool                 initialized;
+    MapMeadowStyle       authoredGrassStyle;
+    float                grassEditDensity;
 } MapFoliageGrid;
 
 void MapFoliageGrid_Init(MapFoliageGrid *grid, const MapFoliageGridConfig *cfg);
 void MapFoliageGrid_Unload(MapFoliageGrid *grid);
+void MapFoliageGrid_GetGrassEdits(const MapFoliageGrid *grid, struct MapGrassEditSettings *out);
+bool MapFoliageGrid_ApplyGrassEdits(MapFoliageGrid *grid, const struct MapGrassEditSettings *settings);
 
 // Updates the sliding ring around `focus`, building at most `maxBuildsPerFrame`
 // new cells (<= 0 means unlimited, useful for initial warm-up).

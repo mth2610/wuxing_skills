@@ -490,30 +490,30 @@ typedef struct
 
 // 3-tier grass dimension defaults and guardrails (1 unit = 1 metre).
 // Short turf: low creeping lawn rosette with broader groundcover blades.
-#define MAP_GRASS_SHORT_MIN_HEIGHT_DEFAULT   0.09f
-#define MAP_GRASS_SHORT_MAX_HEIGHT_DEFAULT   0.23f
-#define MAP_GRASS_SHORT_MIN_WIDTH_DEFAULT    0.0115f
-#define MAP_GRASS_SHORT_MAX_WIDTH_DEFAULT    0.0170f
+#define MAP_GRASS_SHORT_MIN_HEIGHT_DEFAULT   0.08f
+#define MAP_GRASS_SHORT_MAX_HEIGHT_DEFAULT   0.24f
+#define MAP_GRASS_SHORT_MIN_WIDTH_DEFAULT    0.0095f
+#define MAP_GRASS_SHORT_MAX_WIDTH_DEFAULT    0.0165f
 #define MAP_GRASS_SHORT_HEIGHT_HARD_MIN      0.07f
 #define MAP_GRASS_SHORT_HEIGHT_HARD_MAX      0.30f
 #define MAP_GRASS_SHORT_WIDTH_HARD_MIN       0.0095f
 #define MAP_GRASS_SHORT_WIDTH_HARD_MAX       0.0200f
 
 // Medium meadow: classic slender upright-arching pastoral grass.
-#define MAP_GRASS_MEDIUM_MIN_HEIGHT_DEFAULT  0.24f
-#define MAP_GRASS_MEDIUM_MAX_HEIGHT_DEFAULT  0.52f
-#define MAP_GRASS_MEDIUM_MIN_WIDTH_DEFAULT   0.0130f
-#define MAP_GRASS_MEDIUM_MAX_WIDTH_DEFAULT   0.0195f
+#define MAP_GRASS_MEDIUM_MIN_HEIGHT_DEFAULT  0.23f
+#define MAP_GRASS_MEDIUM_MAX_HEIGHT_DEFAULT  0.58f
+#define MAP_GRASS_MEDIUM_MIN_WIDTH_DEFAULT   0.0115f
+#define MAP_GRASS_MEDIUM_MAX_WIDTH_DEFAULT   0.0200f
 #define MAP_GRASS_MEDIUM_HEIGHT_HARD_MIN     0.20f
 #define MAP_GRASS_MEDIUM_HEIGHT_HARD_MAX     0.62f
 #define MAP_GRASS_MEDIUM_WIDTH_HARD_MIN      0.0110f
 #define MAP_GRASS_MEDIUM_WIDTH_HARD_MAX      0.0220f
 
 // Tall wild / riparian tussock: sweeping fountain arches with golden seedheads.
-#define MAP_GRASS_TALL_MIN_HEIGHT_DEFAULT    0.54f
-#define MAP_GRASS_TALL_MAX_HEIGHT_DEFAULT    0.98f
-#define MAP_GRASS_TALL_MIN_WIDTH_DEFAULT     0.0155f
-#define MAP_GRASS_TALL_MAX_WIDTH_DEFAULT     0.0245f
+#define MAP_GRASS_TALL_MIN_HEIGHT_DEFAULT    0.51f
+#define MAP_GRASS_TALL_MAX_HEIGHT_DEFAULT    1.10f
+#define MAP_GRASS_TALL_MIN_WIDTH_DEFAULT     0.0135f
+#define MAP_GRASS_TALL_MAX_WIDTH_DEFAULT     0.0250f
 #define MAP_GRASS_TALL_HEIGHT_HARD_MIN       0.44f
 #define MAP_GRASS_TALL_HEIGHT_HARD_MAX       1.18f
 #define MAP_GRASS_TALL_WIDTH_HARD_MIN        0.0130f
@@ -1034,9 +1034,11 @@ typedef struct
     bool noFocalLod; // Forwarded to the valley meadow style (see MapMeadowStyle.noFocalLod).
     bool useGrassTiers; // Forwarded to the valley meadow style (enables Short/Medium/Tall grass tiers).
     MapGrassTierSpec grassTiers[3]; // [0]=SHORT, [1]=MEDIUM, [2]=TALL (zero fields fall back to tier defaults).
+    bool editableGrass; // Retain the authored meadow placements for the Open World dev panel.
 } MapFloraStyle;
 
-typedef struct
+struct MapFloraGrassEdit;
+typedef struct MapFloraSystem
 {
     MapMeadowSurface valleyMeadow;
     MapMeadowSurface reedMeadow;
@@ -1058,6 +1060,7 @@ typedef struct
     Vector2 windDirection;
     float windStrength;
     bool ready;
+    struct MapFloraGrassEdit *grassEdit;
 } MapFloraSystem;
 
 Color MapProp_GetFlowerSpeciesColor(int variant, bool accent);
@@ -1086,6 +1089,7 @@ typedef struct
     MapFoliageDensityFn moistureFn; // Optional short turf, uses densityUserData
     MapGrassTierFn grassTierFn; // Optional ecological 3-tier classifier (Short / Medium / Tall)
     void *grassTierUserData;
+    bool useGrassTiers; // Select an ecological tier when grassTierFn is absent.
 } MapFloraMeadowConfig;
 
 float MapFlora_MeadowPatch(float x, float z);
@@ -1237,6 +1241,17 @@ void MapProp_DrawFloraSystemWithSkipMask(MapFloraSystem *flora, unsigned int ski
 // Try the opaque valley meadow before terrain for draw-order profiling.
 void MapProp_DrawFloraShadowCasters(MapFloraSystem *flora);
 void MapProp_UnloadFloraSystem(MapFloraSystem *flora);
+
+struct MapGrassEditTier;
+struct MapGrassEditSettings;
+unsigned int MapProp_GetMeadowEditTierMask(const MapMeadowStyle *style);
+bool MapProp_GetMeadowEditLimits(const MapMeadowStyle *style, int tier, struct MapGrassEditTier *out);
+void MapProp_GetMeadowEditDefaults(const MapMeadowStyle *style, struct MapGrassEditSettings *out);
+bool MapProp_ResolveMeadowEdit(MapMeadowStyle *style, const struct MapGrassEditSettings *requested,
+                              struct MapGrassEditSettings *resolved);
+const MapMeadowStyle *MapProp_GetFloraGrassEditStyle(const MapFloraSystem *flora);
+void MapProp_GetFloraGrassEditSettings(const MapFloraSystem *flora, struct MapGrassEditSettings *out);
+bool MapProp_ApplyFloraGrassEdit(MapFloraSystem *flora, const struct MapGrassEditSettings *settings);
 
 // --- Debris System ------------------------------------------------------
 
@@ -2373,6 +2388,8 @@ void MapLighting_Init(MapLightingController *ctrl, const MapLightingPhase *phase
 void MapLighting_SetPhase(MapLightingController *ctrl, int phase, bool allowBlend, MapSkyDome *sky);
 void MapLighting_Update(MapLightingController *ctrl, float dt, MapSkyDome *sky);
 void MapLighting_Apply(const MapLightingController *ctrl, MapSkyDome *sky);
+/* Register a preview curve with one normalized clock time per authored phase. */
+void MapLighting_UseDevTime(MapLightingController *ctrl, MapSkyDome *sky, const float *phaseTimes);
 MapSurfaceLightingState MapLighting_GetSurfaceState(const MapLightingController *ctrl);
 void MapLighting_RestoreDefaults(void);
 

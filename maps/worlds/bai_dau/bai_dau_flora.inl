@@ -357,10 +357,17 @@ static float VillageCanopyInfluence(float x, float z)
     return Clamp(canopy, 0.0f, 1.0f);
 }
 
-// 3-tier ecological classifier for Bãi Dâu with smooth organic transition feathering:
-//   SHORT  (0.08-0.21 m): trampled road/path verges, swept courtyard margins, sunny dry glades & duel bank
-//   MEDIUM (0.24-0.52 m): pastoral open meadows, village clearings & mid-slopes (mediates short <-> tall)
-//   TALL   (0.54-0.96 m): moist riverbank/stream corridors, tree/bamboo drip rings, house eaves & fertile swales
+static MapGrassTier VillageBlendGrassTiers(float shortWeight, float tallWeight, float phase)
+{
+    // Blend neighbouring heights only along the stand boundary.
+    const float mix = (phase - 0.5f) * 0.18f;
+    if (shortWeight > 0.46f + mix) return MAP_GRASS_TIER_SHORT;
+    if (tallWeight > 0.45f - mix && shortWeight < 0.30f) return MAP_GRASS_TIER_TALL;
+    return MAP_GRASS_TIER_MEDIUM;
+}
+
+// Short grass collects along verges and courtyards, medium fills the open
+// meadow, and tall stands follow moist swales and shelter.
 static MapGrassTier VillageGrassTier(float x, float z, float moisture, float edgeFactor, void *userData)
 {
     (void)userData;
@@ -420,14 +427,7 @@ static MapGrassTier VillageGrassTier(float x, float z, float moisture, float edg
         tallWeight *= vergeBuffer;
     }
 
-    // Smooth dithered selection: pure cores stay homogeneous, borders feather naturally via Medium tufts
-    if (shortWeight > tallWeight) {
-        if (dice < shortWeight) return MAP_GRASS_TIER_SHORT;
-        return MAP_GRASS_TIER_MEDIUM;
-    }
-    if (tallWeight > 0.08f && dice < tallWeight)
-        return MAP_GRASS_TIER_TALL;
-    return MAP_GRASS_TIER_MEDIUM;
+    return VillageBlendGrassTiers(shortWeight, tallWeight, dice);
 }
 
 static MapGrassTier VillageShortTierOnly(float x, float z, float moisture, float edgeFactor, void *userData)
@@ -440,10 +440,6 @@ static void FillBaiDauGrassTiers(MapGrassTierSpec tiers[3])
 {
     // Tier 1: Cỏ lùn thấp — wide spreading sage-moss creeping turf hugging bare margins
     tiers[0] = (MapGrassTierSpec){
-        .minBladeHeight = 0.08f,
-        .maxBladeHeight = 0.21f,
-        .minBladeWidth = 0.0145f,
-        .maxBladeWidth = 0.0205f,
         .clumpHeightVariation = 0.72f,
         .collarScale = 1.50f,
         .leanScale = 1.55f,
@@ -455,10 +451,6 @@ static void FillBaiDauGrassTiers(MapGrassTierSpec tiers[3])
     };
     // Tier 2: Cỏ tầm trung — sunlit mature Vietnamese village meadow (#526E32 -> #829E45)
     tiers[1] = (MapGrassTierSpec){
-        .minBladeHeight = 0.24f,
-        .maxBladeHeight = 0.48f,
-        .minBladeWidth = 0.0155f,
-        .maxBladeWidth = 0.0225f,
         .clumpHeightVariation = 0.88f,
         .collarScale = 1.12f,
         .leanScale = 1.04f,
@@ -470,10 +462,6 @@ static void FillBaiDauGrassTiers(MapGrassTierSpec tiers[3])
     };
     // Tier 3: Cỏ tầm cao — localized wild/riparian tussocks with warm sunlit olive crests
     tiers[2] = (MapGrassTierSpec){
-        .minBladeHeight = 0.48f,
-        .maxBladeHeight = 0.88f,
-        .minBladeWidth = 0.0175f,
-        .maxBladeWidth = 0.0260f,
         .clumpHeightVariation = 0.96f,
         .collarScale = 0.88f,
         .leanScale = 1.06f,
@@ -720,6 +708,7 @@ static void CreateVillageFlora(void)
         .packedAtlas = true,
         .noFocalLod = true,
         .useGrassTiers = true,
+        .editableGrass = true,
         .lodDistance = 32.0f,
         .midLodDistance = 19.5f,
         .drawDistance = 76.0f,

@@ -257,7 +257,8 @@ static float MapWorld_ValleyGrassDensity(float x, float z, void *ctx)
     const float patch = MapMath_SmoothStep01(-0.35f, 0.45f, macroField);
     const float macro = (0.72f + 0.28f * patch) * (1.0f - outerHillBlend * 0.18f);
 
-    float density = macro * heightFade * slopeFade * shoreFade * rockFade * flowerSuppression * rockSuppression;
+    const float cover = vf->style.useGrassTiers ? MapFlora_MeadowCover(x, z, macro) : macro;
+    float density = cover * heightFade * slopeFade * shoreFade * rockFade * flowerSuppression * rockSuppression;
     if (w->scaleXZ > 1.5f) {
         const float fdx = x - w->floraWindowCenter.x;
         const float fdz = z - w->floraWindowCenter.z;
@@ -457,6 +458,7 @@ static void MapWorld_BuildValleyFlora(MapWorldRuntime *w, const MapTreePlacement
                 .densityFn = MapWorld_ValleyGrassDensity,
                 .densityUserData = &vc,
                 .ecology = &w->habitat,
+                .useGrassTiers = vf->style.useGrassTiers,
                 .flowerClusters = scaledClusters,
                 .flowerClusterCount = clusterCount,
                 .edgeTaperFn = MapWorld_ValleyEdgeTaper,
@@ -524,6 +526,7 @@ static void MapWorld_BuildValleyFlora(MapWorldRuntime *w, const MapTreePlacement
 
     MapFloraStyle style = vf->style;
     style.groundEcology = &w->habitat;
+    style.editableGrass = true;
     style.shadowDistance = large ? 20.0f : (style.shadowDistance > 0.0f ? style.shadowDistance : 24.0f);
     style.pampasPlacements = pampas;
     style.pampasCount = pampasCount;
@@ -580,6 +583,7 @@ static void MapWorld_ApplyBiomeAndLightingState(MapWorldRuntime *w)
         Environment_SetTimeOfDayPresets(cfg->todPresets, cfg->todTimes, cfg->todCount);
         Environment_SetTimeOfDay(cfg->defaultTod);
         Environment_SetTimeOfDaySpeed(0.0f);
+        MapManager_UseEnvironmentDevTime();
     }
     Environment_SetAmbientColor(cfg->ambientColor);
     if (cfg->hasGroundBounceTint)
@@ -692,6 +696,7 @@ void MapWorld_Init(MapWorldRuntime *w, const MapWorldConfig *cfg)
         if (cfg->mistVolumeCount > 0)
             MapWorld_SpawnMistVolumes(w);
         MapManager_SetZones(w->scaledZones, w->scaledZoneCount);
+        MapManager_SetGrassEditSource(&w->flora, NULL);
         s_activeMotionWorld = w;
         MapManager_SetMotionObstacleQuery(MapWorld_ActiveMotionObstacleQuery);
         return;
@@ -1009,6 +1014,7 @@ void MapWorld_Init(MapWorldRuntime *w, const MapWorldConfig *cfg)
         ic.shrubs.rockCount = w->rocks.count;
         ic.reeds.span = (Vector2){ic.reeds.span.x * w->scaleXZ, ic.reeds.span.y * w->scaleXZ};
         ic.style.groundEcology = &w->habitat;
+        ic.style.editableGrass = true;
         ic.style.shadowDistance = (w->scaleXZ > 1.5f) ? 18.0f : (ic.style.shadowDistance > 0.0f ? ic.style.shadowDistance : 22.0f);
 
         MapWorldShelterCtx shelterCtx = {w, &cfg->rockShelter};
@@ -1070,6 +1076,7 @@ void MapWorld_Init(MapWorldRuntime *w, const MapWorldConfig *cfg)
     }
     MapWorld_CaptureStaticShadows(w);
     MapManager_SetZones(w->scaledZones, w->scaledZoneCount);
+    MapManager_SetGrassEditSource(&w->flora, NULL);
     s_activeMotionWorld = w;
     MapManager_SetMotionObstacleQuery(MapWorld_ActiveMotionObstacleQuery);
 }
