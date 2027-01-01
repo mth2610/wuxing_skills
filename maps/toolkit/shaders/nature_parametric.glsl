@@ -176,6 +176,13 @@ void NatureApplyCanonicalLod(vec4 p0, inout vec4 p1, inout vec4 p2, inout vec4 p
     }
 }
 
+#ifdef NATURE_BLADE_POSITION_ONLY
+float NatureShadowHeightScale(int grassTier)
+{
+    return (grassTier == 1) ? 0.44 : ((grassTier == 3) ? 0.36 : 0.40);
+}
+#endif
+
 void NatureEvaluateBlade(out vec3 position, out vec3 normal,
                          out vec4 color, out vec2 windUV, out vec2 surfaceUV)
 {
@@ -185,12 +192,23 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     int columns = NatureBladeColumns();
     ivec2 baseCoord = ivec2((blade & 255) * columns, blade >> 8);
 #ifdef NATURE_BLADE_POSITION_ONLY
-    // A one-segment shadow triangle only needs P0 and P1 at the base.
-    // The tip lies exactly at P3 (zero side and arch), before wind and
-    // seismic deformation. Packed descriptors still need all four texels.
-    if (columns == 5 && vertexPosition.y == 1.0 && vertexPosition.x == 0.0) {
+    // A tip has zero ribbon offset and arch. Decode its endpoints and the
+    // packed atlas's height scale, then let the caller apply wind and seismic motion.
+    if (vertexPosition.y == 1.0 && vertexPosition.x == 0.0) {
         vec4 root = texelFetch(u_bladeParameters, baseCoord, 0);
-        position = texelFetch(u_bladeParameters, baseCoord + ivec2(3, 0), 0).xyz;
+        vec4 tip = texelFetch(u_bladeParameters, baseCoord + ivec2(3, 0), 0);
+        if (columns == 4) {
+            vec4 upper = texelFetch(u_bladeParameters, baseCoord + ivec2(1, 0), 0);
+            float quantum = texelFetch(u_bladeParameters, baseCoord + ivec2(2, 0), 0).z;
+            vec3 rootOffset = vec3(NatureUnpackOffsetPair(root.x), NatureUnpackOffsetPair(root.y).x);
+            vec3 tipOffset = vec3(NatureUnpackOffsetPair(upper.y).y, NatureUnpackOffsetPair(upper.z));
+            root.xyz = tip.xyz + rootOffset * quantum;
+            vec3 tipPosition = tip.xyz + tipOffset * quantum;
+            int grassTier = int((uint(max(tip.w, 0.0)) >> 16u) & 3u);
+            position = root.xyz + (tipPosition - root.xyz) * NatureShadowHeightScale(grassTier);
+        } else {
+            position = tip.xyz;
+        }
         s_cachedClumpTexel = vec4(root.xyz, 0.0);
         normal = vec3(0.0, 1.0, 0.0);
         color = vec4(1.0);
@@ -228,22 +246,27 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     vec4 p1 = texelFetch(u_bladeParameters, baseCoord + ivec2(1, 0), 0);
     bool needUpper = true;
 #ifdef NATURE_BLADE_POSITION_ONLY
-    needUpper = columns == 4 || vertexPosition.y != 0.0;
+    needUpper = vertexPosition.y != 0.0;
 #endif
-    vec4 p2 = needUpper ? texelFetch(u_bladeParameters, baseCoord + ivec2(2, 0), 0) : vec4(0.0);
+    vec4 p2 = (needUpper || columns == 4) ? texelFetch(u_bladeParameters, baseCoord + ivec2(2, 0), 0) : vec4(0.0);
     vec4 p3;
     if (columns == 4) {
         float quantum = p2.z;
         vec2 a = NatureUnpackOffsetPair(p0.x);
         vec2 b = NatureUnpackOffsetPair(p0.y);
         vec2 c = NatureUnpackOffsetPair(p0.z);
-        vec2 d = NatureUnpackOffsetPair(p1.x);
-        vec2 e = NatureUnpackOffsetPair(p1.y);
-        vec2 f = NatureUnpackOffsetPair(p1.z);
         p0.xyz = clump.xyz + vec3(a, b.x) * quantum;
-        p1.xyz = clump.xyz + vec3(b.y, c) * quantum;
-        p3 = vec4(clump.xyz + vec3(e.y, f) * quantum, p2.y);
-        p2 = vec4(clump.xyz + vec3(d, e.x) * quantum, p2.x);
+        vec3 control1 = clump.xyz + vec3(b.y, c) * quantum;
+        if (needUpper) {
+            vec2 d = NatureUnpackOffsetPair(p1.x);
+            vec2 e = NatureUnpackOffsetPair(p1.y);
+            vec2 f = NatureUnpackOffsetPair(p1.z);
+            p3 = vec4(clump.xyz + vec3(e.y, f) * quantum, p2.y);
+            p2 = vec4(clump.xyz + vec3(d, e.x) * quantum, p2.x);
+        } else {
+            p2 = p3 = vec4(0.0);
+        }
+        p1.xyz = control1;
     } else {
         p3 = needUpper ? texelFetch(u_bladeParameters, baseCoord + ivec2(3, 0), 0) : vec4(0.0);
     }
@@ -420,8 +443,7 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     // Grounded basal tuft shadow mass: taper slender upper tips (semi-translucent in real grass)
     // and compress vertical reach (~0.38x) so low-angle morning sun grounds tuft roots softly
     // without projecting long horizontal black barcode stripes across bare soil gaps.
-    float shadowHeightScale = (grassTier == 1) ? 0.44 : ((grassTier == 3) ? 0.36 : 0.40);
-    center = p0.xyz + (center - p0.xyz) * shadowHeightScale;
+    center = p0.xyz + (center - p0.xyz) * NatureShadowHeightScale(grassTier);
     float tipShadowTaper = 1.0 - smoothstep(0.28, 0.86, t);
     float tierShadowBase = (grassTier == 1) ? 0.0075 : ((grassTier == 3) ? 0.0110 : 0.0092);
     halfWidth = max(halfWidth * 0.86, tierShadowBase * max(profile, 0.30)) * tipShadowTaper;

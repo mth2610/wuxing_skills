@@ -659,25 +659,29 @@ static inline int Ground_GetActiveShadowQuality(void)
     return 0;
 }
 
+enum { GROUND_BIOME_FULL_SHIFT = 4 };
+
+static inline int Ground_BiomeVariantBits(float factor, int bit)
+{
+    if (factor == 1.0f)
+        return bit | (bit << GROUND_BIOME_FULL_SHIFT);
+    return factor > 0.005f ? bit : 0;
+}
+
 static inline int Ground_GetActiveBiomeMask(void)
 {
-    int mask = 0;
-    if (s_groundBiomeProfile.aridFactor > 0.005f)
-        mask |= 1;
-    if (s_groundBiomeProfile.volcanicFactor > 0.005f)
-        mask |= 2;
-    if (s_groundBiomeProfile.alpineFactor > 0.005f)
-        mask |= 4;
-    if (s_groundBiomeProfile.metallicFactor > 0.005f)
-        mask |= 8;
-    return mask;
+    return Ground_BiomeVariantBits(s_groundBiomeProfile.aridFactor, 1) |
+           Ground_BiomeVariantBits(s_groundBiomeProfile.volcanicFactor, 2) |
+           Ground_BiomeVariantBits(s_groundBiomeProfile.alpineFactor, 4) |
+           Ground_BiomeVariantBits(s_groundBiomeProfile.metallicFactor, 8);
 }
 
 static Shader Ground_GetOrLoadVariant(int biomeMask, int shadowQuality)
 {
     const int masked = biomeMask & 15;
+    const int full = (biomeMask >> GROUND_BIOME_FULL_SHIFT) & masked;
     const int sq = shadowQuality & 3;
-    const int key = (masked << 2) | sq;
+    const int key = ((masked | (full << GROUND_BIOME_FULL_SHIFT)) << 2) | sq;
     for (int i = 0; i < s_groundVariantCacheCount; i++)
     {
         if (s_groundVariantCache[i].key == key && s_groundVariantCache[i].shader.id != 0)
@@ -685,8 +689,9 @@ static Shader Ground_GetOrLoadVariant(int biomeMask, int shadowQuality)
     }
     char defines[160];
     snprintf(defines, sizeof(defines),
-             "#define GROUND_BIOME_MASK %d\n#define MAP_SHADOW_FILTER_QUALITY %d\n",
-             masked, sq);
+             "#define GROUND_BIOME_MASK %d\n#define GROUND_BIOME_FULL_MASK %d\n"
+             "#define MAP_SHADOW_FILTER_QUALITY %d\n",
+             masked, full, sq);
 #ifdef __ANDROID__
     Shader sh = ResourceManager_LoadShaderVariant("maps/toolkit/shaders/ground_splat.vs",
                                                   "maps/toolkit/shaders/ground_splat_mobile.fs",
@@ -696,6 +701,8 @@ static Shader Ground_GetOrLoadVariant(int biomeMask, int shadowQuality)
                                                   "maps/toolkit/shaders/ground_splat.fs",
                                                   defines);
 #endif
+    if (full && (!sh.id || sh.id == rlGetShaderIdDefault()))
+        sh = Ground_GetOrLoadVariant(masked, sq);
     if (sh.id != 0 && s_groundVariantCacheCount < GROUND_SHADER_CACHE_CAP)
     {
         s_groundVariantCache[s_groundVariantCacheCount++] = (GroundShaderVariantEntry){

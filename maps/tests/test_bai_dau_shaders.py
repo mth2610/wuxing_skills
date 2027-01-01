@@ -14,7 +14,7 @@ def expand(path):
                   path.read_text(), flags=re.MULTILINE)
 
 
-def link_pair(vertex, fragment, variants=("",)):
+def link_pair(vertex, fragment, variants=("",), defines=""):
     sources = {"vert": expand(SHADERS / (vertex + ".vs")),
                "frag": expand(SHADERS / (fragment + ".fs"))}
     with tempfile.TemporaryDirectory(prefix="bai-dau-link-") as scratch:
@@ -32,7 +32,7 @@ def link_pair(vertex, fragment, variants=("",)):
                 for stage, source in sources.items():
                     path = Path(scratch) / f"{variant or fragment}.{stage}"
                     assert source.startswith("#version 330\n")
-                    path.write_text(header + source.split("\n", 1)[1])
+                    path.write_text(header + defines + source.split("\n", 1)[1])
                     pair.append(str(path))
                 link = subprocess.run(["glslangValidator", "-l", *pair],
                                       capture_output=True, text=True)
@@ -65,7 +65,17 @@ def test_landscape_links():
         link_pair(vertex, fragment)
 
 
+def test_full_biome_links():
+    for bit in (1, 2, 4, 8):
+        defines = (f"#define GROUND_BIOME_MASK {bit}\n"
+                   f"#define GROUND_BIOME_FULL_MASK {bit}\n"
+                   "#define MAP_SHADOW_FILTER_QUALITY 3\n")
+        for fragment in ("ground_splat", "ground_splat_mobile"):
+            link_pair("ground_splat", fragment, defines=defines)
+
+
 if __name__ == "__main__":
     test_surface_links()
     test_landscape_links()
+    test_full_biome_links()
     print("Unified map_surface and landscape shaders passed desktop and GLES links")

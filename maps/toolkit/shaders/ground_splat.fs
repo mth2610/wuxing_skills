@@ -5,22 +5,33 @@
 #ifndef GROUND_BIOME_MASK
 #define GROUND_BIOME_MASK 15
 #endif
-#if (GROUND_BIOME_MASK & 1) != 0
+#ifndef GROUND_BIOME_FULL_MASK
+#define GROUND_BIOME_FULL_MASK 0
+#endif
+#if (GROUND_BIOME_FULL_MASK & 1) != 0
+#define U_ARID_BIOME 1.0
+#elif (GROUND_BIOME_MASK & 1) != 0
 #define U_ARID_BIOME u_aridBiomeFactor
 #else
 #define U_ARID_BIOME 0.0
 #endif
-#if (GROUND_BIOME_MASK & 2) != 0
+#if (GROUND_BIOME_FULL_MASK & 2) != 0
+#define U_VOLCANIC_BIOME 1.0
+#elif (GROUND_BIOME_MASK & 2) != 0
 #define U_VOLCANIC_BIOME u_volcanicBiomeFactor
 #else
 #define U_VOLCANIC_BIOME 0.0
 #endif
-#if (GROUND_BIOME_MASK & 4) != 0
+#if (GROUND_BIOME_FULL_MASK & 4) != 0
+#define U_ALPINE_BIOME 1.0
+#elif (GROUND_BIOME_MASK & 4) != 0
 #define U_ALPINE_BIOME u_alpineBiomeFactor
 #else
 #define U_ALPINE_BIOME 0.0
 #endif
-#if (GROUND_BIOME_MASK & 8) != 0
+#if (GROUND_BIOME_FULL_MASK & 8) != 0
+#define U_METALLIC_BIOME 1.0
+#elif (GROUND_BIOME_MASK & 8) != 0
 #define U_METALLIC_BIOME u_metallicBiomeFactor
 #else
 #define U_METALLIC_BIOME 0.0
@@ -426,7 +437,14 @@ void main()
             reliefShadow = clamp(1.0 + heightDelta * 0.28 * detailResolve * boundaryBlend, 0.85, 1.05);
         }
     }
-    wGrass = resolved.x; wDrySoil = resolved.y;
+#if (GROUND_BIOME_FULL_MASK & (1 | 2 | 8)) != 0
+    // TerrainLayerWeights gives fully barren ground zero turf weight.
+    // The relief resolve multiplies each candidate by its original layer weight.
+    wGrass = (nonLushBiome == 1.0) ? 0.0 : resolved.x;
+#else
+    wGrass = resolved.x;
+#endif
+    wDrySoil = resolved.y;
     wWetSoil = resolved.z; wPath = resolved.w;
 
     float soilWeight = clamp(wDrySoil + wWetSoil + wPath, 0.0, 1.0);

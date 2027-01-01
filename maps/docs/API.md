@@ -356,6 +356,7 @@ void MapProp_UnloadSkyDome(MapSkyDome *sky);
    - `MapProp_CreateTerrainWater`: Conformal water bodies conforming to arbitrary lake and river bed profiles with depth-dependent extinction, Fresnel reflection, broken edge foam, and dynamic wake ripple integration.
 
 7. **Terrain materials**
+   - `MapProp_PrepareGroundShader` selects a variant from the active biome factors and shadow quality in `map_props_ground.inl`. A factor of exactly `1.0` is a shader constant. Partial blends use uniforms.
    - `terrain_layers.glsl` partitions DEM surfaces into turf or snow, dry substrate, wet sediment and path. Rock occupies dry substrate. The wet fraction follows the shoreline and wet splat. Volcanic and mineral ground also expose the first texture as crust.
    - Desktop and mobile project a 3.6 m detail layer for mineral and alpine surfaces. The authored repeat remains a broad tint source. Three translated samples share weights across albedo, normals, roughness and height where present. Increasing UV follows positive world X and Z.
    - On desktop `MapProp_DrawGround` sets `u_groundDetail` from High or Ultra quality independently of the shadow filter. This controls detail normals, relief, debris and close grain. `terrain_surface.glsl` supplies the sediment, gravel and filtered texture detail shared with custom terrain. `terrain_relief.glsl` expects position and the lighting normal in the same coordinate space. Shadow bias uses the geometric surface.
@@ -1323,6 +1324,7 @@ Cloud noise uses a separate ResourceManager mipmapped trilinear/repeat variant. 
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2027-01-01 | Codex | Terrain biome variants | `map_props_ground.inl` | Ground-truth |
 | 2027-01-01 | Codex | Open World grass and time preview | `map_manager.c`, `map_props_grass_edit.inl`, `map_foliage_grid.c`, `map_props_lighting.inl` | Ground-truth |
 | 2027-01-01 | Codex | Three grass sizes and meadow placement | `map_props.h`, `map_props_meadow.inl`, `map_props_flora.inl` | Ground-truth |
 | 2027-01-01 | Codex | Meadow gust direction and flora update timing | `meadow_wave.glsl`, `meadow_bend.glsl`, `map_world.inl` | Ground-truth |
