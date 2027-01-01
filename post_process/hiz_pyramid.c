@@ -25,6 +25,10 @@ static bool s_allocFailed = false;
 static unsigned int s_compProg = 0;
 static int s_format;
 static int s_locSrcTex = -1, s_locPass = -1, s_locSrcSize = -1, s_locDstSize = -1;
+static Texture2D s_firstMinLevel;
+static unsigned int s_firstMinProg;
+static int s_firstMinSrcTex = -1;
+static bool s_firstMinAllocFailed;
 
 static int HiZ_CalcMips(int w, int h)
 {
@@ -84,8 +88,9 @@ static bool HiZ_EnsureTextures(int w, int h)
 #endif
 }
 
-static unsigned int HiZ_LoadCompute(const char *path)
+static unsigned int HiZ_LoadCompute(bool firstMinOnly)
 {
+    const char *path = "post_process/shaders/hiz_build.comp";
     char *code = LoadFileText(path);
     if (!code) {
         TraceLog(LOG_WARNING, "HiZ: compute shader missing: %s", path);
@@ -94,6 +99,15 @@ static unsigned int HiZ_LoadCompute(const char *path)
     // Storage image format declarations must match the actual mip views.
     if (s_format == RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16) {
         const char prefix[] = "#define HIZ_RGBA ";
+        char *flag = strstr(code, prefix);
+        if (!flag) {
+            UnloadFileText(code);
+            return 0;
+        }
+        flag[sizeof(prefix) - 1] = '1';
+    }
+    if (firstMinOnly) {
+        const char prefix[] = "#define HIZ_FIRST_MIN_ONLY ";
         char *flag = strstr(code, prefix);
         if (!flag) {
             UnloadFileText(code);
@@ -120,13 +134,16 @@ void HiZ_Init(int width, int height)
                    ? HIZ_PIXELFORMAT_R16G16F
                    : RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16;
     if (rlvkFormatSupportsStorageImage && !rlvkFormatSupportsStorageImage(s_format)) return;
-    s_compProg = HiZ_LoadCompute("post_process/shaders/hiz_build.comp");
+    s_compProg = HiZ_LoadCompute(false);
     if (s_compProg) {
         s_locSrcTex  = rlGetLocationUniform(s_compProg, "u_srcDepth");
         s_locPass    = rlGetLocationUniform(s_compProg, "u_pass");
         s_locSrcSize = rlGetLocationUniform(s_compProg, "u_srcSize");
         s_locDstSize = rlGetLocationUniform(s_compProg, "u_dstSize");
     }
+    s_firstMinProg = HiZ_LoadCompute(true);
+    if (s_firstMinProg)
+        s_firstMinSrcTex = rlGetLocationUniform(s_firstMinProg, "u_srcDepth");
 #endif
 }
 
@@ -137,19 +154,28 @@ void HiZ_Resize(int width, int height)
     HiZ_DestroyTextures();
     s_width = width;
     s_height = height;
-    s_allocFailed = false;
+    s_allocFailed = s_firstMinAllocFailed = false;
 }
 
 void HiZ_Shutdown(void)
 {
     HiZ_DestroyTextures();
+    if (s_firstMinLevel.id) {
+        rlUnloadTexture(s_firstMinLevel.id);
+        s_firstMinLevel = (Texture2D){0};
+    }
+    if (s_firstMinProg) {
+        rlUnloadShaderProgram(s_firstMinProg);
+        s_firstMinProg = 0;
+    }
+    s_firstMinSrcTex = -1;
     if (s_compProg) {
         rlUnloadShaderProgram(s_compProg);
         s_compProg = 0;
     }
     s_locSrcTex = s_locPass = s_locSrcSize = s_locDstSize = -1;
     s_width = s_height = s_mipCount = 0;
-    s_initialized = s_allocFailed = false;
+    s_initialized = s_allocFailed = s_firstMinAllocFailed = false;
 }
 
 void HiZ_InvalidateHistory(void)
@@ -215,6 +241,42 @@ bool HiZ_BuildMaxMips(Texture2D linearDepth, int maxMips)
 bool HiZ_Build(Texture2D linearDepth)
 {
     return HiZ_BuildMaxMips(linearDepth, 0);
+}
+
+Texture2D HiZ_BuildFirstMinLevel(Texture2D linearDepth)
+{
+#if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
+    if (!s_firstMinProg || s_firstMinSrcTex < 0 || s_firstMinAllocFailed || !linearDepth.id ||
+        linearDepth.width < 8 || linearDepth.height < 8 ||
+        !rlvkLoadTexture2DMips || !rlvkBindComputeStorageImage || !rlvkMemoryBarrierImage)
+        return (Texture2D){0};
+
+    int width = linearDepth.width / 2;
+    int height = linearDepth.height / 2;
+    if (s_firstMinLevel.width != width || s_firstMinLevel.height != height) {
+        unsigned int id = rlvkLoadTexture2DMips(width, height, s_format, 1);
+        if (!id) {
+            s_firstMinAllocFailed = true;
+            return (Texture2D){0};
+        }
+        if (s_firstMinLevel.id) rlUnloadTexture(s_firstMinLevel.id);
+        s_firstMinLevel = (Texture2D){.id = id, .width = width, .height = height,
+                                      .mipmaps = 1, .format = s_format};
+        SetTextureFilter(s_firstMinLevel, TEXTURE_FILTER_POINT);
+        SetTextureWrap(s_firstMinLevel, TEXTURE_WRAP_CLAMP);
+    }
+
+    rlEnableShader(s_firstMinProg);
+    rlSetUniformSampler(s_firstMinSrcTex, linearDepth.id);
+    rlvkBindComputeStorageImage(0, s_firstMinLevel.id, 0, false);
+    rlComputeShaderDispatch((unsigned int)((width + 7) / 8), (unsigned int)((height + 7) / 8), 1);
+    rlDisableShader();
+    rlvkMemoryBarrierImage(s_firstMinLevel.id, true);
+    return s_firstMinLevel;
+#else
+    (void)linearDepth;
+    return (Texture2D){0};
+#endif
 }
 
 bool HiZ_IsReady(void) { return s_currValid && s_pyramids[s_currIdx].id != 0; }

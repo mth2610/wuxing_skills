@@ -82,9 +82,11 @@ static uint64_t s_prePassFrame = 0;
 static bool s_velocityPopulated = false;
 static Shader s_prePassShader = {0};
 static Shader s_prePassSkinnedShader = {0};
-static Shader s_velClearShader = {0};
 static bool s_prePassShadersTried = false;
+#if !defined(GRAPHICS_API_VULKAN)
+static Shader s_velClearShader = {0};
 static bool s_velClearShaderTried = false;
+#endif
 static Matrix s_currViewProjNoJitter;
 static Matrix s_prevViewProjNoJitter;
 static bool s_hasCameraMatrices = false;
@@ -556,9 +558,13 @@ void SceneTargets_Unload(void)
   if (ShaderValid(cameraDepthCopyShader)) UnloadShader(cameraDepthCopyShader);
   if (ShaderValid(s_prePassShader)) UnloadShader(s_prePassShader);
   if (ShaderValid(s_prePassSkinnedShader)) UnloadShader(s_prePassSkinnedShader);
+  s_prePassShader = s_prePassSkinnedShader = (Shader){0};
+  s_prePassShadersTried = false;
+#if !defined(GRAPHICS_API_VULKAN)
   if (ShaderValid(s_velClearShader)) UnloadShader(s_velClearShader);
-  s_prePassShader = s_prePassSkinnedShader = s_velClearShader = (Shader){0};
-  s_prePassShadersTried = s_velClearShaderTried = false;
+  s_velClearShader = (Shader){0};
+  s_velClearShaderTried = false;
+#endif
   s_hasCameraMatrices = s_hasPrevCameraMatrices = false;
   cameraDepthCopyShader = (Shader){0};
   s_cameraDepthShaderTried = false;
@@ -796,21 +802,27 @@ bool SceneTargets_BeginVelocityPass(void)
   s_velocityPopulated = false;
   if (s_inScenePass || s_inPrePass || s_worldRefraction || !s_sceneFinished) return false;
   if (!SceneTargets_EnsureGBuffer(true)) return false;
+#if !defined(GRAPHICS_API_VULKAN)
   if (!s_velClearShaderTried) {
     s_velClearShaderTried = true;
     s_velClearShader = LoadShader("core/shaders/vel_clear.vs", "core/shaders/vel_clear.fs");
     if (!ShaderValid(s_velClearShader)) s_velClearShader = (Shader){0};
   }
   if (!ShaderValid(s_velClearShader)) return false;
+#endif
 
   rlDrawRenderBatchActive();
   rlEnableFramebuffer(s_velocityFbo);
   rlActiveDrawBuffers(2);
   rlViewport(0, 0, s_targetWidth, s_targetHeight);
-  // Preserve renderTex.depth (LOAD_OP_LOAD) and zero-clear MRT color targets via 1 fullscreen quad.
-  rlDisableDepthTest();
   rlDisableDepthMask();
   rlDisableColorBlend();
+#if defined(GRAPHICS_API_VULKAN)
+  // rlvk folds the color clear into the MRT load. The depth mask keeps scene depth intact.
+  rlClearColor(0, 0, 0, 0);
+  rlClearScreenBuffers();
+#else
+  rlDisableDepthTest();
   rlMatrixMode(RL_PROJECTION);
   rlPushMatrix();
   rlLoadIdentity();
@@ -826,10 +838,9 @@ bool SceneTargets_BeginVelocityPass(void)
   rlPopMatrix();
   rlMatrixMode(RL_MODELVIEW);
   rlPopMatrix();
+#endif
 
   rlEnableDepthTest();
-  rlDisableDepthMask();
-  rlDisableColorBlend();
   s_inPrePass = true;
   return true;
 }

@@ -153,8 +153,17 @@ void SSR_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
     if (!s_ready || !SSR_IsEnabled() || !sceneColorTex.id || !linearDepthTex.id)
         return;
 
-    Texture2D hizTex = HiZ_IsReady() ? HiZ_GetCurrentTexture() : linearDepthTex;
-    int hizMips = HiZ_IsReady() ? HiZ_GetMipCount() : 1;
+    Texture2D hizTex = HiZ_BuildFirstMinLevel(linearDepthTex);
+    int hizLevel = 0;
+    if (!hizTex.id) {
+        if (HiZ_BuildMaxMips(linearDepthTex, 2) && HiZ_GetMipCount() >= 2) {
+            hizTex = HiZ_GetCurrentTexture();
+            hizLevel = 1;
+        } else {
+            hizTex = linearDepthTex;
+            hizLevel = -1;
+        }
+    }
 
     Matrix view = MatrixLookAt(camera.position, camera.target, camera.up);
     double aspect = (s_height > 0) ? ((double)s_width / (double)s_height) : (16.0 / 9.0);
@@ -165,7 +174,7 @@ void SSR_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
     int outSize[2] = { s_width, s_height };
     int hasGbuf = (gbufferNormalTex.id != 0) ? 1 : 0;
     int maxSteps = (GfxQuality_Get() >= GFX_ULTRA) ? 28 : 20;
-    int paramsI[4] = { maxSteps, hizMips, hasGbuf, (int)(s_frameCounter & 1023u) };
+    int paramsI[4] = { maxSteps, hizLevel, hasGbuf, (int)(s_frameCounter & 1023u) };
 
     // Pass 1: Hi-Z VNDF Stochastic Raymarch -> s_hitTex (xy = hitUV, z = hitDist, w = confidence)
     rlEnableShader(s_traceComp);

@@ -17,8 +17,11 @@ void      HiZ_Shutdown(void);
 // Build current frame's min/max pyramid from linear view-Z depth (after Pre-Pass or SnapshotDepth).
 // Swaps current <-> previous ping-pong slots cleanly at build time.
 bool      HiZ_Build(Texture2D linearDepth);
-// Build at most maxMips levels (e.g. 4 for quarter-res SSR, saving 2 compute dispatches).
+// Build at most maxMips levels.
 bool      HiZ_BuildMaxMips(Texture2D linearDepth, int maxMips);
+// Builds mip 1's minimum depth in a standalone texture. An empty result
+// means the caller can fall back to a full pyramid or to the source depth.
+Texture2D HiZ_BuildFirstMinLevel(Texture2D linearDepth);
 void      HiZ_InvalidateHistory(void);
 
 bool      HiZ_IsReady(void);

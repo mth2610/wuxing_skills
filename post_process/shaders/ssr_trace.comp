@@ -16,7 +16,7 @@ uniform mat4  u_view;
 uniform mat4  u_proj;
 uniform mat4  u_invProj;
 uniform ivec2 u_outSize;
-uniform ivec4 u_paramsI; // x=maxSteps, y=hizMips, z=hasGbuf, w=frameIdx
+uniform ivec4 u_paramsI; // x=maxSteps, y=Hi-Z texture level (-1 if unavailable), z=hasGbuf, w=frameIdx
 
 float SSR_IGN(vec2 px, float frame) {
     vec2 p = px + vec2(5.588238, 5.588238) * mod(frame, 64.0);
@@ -134,7 +134,7 @@ void main() {
     }
 
     int maxSteps = clamp(u_paramsI.x, 12, 40);
-    int maxMip = max(u_paramsI.y - 1, 0);
+    int hizLevel = u_paramsI.y;
     float maxDist = clamp(z * 2.6, 18.0, 110.0);
     float minTravel = max(0.18, z * 0.014);
     float ign = SSR_IGN(vec2(coord), float(u_paramsI.w));
@@ -161,8 +161,8 @@ void main() {
 
         float rayZ = -curV.z;
         // Exact Hi-Z 2x2 tile early-reject: skip fine depth read when ray is strictly in front
-        if (maxMip >= 1) {
-            float hizMinZ = textureLod(u_hizTex, suv, 1.0).r;
+        if (hizLevel >= 0) {
+            float hizMinZ = textureLod(u_hizTex, suv, float(hizLevel)).r;
             if (hizMinZ > 0.05 && rayZ < hizMinZ - 0.02) {
                 prevTravel = travel;
                 continue;

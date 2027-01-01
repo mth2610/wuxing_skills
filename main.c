@@ -3409,10 +3409,6 @@ int main(int argc, char **argv) {
                                          (ssCamMoved ? ((slot & 1u) == 1u) : (slot == 1u)));
             s_ssInterleave++;
             if (runSsrThisFrame) {
-                // Disabled SSR never has valid history. Don't rebuild its depth
-                // pyramid on every frame while the trace itself is a no-op.
-                if (SSR_IsEnabled() && SSR_GetTexture().id)
-                    HiZ_BuildMaxMips(curLinearDepth, 4);
                 SSR_Render(curColor, curLinearDepth, gbufNrm, gbufVel, camera);
             } else {
                 SSR_KeepActiveFromHistory();

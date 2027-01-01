@@ -18,7 +18,7 @@ Documents the **Post-Processing** module (`post_process/post_fx.h` and `post_pro
 | `PostFX_SetMapProfile(profile)` / `PostFX_ClearMapProfile()` | `post_process/post_fx.h` | Activates or clears a map-scoped post-processing profile without mutating global `PostFXConfig`. Clearing the profile also invalidates temporal AA history. |
 | `TAA_NextFrame(camera, width, height)` | `post_process/taa.h` | Configures full-motion TAA (4-sample zero-mean RGSS 2×2 jitter, camera-cut detection, stationary fast-path, depth request) before scene rendering. |
 | `TAA_Resolve(currHdr)` | `post_process/taa.h` | Accumulates HDR color (exact-texel native sampling, pixel-own `ndc.z=0` camera reprojection, 5-tap Catmull-Rom motion fetch, subpixel-resample blur compensation, clip-distance anti-ghosting, depth-interval disocclusion, 3×3 YCoCg clip). Returns source when inactive/unready. |
-| `SceneTargets_BeginVelocityPass()` / `SceneTargets_EndVelocityPass()` | `post_process/scene_targets.h` | Draw against read-only scene depth. Write UV velocity to output 0 and flags (green = reactivity) to output 1. The separate geometry prepass keeps its normal, velocity and flags outputs at 0, 1 and 2. |
+| `SceneTargets_BeginVelocityPass()` / `SceneTargets_EndVelocityPass()` | `post_process/scene_targets.h` | Begin with zeroed color attachments and read-only scene depth. Write UV velocity to output 0 and flags (green = reactivity) to output 1. The separate geometry prepass keeps its normal, velocity and flags outputs at 0, 1 and 2. |
 | `SMAA_Init` / `SMAA_Resize` / `SMAA_Resolve` / `SMAA_Shutdown` | `post_process/smaa.h` | Analytical 3-pass SMAA 1x (color+luma local-contrast edge detection, exact Jimenez trapezoid area search with 90° corner preservation, directional neighborhood blending) with zero external LUTs and bit-exact interior texture preservation. |
 | `PostFX_SetSMAAEnabled(enabled)` / `PostFX_IsSMAAEnabled()` | `post_process/post_fx.h` | Toggles SMAA 1x morphological AA (env override `WUXING_SMAA=0|1`). |
 | `PostFX_RadialBurst(pos, str, dur)` | `post_process/post_fx.h` | Triggers a transient screen-space burst/shockwave centered at a 3D world position. |
@@ -31,6 +31,7 @@ Documents the **Post-Processing** module (`post_process/post_fx.h` and `post_pro
 | `SceneTargets_GetColorFormat()` | `post_process/scene_targets.h` | Active HDR/LDR pixel format (`R11G11B10F` on Vulkan by default for half-bandwidth HDR; `RGBA16F` when `WUXING_FORCE_RGBA16F=1` or probe active). |
 | `SceneTargets_GetPostBackgroundLuma()` / `GetBackgroundLumaSerial()` | `post_process/scene_targets.h` | Downsampled scene luminance target and monotonic capture serial used to throttle auto-exposure histogram updates. |
 | `HiZ_BuildMaxMips(linearDepth, maxMips)` | `post_process/hiz_pyramid.h` | Builds a bounded subset of Hi-Z mip levels (keeping full-pyramid `HiZ_Build()` intact). |
+| `HiZ_BuildFirstMinLevel(linearDepth)` | `post_process/hiz_pyramid.h` | Returns a borrowed half-size texture whose red channel matches the minimum depth in mip 1 of the full pyramid. Read it at mip 0. The standalone build does not rotate full-pyramid history. Returns an empty texture if unavailable. |
 | `SSR_HasValidHistory()` / `SSR_KeepActiveFromHistory()` | `post_process/ssr.h` | Queries warm temporal history and keeps SSR bound on staggered non-trace frames. |
 | `SSGI_HasValidHistory()` / `SSGI_KeepActiveFromHistory()` | `post_process/ssgi.h` | Queries warm temporal history and keeps SSGI bound on staggered non-trace frames. |
 | `ContactShadows_HasValidResult()` / `ContactShadows_KeepActiveFromHistory()` | `post_process/contact_shadows.h` | Queries warm result and keeps contact shadows bound on staggered non-trace frames. |
@@ -191,6 +192,7 @@ step. Both were observed in play.
 
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2027-01-01 | Codex | Standalone first minimum-depth level and motion target clear contract | hiz_pyramid.h, scene_targets.c | Ground-truth |
 | 2026-12-31 | Codex | Velocity pass attachment contract | scene_targets.h | Ground-truth |
 | 2026-12-24 | Codex | Map AO radius, native depth request and gamut compression | post_fx.h, post_fx.c, gtao.c, scene_targets.c, shaders/gtao.fs, shaders/post_process.fs | Ground-truth |
 | 2026-12-12 | Codex | Profile occlusion, depth resolution and HDR response | post_fx.c, gtao.c, gtao.h, exposure.fs, post_process.fs | Ground-truth |

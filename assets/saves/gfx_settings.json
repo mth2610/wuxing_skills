@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "preset": 5,
+  "preset": 4,
   "baseQuality": 4,
   "autoQuality": 0,
   "renderScale": 1.00,
@@ -11,10 +11,10 @@
   "gtaoEnabled": 1,
   "ssrEnabled": 1,
   "ssgiEnabled": 1,
-  "fogQuality": 1,
+  "fogQuality": 2,
   "volumetricClouds": 1,
   "aaMode": 2,
-  "tonemapMode": 2,
+  "tonemapMode": 0,
   "bloomEnabled": 1,
   "dofEnabled": 0,
   "motionBlurEnabled": 0

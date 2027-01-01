@@ -54,8 +54,21 @@ static bool alive[32], complete = true;
 #define BeginTextureMode(...)
 #define rlDrawRenderBatchActive()
 #define rlEnableColorBlend()
-#define rlEnableDepthMask()
 #define rlViewport(...)
+static bool depthWritable = true;
+static void rlEnableDepthMask(void) { depthWritable = true; }
+static void rlDisableDepthMask(void) { depthWritable = false; }
+#if defined(GRAPHICS_API_VULKAN)
+static bool velocityColorCleared;
+#define rlDisableColorBlend()
+#define rlEnableDepthTest()
+static void rlClearColor(int r, int g, int b, int a) { assert(!r && !g && !b && !a); }
+static void rlClearScreenBuffers(void) {
+    assert(bound && outputs[bound] == 2 && !depthWritable);
+    assert(attachments[bound][3] == renderTex.depth.id);
+    velocityColorCleared = true;
+}
+#endif
 static unsigned rlLoadTexture(void *p, int w, int h, int fmt, int levels) {
     assert(!p && w == s_targetWidth && h == s_targetHeight && fmt && levels == 1);
     textureCount++; alive[++nextTex] = true; return nextTex;
@@ -95,8 +108,16 @@ int main(void) {
         SceneTargets_Begin();
         assert(!SceneTargets_HasGBuffer() && !SceneTargets_GetGBufferVelocity().id);
         s_inScenePass = false;
+#if defined(GRAPHICS_API_VULKAN)
+        s_sceneFinished = true;
+        velocityColorCleared = false;
+        assert(SceneTargets_BeginVelocityPass());
+        assert(bound == s_velocityFbo && velocityColorCleared && !depthWritable);
+#else
         s_inPrePass = true;
+#endif
         SceneTargets_EndVelocityPass();
+        assert(depthWritable);
         assert(SceneTargets_GetGBufferFlags().id == flags);
         SceneTargets_Begin();
         assert(!SceneTargets_GetGBufferFlags().id && !SceneTargets_GetGBufferVelocity().id);
@@ -131,13 +152,14 @@ class VelocityTargets(unittest.TestCase):
         velocity = function("SceneTargets_BeginVelocityPass")
         self.assertIn("rlEnableFramebuffer(s_velocityFbo)", velocity)
         self.assertIn("rlActiveDrawBuffers(2)", velocity)
-        self.assertNotIn("rlClearScreenBuffers", velocity)
 
     def test_lifecycle(self):
         storage = SOURCE[SOURCE.index("static unsigned int s_gbufferFbo"):SOURCE.index("static void SceneTargets_DestroyGBuffer")]
         code = STUBS + storage + "".join(function("SceneTargets_" + name) for name in (
             "DestroyGBuffer", "EnsureGBuffer", "Begin", "EndPrePass", "EndVelocityPass",
-            "HasGBuffer", "GetGBufferVelocity", "GetGBufferFlags")) + CHECKS
+            "HasGBuffer", "GetGBufferVelocity", "GetGBufferFlags"))
+        code += "#if defined(GRAPHICS_API_VULKAN)\n" + function("SceneTargets_BeginVelocityPass") + "#endif\n"
+        code += CHECKS
         with tempfile.TemporaryDirectory() as tmp:
             for backend in ("GRAPHICS_API_OPENGL_33", "GRAPHICS_API_VULKAN"):
                 exe = Path(tmp) / "targets"

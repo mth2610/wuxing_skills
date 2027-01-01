@@ -5,25 +5,57 @@
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 uniform sampler2D u_srcDepth;
-uniform int u_pass; // 0: seed and reduce, 1: reduce twice, 2: single tail mip
-uniform ivec2 u_srcSize;
-uniform ivec2 u_dstSize;
 
 #define HIZ_RGBA 0
+#define HIZ_FIRST_MIN_ONLY 0
 #if HIZ_RGBA
 #define HIZ_FMT rgba16f
 #else
 #define HIZ_FMT rg16f
 #endif
 layout(set = 1, binding = 0, HIZ_FMT) uniform writeonly image2D u_dstMip;
-layout(set = 1, binding = 1, HIZ_FMT) uniform readonly  image2D u_srcMip;
-layout(set = 1, binding = 2, HIZ_FMT) uniform writeonly image2D u_nextMip;
 
 // Bounds are exclusive. A one-pixel axis stays one pixel, without duplicate loads.
 ivec2 tileEnd(ivec2 p, ivec2 srcSize, ivec2 dstSize) {
     return ivec2(p.x + 1 == dstSize.x ? srcSize.x : (p.x + 1) * 2,
                  p.y + 1 == dstSize.y ? srcSize.y : (p.y + 1) * 2);
 }
+
+float sourceDepth(ivec2 p) {
+    float z = texelFetch(u_srcDepth, p, 0).r;
+    if (isnan(z) || isinf(z) || z <= 0.0) z = 1000.0;
+    return clamp(z, 0.01, 65000.0);
+}
+
+#if HIZ_FIRST_MIN_ONLY
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dstSize = imageSize(u_dstMip);
+    if (any(greaterThanEqual(p, dstSize))) return;
+
+    ivec2 srcSize = textureSize(u_srcDepth, 0);
+    ivec2 begin = p * 2;
+    // The usual 2x2 tile needs four reads. Odd dimensions fold any extra
+    // row or column into the last tile, matching mip 1 of the full pyramid.
+    float closest = min(min(sourceDepth(begin), sourceDepth(begin + ivec2(1, 0))),
+                        min(sourceDepth(begin + ivec2(0, 1)), sourceDepth(begin + ivec2(1, 1))));
+    ivec2 end = tileEnd(p, srcSize, dstSize);
+    if (begin.x + 2 < end.x) {
+        closest = min(closest, sourceDepth(begin + ivec2(2, 0)));
+        closest = min(closest, sourceDepth(begin + ivec2(2, 1)));
+    }
+    if (begin.y + 2 < end.y) {
+        for (int x = begin.x; x < end.x; ++x)
+            closest = min(closest, sourceDepth(ivec2(x, begin.y + 2)));
+    }
+    imageStore(u_dstMip, p, vec4(closest, 0.0, 0.0, 0.0));
+}
+#else
+uniform int u_pass; // 0: seed and reduce, 1: reduce twice, 2: single tail mip
+uniform ivec2 u_srcSize;
+uniform ivec2 u_dstSize;
+layout(set = 1, binding = 1, HIZ_FMT) uniform readonly  image2D u_srcMip;
+layout(set = 1, binding = 2, HIZ_FMT) uniform writeonly image2D u_nextMip;
 
 vec2 combineDepth(vec2 a, vec2 b) {
     return vec2(min(a.x, b.x), max(a.y, b.y));
@@ -32,9 +64,7 @@ vec2 combineDepth(vec2 a, vec2 b) {
 vec2 writeMip(ivec2 p) {
     vec2 range = vec2(65504.0, 0.0);
     if (u_pass == 0) {
-        float z = texelFetch(u_srcDepth, p, 0).r;
-        if (isnan(z) || isinf(z) || z <= 0.0) z = 1000.0;
-        range = vec2(clamp(z, 0.01, 65000.0));
+        range = vec2(sourceDepth(p));
     } else {
         ivec2 end = tileEnd(p, u_srcSize, u_dstSize);
         for (int y = p.y * 2; y < end.y; ++y)
@@ -62,3 +92,4 @@ void main() {
     // separate reduction of the half-float image without re-reading it.
     imageStore(u_nextMip, p, vec4(range, 0.0, 0.0));
 }
+#endif
