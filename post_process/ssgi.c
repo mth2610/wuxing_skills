@@ -21,18 +21,55 @@ static unsigned int s_traceComp = 0;
 static unsigned int s_denoiseComp = 0;
 static unsigned int s_frameCounter = 0;
 static bool s_ready = false;
+static int s_fullWidth, s_fullHeight;
+static bool s_allocFailed;
 static bool s_activeThisFrame = false;
 static bool s_historyValid = false;
 static int  s_userOverride = -1; // -1 = tier default (>= ULTRA), 0 = OFF, 1 = ON
 
 void SSGI_SetEnabled(bool enabled) {
     int next = enabled ? 1 : 0;
-    if (s_userOverride != next) s_historyValid = false;
+    if (s_userOverride != next) {
+        s_activeThisFrame = s_historyValid = s_allocFailed = false;
+    }
     s_userOverride = next;
 }
 bool SSGI_IsEnabled(void) {
     return (s_userOverride >= 0) ? (s_userOverride != 0) : (GfxQuality_Get() >= GFX_ULTRA);
 }
+
+#if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
+static Camera3D s_lastRenderCamera;
+
+// Velocity is optional and may be zero on static world geometry. Attenuate
+// untracked history by actual camera motion since this pass last rendered,
+// including skipped frames. Leave still-camera convergence unchanged.
+static float HistoryMotion(Camera3D camera)
+{
+    Vector3 oldDir = Vector3Normalize(Vector3Subtract(s_lastRenderCamera.target, s_lastRenderCamera.position));
+    Vector3 newDir = Vector3Normalize(Vector3Subtract(camera.target, camera.position));
+    float turn = Vector3LengthSqr(Vector3Subtract(newDir, oldDir));
+    float roll = Vector3LengthSqr(Vector3Subtract(camera.up, s_lastRenderCamera.up));
+    float move = Vector3LengthSqr(Vector3Subtract(camera.position, s_lastRenderCamera.position));
+    float zoom = camera.fovy - s_lastRenderCamera.fovy;
+    float metric = (turn + roll) * 1600.0f + move * 6.25f + zoom * zoom * 0.25f;
+    return metric < 1.0f ? metric : 1.0f;
+}
+
+static int s_locCol = -1;
+static int s_locDep = -1;
+static int s_locGbuf = -1;
+static int s_locView = -1;
+static int s_locProj = -1;
+static int s_locInvP = -1;
+static int s_locOut = -1;
+static int s_locPI = -1;
+static int s_locRaw = -1;
+static int s_locDep2 = -1;
+static int s_locHist = -1;
+static int s_locVel = -1;
+static int s_locOut2 = -1;
+static int s_locMeta = -1;
 
 static unsigned int SSGI_LoadCompute(const char *path)
 {
@@ -43,6 +80,7 @@ static unsigned int SSGI_LoadCompute(const char *path)
     if (!cs) return 0;
     return rlLoadShaderProgramCompute(cs);
 }
+#endif
 
 static void SSGI_ReleaseTargets(void)
 {
@@ -50,7 +88,7 @@ static void SSGI_ReleaseTargets(void)
     if (s_denoiseTex[0].id) { rlUnloadTexture(s_denoiseTex[0].id); s_denoiseTex[0] = (Texture2D){0}; }
     if (s_denoiseTex[1].id) { rlUnloadTexture(s_denoiseTex[1].id); s_denoiseTex[1] = (Texture2D){0}; }
     s_width = s_height = 0;
-    s_historyValid = false;
+    s_activeThisFrame = s_historyValid = false;
 }
 
 static bool SSGI_AllocTargets(int fullW, int fullH)
@@ -111,12 +149,24 @@ void SSGI_Init(int width, int height)
         SSGI_Shutdown();
         return;
     }
-    if (!SSGI_AllocTargets(width, height)) {
-        SSGI_Shutdown();
-        return;
-    }
+    // Locations are program-specific and refreshed on every successful init.
+    s_locCol = rlGetLocationUniform(s_traceComp, "u_sceneColorTex");
+    s_locDep = rlGetLocationUniform(s_traceComp, "u_linearDepthTex");
+    s_locGbuf = rlGetLocationUniform(s_traceComp, "u_gbufNormalTex");
+    s_locView = rlGetLocationUniform(s_traceComp, "u_view");
+    s_locProj = rlGetLocationUniform(s_traceComp, "u_proj");
+    s_locInvP = rlGetLocationUniform(s_traceComp, "u_invProj");
+    s_locOut = rlGetLocationUniform(s_traceComp, "u_outSize");
+    s_locPI = rlGetLocationUniform(s_traceComp, "u_paramsI");
+    s_locRaw = rlGetLocationUniform(s_denoiseComp, "u_rawGiTex");
+    s_locDep2 = rlGetLocationUniform(s_denoiseComp, "u_linearDepthTex");
+    s_locHist = rlGetLocationUniform(s_denoiseComp, "u_historyTex");
+    s_locVel = rlGetLocationUniform(s_denoiseComp, "u_velocityTex");
+    s_locOut2 = rlGetLocationUniform(s_denoiseComp, "u_outSize");
+    s_locMeta = rlGetLocationUniform(s_denoiseComp, "u_meta");
+
     s_ready = true;
-    TraceLog(LOG_INFO, "SSGI: half-res 1-bounce GI ready (%dx%d RGBA16F, GFX_ULTRA)", s_width, s_height);
+    SSGI_Resize(width, height);
 #else
     (void)width; (void)height;
 #endif
@@ -124,23 +174,31 @@ void SSGI_Init(int width, int height)
 
 void SSGI_Resize(int width, int height)
 {
-    if (!s_ready) return;
+    if (!s_ready || width < 8 || height < 8) return;
+    if (width == s_fullWidth && height == s_fullHeight) return;
+    s_fullWidth = width;
+    s_fullHeight = height;
+    s_activeThisFrame = s_historyValid = s_allocFailed = false;
     int w = width / 4, h = height / 4;
     if (w < 8) w = 8;
     if (h < 8) h = 8;
-    if (w == s_width && h == s_height) return;
-    s_ready = SSGI_AllocTargets(width, height);
+    if (!SSGI_IsEnabled()) {
+        SSGI_ReleaseTargets();
+        return;
+    }
+    if (w != s_width || h != s_height) s_allocFailed = !SSGI_AllocTargets(width, height);
 }
 
-void SSGI_InvalidateHistory(void) { s_historyValid = false; }
+void SSGI_InvalidateHistory(void) { s_historyValid = s_activeThisFrame = false; }
 
 void SSGI_Shutdown(void)
 {
     SSGI_ReleaseTargets();
     if (s_traceComp)   { rlUnloadShaderProgram(s_traceComp);   s_traceComp = 0; }
     if (s_denoiseComp) { rlUnloadShaderProgram(s_denoiseComp); s_denoiseComp = 0; }
-    s_ready = false;
-    s_activeThisFrame = false;
+    s_ready = s_allocFailed = false;
+    s_fullWidth = s_fullHeight = 0;
+    s_frameCounter = 0;
 }
 
 void SSGI_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
@@ -149,11 +207,18 @@ void SSGI_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
 {
     s_activeThisFrame = false;
 #if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
-    if (!s_ready || !SSGI_IsEnabled() || !sceneColorTex.id || !linearDepthTex.id)
+    if (!s_ready || !SSGI_IsEnabled() || !linearDepthTex.id || linearDepthTex.width < 1 ||
+        linearDepthTex.height < 1 || camera.projection != CAMERA_PERSPECTIVE ||
+        !(camera.fovy > 0.0f && camera.fovy < 180.0f) || !sceneColorTex.id) {
+        s_historyValid = false;
         return;
+    }
+    if (!s_width && !s_allocFailed && s_fullWidth && s_fullHeight)
+        s_allocFailed = !SSGI_AllocTargets(s_fullWidth, s_fullHeight);
+    if (!s_width) return;
 
     Matrix view = MatrixLookAt(camera.position, camera.target, camera.up);
-    double aspect = (s_height > 0) ? ((double)s_width / (double)s_height) : (16.0 / 9.0);
+    double aspect = (double)s_fullWidth / (double)s_fullHeight;
     Matrix proj = MatrixPerspective((double)camera.fovy * DEG2RAD, aspect,
                                     (double)SceneTargets_GetNearPlane(), (double)SceneTargets_GetFarPlane());
     Matrix invProj = MatrixInvert(proj);
@@ -165,22 +230,14 @@ void SSGI_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
 
     // Pass 1: Cosine-hemisphere 1-bounce screen-space trace
     rlEnableShader(s_traceComp);
-    int locCol  = rlGetLocationUniform(s_traceComp, "u_sceneColorTex");
-    int locDep  = rlGetLocationUniform(s_traceComp, "u_linearDepthTex");
-    int locGbuf = rlGetLocationUniform(s_traceComp, "u_gbufNormalTex");
-    int locView = rlGetLocationUniform(s_traceComp, "u_view");
-    int locProj = rlGetLocationUniform(s_traceComp, "u_proj");
-    int locInvP = rlGetLocationUniform(s_traceComp, "u_invProj");
-    int locOut  = rlGetLocationUniform(s_traceComp, "u_outSize");
-    int locPI   = rlGetLocationUniform(s_traceComp, "u_paramsI");
-    if (locCol  >= 0) rlSetUniformSampler(locCol,  sceneColorTex.id);
-    if (locDep  >= 0) rlSetUniformSampler(locDep,  linearDepthTex.id);
-    if (locGbuf >= 0) rlSetUniformSampler(locGbuf, hasGbuf ? gbufferNormalTex.id : linearDepthTex.id);
-    if (locView >= 0) rlSetUniformMatrix(locView, view);
-    if (locProj >= 0) rlSetUniformMatrix(locProj, proj);
-    if (locInvP >= 0) rlSetUniformMatrix(locInvP, invProj);
-    if (locOut  >= 0) rlSetUniform(locOut, outSize, RL_SHADER_UNIFORM_IVEC2, 1);
-    if (locPI   >= 0) rlSetUniform(locPI,  paramsI, RL_SHADER_UNIFORM_IVEC4, 1);
+    if (s_locCol  >= 0) rlSetUniformSampler(s_locCol,  sceneColorTex.id);
+    if (s_locDep  >= 0) rlSetUniformSampler(s_locDep,  linearDepthTex.id);
+    if (s_locGbuf >= 0) rlSetUniformSampler(s_locGbuf, hasGbuf ? gbufferNormalTex.id : linearDepthTex.id);
+    if (s_locView >= 0) rlSetUniformMatrix(s_locView, view);
+    if (s_locProj >= 0) rlSetUniformMatrix(s_locProj, proj);
+    if (s_locInvP >= 0) rlSetUniformMatrix(s_locInvP, invProj);
+    if (s_locOut  >= 0) rlSetUniform(s_locOut, outSize, RL_SHADER_UNIFORM_IVEC2, 1);
+    if (s_locPI   >= 0) rlSetUniform(s_locPI,  paramsI, RL_SHADER_UNIFORM_IVEC4, 1);
     rlvkBindComputeStorageImage(0, s_rawTex.id, 0, false);
     rlComputeShaderDispatch((unsigned int)((s_width + 7) / 8),
                             (unsigned int)((s_height + 7) / 8), 1);
@@ -190,22 +247,17 @@ void SSGI_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
     // Pass 2: Edge-preserving bilateral denoise + temporal accumulation
     int readIdx = s_histIdx;
     int writeIdx = 1 - s_histIdx;
-    int hasVel = (velocityTex.id != 0) ? 1 : 0;
-    float meta[4] = { s_historyValid ? 0.88f : 0.0f, (float)hasVel, 0.0f, 0.0f };
+    int hasVel = (velocityTex.id != 0 && s_locVel >= 0) ? 1 : 0;
+    float cameraMotion = s_historyValid ? HistoryMotion(camera) : 0.0f;
+    float meta[4] = { s_historyValid ? 0.88f : 0.0f, (float)hasVel, cameraMotion, 0.0f };
 
     rlEnableShader(s_denoiseComp);
-    int locRaw  = rlGetLocationUniform(s_denoiseComp, "u_rawGiTex");
-    int locDep2 = rlGetLocationUniform(s_denoiseComp, "u_linearDepthTex");
-    int locHist = rlGetLocationUniform(s_denoiseComp, "u_historyTex");
-    int locVel  = rlGetLocationUniform(s_denoiseComp, "u_velocityTex");
-    int locOut2 = rlGetLocationUniform(s_denoiseComp, "u_outSize");
-    int locMeta = rlGetLocationUniform(s_denoiseComp, "u_meta");
-    if (locRaw  >= 0) rlSetUniformSampler(locRaw,  s_rawTex.id);
-    if (locDep2 >= 0) rlSetUniformSampler(locDep2, linearDepthTex.id);
-    if (locHist >= 0) rlSetUniformSampler(locHist, s_denoiseTex[readIdx].id);
-    if (locVel  >= 0) rlSetUniformSampler(locVel,  hasVel ? velocityTex.id : linearDepthTex.id);
-    if (locOut2 >= 0) rlSetUniform(locOut2, outSize, RL_SHADER_UNIFORM_IVEC2, 1);
-    if (locMeta >= 0) rlSetUniform(locMeta, meta,    RL_SHADER_UNIFORM_VEC4, 1);
+    if (s_locRaw  >= 0) rlSetUniformSampler(s_locRaw,  s_rawTex.id);
+    if (s_locDep2 >= 0) rlSetUniformSampler(s_locDep2, linearDepthTex.id);
+    if (s_locHist >= 0) rlSetUniformSampler(s_locHist, s_historyValid ? s_denoiseTex[readIdx].id : s_rawTex.id);
+    if (s_locVel  >= 0) rlSetUniformSampler(s_locVel,  hasVel ? velocityTex.id : linearDepthTex.id);
+    if (s_locOut2 >= 0) rlSetUniform(s_locOut2, outSize, RL_SHADER_UNIFORM_IVEC2, 1);
+    if (s_locMeta >= 0) rlSetUniform(s_locMeta, meta,    RL_SHADER_UNIFORM_VEC4, 1);
     rlvkBindComputeStorageImage(0, s_denoiseTex[writeIdx].id, 0, false);
     rlComputeShaderDispatch((unsigned int)((s_width + 7) / 8),
                             (unsigned int)((s_height + 7) / 8), 1);
@@ -213,6 +265,7 @@ void SSGI_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
     rlvkMemoryBarrierImage(s_denoiseTex[writeIdx].id, true);
 
     s_histIdx = writeIdx;
+    s_lastRenderCamera = camera;
     s_historyValid = true;
     s_frameCounter++;
     s_activeThisFrame = true;
@@ -222,6 +275,6 @@ void SSGI_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
 }
 
 Texture2D SSGI_GetTexture(void) { return s_denoiseTex[s_histIdx]; }
-bool      SSGI_IsActive(void)   { return s_ready && s_activeThisFrame; }
+bool      SSGI_IsActive(void)   { return s_ready && s_activeThisFrame && SSGI_IsEnabled(); }
 bool      SSGI_HasValidHistory(void) { return s_ready && s_historyValid && SSGI_IsEnabled(); }
 void      SSGI_KeepActiveFromHistory(void) { s_activeThisFrame = s_ready && s_historyValid && SSGI_IsEnabled(); }

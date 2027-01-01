@@ -10,8 +10,11 @@
 #include "raymath.h"
 #include "rlgl.h"
 #include <stddef.h>
+#include <stdint.h>
 
 static unsigned int s_cachedShaderId = 0;
+static uintptr_t s_cachedLocsKey = 0;
+static int s_cachedModelLocation = -1;
 static int s_locCloudWorldFromShader = -1;
 static int s_locLightDir = -1;
 static int s_locLightColor = -1;
@@ -37,8 +40,14 @@ Shader PropLit_GetShader(void)
   // default uniform/attribute names, and "matModel" is confirmed NOT among
   // them. Track by shader.id so hot-reloads or shader recreations re-bind
   // all attribute, sampler, and cached uniform locations cleanly.
-  if (shader.id != 0 && shader.locs != NULL &&
-      (s_cachedShaderId != shader.id || shader.locs[SHADER_LOC_MATRIX_MODEL] < 0))
+  if (!shader.id || !shader.locs || shader.id == rlGetShaderIdDefault())
+  {
+    s_cachedShaderId = 0;
+    return (Shader){0};
+  }
+  // An optimized-out matModel (-1) is a valid lookup result.
+  if (s_cachedShaderId != shader.id || s_cachedLocsKey != (uintptr_t)shader.locs ||
+      shader.locs[SHADER_LOC_MATRIX_MODEL] != s_cachedModelLocation)
   {
     shader.locs[SHADER_LOC_VERTEX_POSITION] =
         GetShaderLocationAttrib(shader, "vertexPosition");
@@ -76,6 +85,8 @@ Shader PropLit_GetShader(void)
     VFXLight_RegisterShader(shader);
 
     s_cachedShaderId = shader.id;
+    s_cachedLocsKey = (uintptr_t)shader.locs;
+    s_cachedModelLocation = shader.locs[SHADER_LOC_MATRIX_MODEL];
   }
   return shader;
 }
@@ -84,7 +95,9 @@ Material PropLit_MakeMaterial(Texture2D diffuse, Texture2D normal,
                               Texture2D roughness)
 {
   Material mat = LoadMaterialDefault();
-  mat.shader = PropLit_GetShader();
+  if (!mat.maps) return mat;
+  const Shader custom = PropLit_GetShader();
+  if (custom.id) mat.shader = custom;
 
   if (diffuse.id != 0)
     mat.maps[MATERIAL_MAP_DIFFUSE].texture = diffuse;

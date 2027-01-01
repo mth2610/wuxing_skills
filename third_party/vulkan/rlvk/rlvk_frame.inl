@@ -16,7 +16,6 @@ static int s_dbgSet0Batch = -1;
 static int s_expNoSet0Cache = -1;
 static int s_expSparseSet = -1;
 static int s_expDefaultSampler = -1;
-static int s_expBarrierBefore = -1;
 static int s_expFullTex = -1;
 static int s_expDoublePush = -1;
 static int s_expRebindPipe = -1;
@@ -24,18 +23,20 @@ static int s_expRebindPipe = -1;
 // Fast 64-bit hash (FNV-1a 64-bit) over 8-byte aligned blocks for descriptor cache keys
 static inline u64 rlvkHash64Aligned8(const void *data, size_t byteCount)
 {
-    const u64 *words = (const u64 *)data;
+    const unsigned char *bytes = (const unsigned char *)data;
     size_t count = byteCount >> 3;
     u64 hash = 14695981039346656037ull;
     for (size_t i = 0; i < count; i++)
     {
-        hash ^= words[i];
+        u64 word;
+        memcpy(&word, bytes + i * sizeof(word), sizeof(word));
+        hash ^= word;
         hash *= 1099511628211ull;
     }
-    return hash;
+    return hash ^ (hash >> 32) ^ (hash >> 17);
 }
 
-// Initialize the Vulkan instance (surface extensions + validation message filter)
+// Initialize the Vulkan instance with the available platform surface extensions.
 static bool rlvkInitInstance(void)
 {
 #if defined(__APPLE__)
@@ -45,7 +46,7 @@ static bool rlvkInitInstance(void)
     setenv("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "0", 0);
 #endif
     // Surface extensions so the platform layer can create a VkSurfaceKHR (via glfwCreateWindowSurface).
-    const char *instanceExtensions[4];
+    const char *instanceExtensions[6];
     u32 instanceExtensionCount = 0;
     instanceExtensions[instanceExtensionCount++] = VK_KHR_SURFACE_EXTENSION_NAME;
 #if defined(_WIN32)
@@ -54,17 +55,17 @@ static bool rlvkInitInstance(void)
     instanceExtensions[instanceExtensionCount++] = "VK_KHR_android_surface";
 #elif defined(__APPLE__)
     instanceExtensions[instanceExtensionCount++] = "VK_EXT_metal_surface";
-#else
-    instanceExtensions[instanceExtensionCount++] = "VK_KHR_xcb_surface";
 #endif
 
     // Baseline is Vulkan 1.1; ask for 1.3 only when the loader has it, so devices that
     // still expose the 1.3 fast paths (queried per-feature at device creation) may use them.
     // vkEnumerateInstanceVersion is a core 1.1 loader export - the 1.1 baseline requires it.
     u32 loaderVersion = VK_API_VERSION_1_1;
-    vkEnumerateInstanceVersion(&loaderVersion);
+    if (vkEnumerateInstanceVersion(&loaderVersion) != VK_SUCCESS || loaderVersion < VK_API_VERSION_1_1)
+        return false;
     u32 apiVersion = (loaderVersion >= VK_API_VERSION_1_3) ? VK_API_VERSION_1_3 : VK_API_VERSION_1_1;
 
+    RLVK.instanceApi = apiVersion;
     // MoltenVK (macOS) is a non-conformant "portability" ICD: recent loaders hide it unless
     // VK_KHR_portability_enumeration is enabled with the matching create flag
     VkInstanceCreateFlags instanceFlags = 0;
@@ -74,86 +75,33 @@ static bool rlvkInitInstance(void)
         if (propCount > 0)
         {
             VkExtensionProperties *props = (VkExtensionProperties *)RL_MALLOC(propCount * sizeof(VkExtensionProperties));
-            vkEnumerateInstanceExtensionProperties(NULL, &propCount, props);
+            if (!props || vkEnumerateInstanceExtensionProperties(NULL, &propCount, props) != VK_SUCCESS)
+            { RL_FREE(props); return false; }
             for (u32 i = 0; i < propCount; i++)
             {
                 if (strcmp(props[i].extensionName, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME) == 0)
                 {
                     instanceExtensions[instanceExtensionCount++] = VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME;
                     instanceFlags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
-                    break;
                 }
+#if !defined(_WIN32) && !defined(__ANDROID__) && !defined(__APPLE__)
+                // The window library may choose Xlib, XCB or Wayland at run time.
+                else if (!strcmp(props[i].extensionName, "VK_KHR_xcb_surface"))
+                    instanceExtensions[instanceExtensionCount++] = "VK_KHR_xcb_surface";
+                else if (!strcmp(props[i].extensionName, "VK_KHR_xlib_surface"))
+                    instanceExtensions[instanceExtensionCount++] = "VK_KHR_xlib_surface";
+                else if (!strcmp(props[i].extensionName, "VK_KHR_wayland_surface"))
+                    instanceExtensions[instanceExtensionCount++] = "VK_KHR_wayland_surface";
+#endif
             }
             RL_FREE(props);
         }
     }
 
-    // DESIGN NOTE: rlvk never enables validation layers itself; that stays a developer-machine
-    // choice via vkconfig / loader settings (zero layer overhead by default, reconfigurable
-    // without rebuilds, one external source of truth). The backend only carries the FALSE-FLAG
-    // suppression filter below, passed via VK_EXT_layer_settings - never activation.
-
-    // FALSE-FLAG filter (VK_EXT_layer_settings): suppressions live in code, each justified
-    // below. Verified against SDK 1.4.313.1 validation; re-verify on layer updates. Ignored
-    // when validation is off, so always safe to pass.
-    static const char *messageIdFilter[] = {
-        // BestPractices-specialuse-extension: depth_clip_control is registry-marked "special
-        // use: GL/D3D emulation" - a GL-emulating backend is exactly that use, not misuse
-        "BestPractices-specialuse-extension",
-
-        // FALSE FLAG (SDK 1.4.313.1, re-verified 2026-07-06, forced GPU-AV via
-        // VK_LAYER_SETTINGS_PATH): the layer mis-sizes ZERO-DIVISOR vertex bindings - a
-        // divisor-0 stride-0 attribute fetches exactly formatSize bytes, yet a 4-byte fetch
-        // from a 248-byte binding is flagged ("Vertices count: 0" betrays the broken bound)
-        "VUID-vkCmdDrawIndexed-None-02721",
-        "VUID-vkCmdDraw-None-02721",
-
-        // GL semantics, not a defect: depth-only framebuffers (shadowmaps) legally run
-        // fragment shaders whose color output has no attachment to land in; GL discards such
-        // writes silently and this backend reproduces GL behavior bit-for-bit.
-        "Undefined-Value-ShaderOutputNotConsumed-DynamicRendering",
-
-        // Layer-internal notices (SDK 1.4.313.1), not app-actionable: GPU-AV force-enables
-        // device features for its own instrumentation, reports its shader-cache file state,
-        // and prints enabled-settings banners at instance creation.
-        "WARNING-GPU-Assisted-Validation",
-        "WARNING-cache-file-error",
-        "VALIDATION-SETTINGS",
-        "WARNING-CreateInstance-status-message",
-
-        // ACCEPTED BY DESIGN, documented tradeoffs (vendor perf advisories, not correctness):
-        // - D32 depth is REQUIRED: pixel-for-pixel equivalence with the GL backend depends on
-        //   matching its depth precision (a D24 experiment measurably diverged and was reverted)
-        "BestPractices-NVIDIA-CreateImage-Depth32Format",
-        // - The pipeline layout mirrors rlgl's 16-texture-unit model exactly; shrinking it
-        //   would break the GL texture-unit semantics this backend exists to reproduce
-        "BestPractices-AMD-CreatePipelinesLayout-KeepLayoutSmall",
-        // - Clear colors are app-controlled (rlClearColor / ClearBackground, GL semantics);
-        //   raylib apps clear to arbitrary colors like RAYWHITE by design
-        "BestPractices-AMD-ClearAttachment-FastClearValues-color",
-        // - One dedicated allocation per resource keeps the backend simple and mirrors the
-        //   one-GL-object-per-resource model; a suballocator is a deliberate non-goal
-        //   (ReuseAllocations likewise advises pooling freed allocations)
-        "BestPractices-vkAllocateMemory-small-allocation",
-        "BestPractices-vkBindImageMemory-small-dedicated-allocation",
-        "BestPractices-vkBindBufferMemory-small-dedicated-allocation",
-        "BestPractices-NVIDIA-AllocateMemory-ReuseAllocations",
-    };
-
+    // Leave validation and message filtering to the application or loader settings.
     return vkCreateInstance(
                &(VkInstanceCreateInfo){
                    VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
-                   &(VkLayerSettingsCreateInfoEXT){
-                       VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT,
-                       .settingCount = 1,
-                       .pSettings = &(VkLayerSettingEXT){
-                           .pLayerName = "VK_LAYER_KHRONOS_validation",
-                           .pSettingName = "message_id_filter",
-                           .type = VK_LAYER_SETTING_TYPE_STRING_EXT,
-                           .valueCount = RLVK_COUNTOF(messageIdFilter),
-                           .pValues = messageIdFilter,
-                       },
-                   },
                    .flags = instanceFlags,
                    .pApplicationInfo = &(VkApplicationInfo){
                        VK_STRUCTURE_TYPE_APPLICATION_INFO,
@@ -170,12 +118,12 @@ static bool rlvkInitInstance(void)
 static bool rlvkPickPhysicalDevice(void)
 {
     u32 count = 0;
-    vkEnumeratePhysicalDevices(RLVK.instance, &count, NULL);
-    if (count == 0)
+    if (vkEnumeratePhysicalDevices(RLVK.instance, &count, NULL) != VK_SUCCESS || count == 0)
         return false;
 
     VkPhysicalDevice *devs = (VkPhysicalDevice *)RL_MALLOC(count * sizeof(VkPhysicalDevice));
-    vkEnumeratePhysicalDevices(RLVK.instance, &count, devs);
+    if (!devs || vkEnumeratePhysicalDevices(RLVK.instance, &count, devs) != VK_SUCCESS)
+    { RL_FREE(devs); return false; }
 
     VkPhysicalDevice best = VK_NULL_HANDLE;
 
@@ -245,7 +193,10 @@ static bool rlvkPickPhysicalDevice(void)
     VkPhysicalDeviceProperties2 props2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
                                           (baseProps.apiVersion >= VK_API_VERSION_1_2) ? &driverProps : NULL};
     vkGetPhysicalDeviceProperties2(best, &props2);
-    RLVK.Caps.apiVersion = props2.properties.apiVersion;
+    RLVK.Caps.apiVersion = props2.properties.apiVersion < RLVK.instanceApi ? props2.properties.apiVersion : RLVK.instanceApi;
+    if (RLVK.Caps.apiVersion < VK_API_VERSION_1_1) return false;
+    RLVK.limits = props2.properties.limits;
+    vkGetPhysicalDeviceMemoryProperties(RLVK.physicalDevice, &RLVK.memoryProperties);
     TRACELOG(RL_LOG_INFO, "RLVK: Vulkan device information:");
     TRACELOG(RL_LOG_INFO, "    > Device:   %s", props2.properties.deviceName);
     TRACELOG(RL_LOG_INFO, "    > Driver:   %s %s", driverProps.driverName, driverProps.driverInfo);
@@ -257,12 +208,13 @@ static bool rlvkPickPhysicalDevice(void)
     u32 qfCount = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(best, &qfCount, NULL);
     VkQueueFamilyProperties *qfs = (VkQueueFamilyProperties *)RL_MALLOC(qfCount * sizeof(VkQueueFamilyProperties));
+    if (!qfs) return false;
     vkGetPhysicalDeviceQueueFamilyProperties(best, &qfCount, qfs);
     RLVK.graphicsFamily = UINT32_MAX;
     RLVK.transferFamily = UINT32_MAX;
     for (u32 i = 0; i < qfCount; i++)
     {
-        if ((qfs[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) && RLVK.graphicsFamily == UINT32_MAX)
+        if ((qfs[i].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) == (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT) && RLVK.graphicsFamily == UINT32_MAX)
             RLVK.graphicsFamily = i;
         if ((qfs[i].queueFlags & VK_QUEUE_TRANSFER_BIT) && !(qfs[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) && RLVK.transferFamily == UINT32_MAX)
             RLVK.transferFamily = i;
@@ -291,7 +243,8 @@ static bool rlvkInitLogicalDevice(void)
         u32 propCount = 0;
         vkEnumerateDeviceExtensionProperties(RLVK.physicalDevice, NULL, &propCount, NULL);
         VkExtensionProperties *props = (VkExtensionProperties *)RL_MALLOC(propCount * sizeof(VkExtensionProperties));
-        vkEnumerateDeviceExtensionProperties(RLVK.physicalDevice, NULL, &propCount, props);
+        if (!props || vkEnumerateDeviceExtensionProperties(RLVK.physicalDevice, NULL, &propCount, props) != VK_SUCCESS)
+        { RL_FREE(props); return false; }
         for (u32 i = 0; i < propCount; i++)
         {
             const char *n = props[i].extensionName;
@@ -329,6 +282,9 @@ static bool rlvkInitLogicalDevice(void)
     // Feature query: chain each optional struct only when its extension exists (chaining a
     // struct of an unsupported extension is invalid); 1.3 core features only on 1.3+ devices
     VkPhysicalDeviceLineRasterizationFeaturesEXT qLine = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LINE_RASTERIZATION_FEATURES_EXT};
+    VkPhysicalDeviceMemoryPriorityFeaturesEXT priority = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PRIORITY_FEATURES_EXT};
+    VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT pageable = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PAGEABLE_DEVICE_LOCAL_MEMORY_FEATURES_EXT};
+    VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT gpl = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT};
     VkPhysicalDeviceVulkan13Features q13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     VkPhysicalDeviceFeatures2 q2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     {
@@ -340,6 +296,9 @@ static bool rlvkInitLogicalDevice(void)
         qTail = &_s.pNext;       \
     }
         RLVK_CHAIN_IF(hasLineRasterEXT || hasLineRasterKHR, qLine);
+        RLVK_CHAIN_IF(hasPriority, priority);
+        RLVK_CHAIN_IF(hasPageable && hasPriority, pageable);
+        RLVK_CHAIN_IF(hasGpl && hasPipelineLibrary, gpl);
         RLVK_CHAIN_IF(RLVK.Caps.apiVersion >= VK_API_VERSION_1_3, q13);
 #undef RLVK_CHAIN_IF
         vkGetPhysicalDeviceFeatures2(RLVK.physicalDevice, &q2);
@@ -357,10 +316,10 @@ static bool rlvkInitLogicalDevice(void)
     RLVK.Caps.bresenhamLines = (hasLineRasterEXT || hasLineRasterKHR) && qLine.bresenhamLines;
     RLVK.Caps.wideLines = q2.features.wideLines;
     RLVK.Caps.fillModeNonSolid = q2.features.fillModeNonSolid;
-    RLVK.Caps.memoryPriority = hasPriority;
-    RLVK.Caps.pageableMemory = (hasPriority && hasPageable);
-    RLVK.Caps.graphicsPipelineLibrary = (hasGpl && hasPipelineLibrary);
-    RLVK.Caps.graphicsSsboStores = q2.features.vertexPipelineStoresAndAtomics;
+    RLVK.Caps.memoryPriority = hasPriority && priority.memoryPriority;
+    RLVK.Caps.pageableMemory = (RLVK.Caps.memoryPriority && hasPageable && pageable.pageableDeviceLocalMemory);
+    RLVK.Caps.graphicsPipelineLibrary = (hasGpl && hasPipelineLibrary && gpl.graphicsPipelineLibrary);
+    RLVK.Caps.graphicsSsboStores = q2.features.vertexPipelineStoresAndAtomics && q2.features.fragmentStoresAndAtomics;
     RLVK.Caps.samplerAnisotropy = (q2.features.samplerAnisotropy == VK_TRUE);
     // MoltenVK on Intel GPUs: a depth image created with SAMPLED usage silently stops working
     // as a depth ATTACHMENT (test/write no-op, no validation error). Bisected empirically -
@@ -491,6 +450,12 @@ static bool rlvkInitLogicalDevice(void)
         .features = {
             // wideLines is deliberately NOT requested: every pipeline uses lineWidth 1.0
             // (rlSetLineWidth is stored for rlGetLineWidth but never widens rasterization)
+            .fragmentStoresAndAtomics = RLVK.Caps.graphicsSsboStores,
+            .drawIndirectFirstInstance = q2.features.drawIndirectFirstInstance,
+            .textureCompressionBC = q2.features.textureCompressionBC,
+            .textureCompressionETC2 = q2.features.textureCompressionETC2,
+            .textureCompressionASTC_LDR = q2.features.textureCompressionASTC_LDR,
+            .shaderStorageImageExtendedFormats = q2.features.shaderStorageImageExtendedFormats,
             .multiDrawIndirect = RLVK.Caps.indirectLimit > 1,
             .fillModeNonSolid = RLVK.Caps.fillModeNonSolid ? VK_TRUE : VK_FALSE,
             .samplerAnisotropy = RLVK.Caps.samplerAnisotropy ? VK_TRUE : VK_FALSE,
@@ -538,7 +503,7 @@ static bool rlvkInitLogicalDevice(void)
 }
 
 // Load the device-level entry points into the vk dispatch table
-static void rlvkLoadEntrypoints(void)
+static bool rlvkLoadEntrypoints(void)
 {
 #define RLVK_PFN_FUNC(_func) \
     vk._func = (PFN_vk##_func)vkGetDeviceProcAddr(RLVK.device, "vk" #_func);
@@ -552,7 +517,10 @@ static void rlvkLoadEntrypoints(void)
     if (!RLVK.Caps.synchronization2 || (vk.QueueSubmit2 == NULL))
         vk.QueueSubmit2 = rlvkQueueSubmit2Compat;
     if (!RLVK.Caps.pushDescriptor || (vk.CmdPushDescriptorSetKHR == NULL))
+    {
+        RLVK.Caps.pushDescriptor = false;
         vk.CmdPushDescriptorSetKHR = rlvkPushDescriptorSetCompat;
+    }
 
     // Offscreen MSAA depth resolve. There is no fallback: if the entry point is missing the
     // capability is retracted here, and rlvkSetFramebufferSamples then refuses MSAA on any
@@ -565,10 +533,11 @@ static void rlvkLoadEntrypoints(void)
         RLVK.Caps.depthResolve = (vk.CreateRenderPass2KHR != NULL);
     }
 
-    // Warn about anything still unresolved (a genuine gap: no native support, no fallback yet)
-#define RLVK_PFN_FUNC(_func) RLVK_CHECK_LOG(vk._func == NULL, "Couldn't load vk" #_func);
+    // Every remaining entry point is required by an unconditional call site.
+#define RLVK_PFN_FUNC(_func) if (!vk._func) { TRACELOG(RL_LOG_ERROR, "RLVK: missing vk" #_func); return false; }
     RLVK_PFN_FUNCS
 #undef RLVK_PFN_FUNC
+    return true;
 }
 
 // PIVOT: set 0 is a push-descriptor layout of combined image samplers, one binding per GL texture
@@ -596,7 +565,7 @@ static bool rlvkInitSet0Layout(void)
     for (u32 i = 0; i < ssboCount; i++)
         bindings[RLVK_SSBO_BINDING_BASE + i] = (VkDescriptorSetLayoutBinding){
             .binding = RLVK_SSBO_BINDING_BASE + i, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT};
-    RLVK_CHECK(vkCreateDescriptorSetLayout(RLVK.device,
+    return vkCreateDescriptorSetLayout(RLVK.device,
                                            &(VkDescriptorSetLayoutCreateInfo){
                                                VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
                                                // Push-descriptor layouts need the flag; the pool-ring fallback (no push
@@ -605,8 +574,7 @@ static bool rlvkInitSet0Layout(void)
                                                .bindingCount = RLVK_SSBO_BINDING_BASE + ssboCount,
                                                .pBindings = bindings,
                                            },
-                                           RLVK_ALLOC, &RLVK.set0Layout));
-    return true;
+                                           RLVK_ALLOC, &RLVK.set0Layout) == VK_SUCCESS;
 }
 
 //----------------------------------------------------------------------------------
@@ -679,10 +647,72 @@ static VKAPI_ATTR void VKAPI_CALL rlvkPushDescriptorSetCompat(VkCommandBuffer cm
 }
 
 // Bind a snapshot of the set-0 shadow before a draw (no-op with native push descriptors)
-static void rlvkFlushSet0(VkCommandBuffer cmdBuffer)
+static bool rlvkCreateGraphicsPool(VkDescriptorPool *pool)
+{
+    const VkDescriptorPoolSize sizes[] = {
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, RLVK_DESC_SETS_PER_FRAME * RLVK_MAX_TEXTURE_UNITS},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, RLVK_DESC_SETS_PER_FRAME * 2},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, RLVK_DESC_SETS_PER_FRAME * RLVK_SET0_SSBO_COUNT},
+    };
+    const VkDescriptorPoolCreateInfo info = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        .maxSets = RLVK_DESC_SETS_PER_FRAME, .poolSizeCount = RLVK_COUNTOF(sizes), .pPoolSizes = sizes};
+    return vkCreateDescriptorPool(RLVK.device, &info, RLVK_ALLOC, pool) == VK_SUCCESS;
+}
+
+static void rlvkResetGraphicsPool(u32 frame)
+{
+    if (!RLVK.descPools[frame]) return;
+    vkResetDescriptorPool(RLVK.device, RLVK.descPools[frame], 0);
+    for (struct rlvkPoolPage *page = RLVK.extraPools[frame]; page; page = page->next)
+        vkResetDescriptorPool(RLVK.device, page->pool, 0);
+    RLVK.currentPool[frame] = NULL;
+    RLVK.setsUsed[frame] = RLVK.set0CacheCount[frame] = 0;
+    memset(RLVK.setHead[frame], 0, sizeof(RLVK.setHead[frame]));
+    RLVK.boundSet0 = VK_NULL_HANDLE;
+}
+
+// Never reset a pool still referenced by recorded draws. Additional pages survive
+// until teardown, and are recycled only after the owning frame has completed.
+static bool rlvkAllocateGraphicsSet(u32 frame, VkDescriptorSet *out)
+{
+    for (int attempt = 0; attempt < 2; attempt++)
+    {
+        struct rlvkPoolPage *page = RLVK.currentPool[frame];
+        if (RLVK.setsUsed[frame] >= RLVK_DESC_SETS_PER_FRAME)
+        {
+            struct rlvkPoolPage **link = page ? &page->next : &RLVK.extraPools[frame];
+            if (!*link)
+            {
+                page = RL_CALLOC(1, sizeof(*page));
+                if (!page || !rlvkCreateGraphicsPool(&page->pool))
+                {
+                    RL_FREE(page);
+                    return false;
+                }
+                *link = page;
+            }
+            RLVK.currentPool[frame] = page = *link;
+            RLVK.setsUsed[frame] = 0;
+        }
+        VkDescriptorSetAllocateInfo info = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            .descriptorPool = page ? page->pool : RLVK.descPools[frame],
+            .descriptorSetCount = 1, .pSetLayouts = &RLVK.set0Layout};
+        VkResult res = vkAllocateDescriptorSets(RLVK.device, &info, out);
+        if (res == VK_SUCCESS)
+        {
+            RLVK.setsUsed[frame]++;
+            return true;
+        }
+        if (res != VK_ERROR_OUT_OF_POOL_MEMORY && res != VK_ERROR_FRAGMENTED_POOL) break;
+        RLVK.setsUsed[frame] = RLVK_DESC_SETS_PER_FRAME;
+    }
+    return false;
+}
+
+static bool rlvkFlushSet0(VkCommandBuffer cmdBuffer)
 {
     if (RLVK.Caps.pushDescriptor || !RLVK.set0Dirty)
-        return;
+        return true;
 
     bool dbgFlush = rlvkDebugFlag("RLVK_DBG_FLUSHSET0", &s_dbgFlushSet0) != 0;
     if (dbgFlush)
@@ -707,7 +737,11 @@ static void rlvkFlushSet0(VkCommandBuffer cmdBuffer)
         key.uboRange[s] = RLVK.shadowUbo[s].range;
     }
     for (u32 i = 0; i < RLVK_SET0_SSBO_COUNT; i++)
-        key.ssboSlot[i] = RLVK.computeSSBO[i];
+    {
+        u32 slot = RLVK.computeSSBO[i];
+        key.ssboBuffer[i] = (slot && slot < RLVK_MAX_BUFFER_SLOTS && RLVK.bufferSlots[slot].inUse)
+            ? RLVK.bufferSlots[slot].buffer : RLVK.bufferSlots[RLVK.dummyAttribSlot].buffer;
+    }
 
     const size_t keyCompareSize = offsetof(rlvkSet0CacheEntry, set);
     u64 keyHash = rlvkHash64Aligned8(&key, keyCompareSize);
@@ -716,8 +750,10 @@ static void rlvkFlushSet0(VkCommandBuffer cmdBuffer)
     rlvkSet0CacheEntry *cache = RLVK.set0Cache[frameIndex];
     u64 *hashes = RLVK.set0CacheHashes[frameIndex];
     u32 count = noCache ? 0 : RLVK.set0CacheCount[frameIndex];
-    for (u32 e = 0; e < count; e++)
+    u32 bucket = (u32)(keyHash % RLVK_SET0_CACHE_SIZE);
+    for (u32 link = count ? RLVK.setHead[frameIndex][bucket] : 0; link; link = RLVK.setNext[frameIndex][link - 1])
     {
+        u32 e = link - 1;
         if (hashes[e] == keyHash && memcmp(&cache[e], &key, keyCompareSize) == 0)
         {
             VkDescriptorSet cachedSet = cache[e].set;
@@ -727,29 +763,19 @@ static void rlvkFlushSet0(VkCommandBuffer cmdBuffer)
                 RLVK.boundSet0 = cachedSet;
             }
             RLVK.set0Dirty = false;
-            return;
+            return true;
         }
     }
 
     VkDescriptorSet ds = VK_NULL_HANDLE;
-    VkResult res = vkAllocateDescriptorSets(RLVK.device,
-                                            &(VkDescriptorSetAllocateInfo){
-                                                VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-                                                .descriptorPool = RLVK.descPools[frameIndex],
-                                                .descriptorSetCount = 1,
-                                                .pSetLayouts = &RLVK.set0Layout,
-                                            },
-                                            &ds);
-    if (res != VK_SUCCESS)
+    if (!rlvkAllocateGraphicsSet(frameIndex, &ds))
     {
-        // Pool exhausted: keep the previously bound set (stale textures beat a crash)
-        TRACELOG(RL_LOG_WARNING, "RLVK: descriptor pool exhausted (VkResult %d) - raise RLVK_DESC_SETS_PER_FRAME", (int)res);
-        RLVK.set0Dirty = false;
-        return;
+        TRACELOG(RL_LOG_ERROR, "RLVK: descriptor allocation failed, draw skipped");
+        return false;
     }
 
     rlvkTextureSlot *def = &RLVK.textureSlots[RLVK.defaultTextureSlot];
-    VkDescriptorImageInfo imageInfos[RLVK_MAX_TEXTURE_UNITS];
+    VkDescriptorImageInfo imageInfos[RLVK_MAX_TEXTURE_UNITS] = {0};
     VkWriteDescriptorSet writes[RLVK_SET0_BINDING_COUNT];
     u32 writeCount = 0;
     int sparse = rlvkDebugFlag("RLVK_EXP_SPARSE_SET", &s_expSparseSet);
@@ -792,10 +818,7 @@ static void rlvkFlushSet0(VkCommandBuffer cmdBuffer)
     u32 ssboCount = RLVK.Caps.maxGraphicsSSBOs ? RLVK.Caps.maxGraphicsSSBOs : 4u;
     for (u32 i = 0; i < ssboCount; i++)
     {
-        u32 slot = RLVK.computeSSBO[i];
-        VkBuffer buf = (slot && slot < RLVK_MAX_BUFFER_SLOTS && RLVK.bufferSlots[slot].buffer)
-                           ? RLVK.bufferSlots[slot].buffer
-                           : RLVK.bufferSlots[RLVK.dummyAttribSlot].buffer;
+        VkBuffer buf = key.ssboBuffer[i];
         ssboInfos[i] = (VkDescriptorBufferInfo){buf, 0, VK_WHOLE_SIZE};
         writes[writeCount++] = (VkWriteDescriptorSet){
             VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
@@ -838,8 +861,11 @@ static void rlvkFlushSet0(VkCommandBuffer cmdBuffer)
         key.set = ds;
         cache[count] = key;
         hashes[count] = keyHash;
+        RLVK.setNext[frameIndex][count] = RLVK.setHead[frameIndex][bucket];
+        RLVK.setHead[frameIndex][bucket] = count + 1;
         RLVK.set0CacheCount[frameIndex] = count + 1;
     }
+    return true;
 }
 
 // Resolve the sampleable view+sampler for a texture slot, applying the depth-twin (§7.1) and the
@@ -959,15 +985,13 @@ static void rlvkPushSet0Batch(VkCommandBuffer cmdBuffer, rlvkShaderSlot *shader,
     // The reflected texture0 binding = this draw's texture0 (rlSetTexture /
     // drawCall texture), always (re)written so it never rides on a prior push
     // surviving.
-    bool expBarrierBefore = rlvkDebugFlag("RLVK_EXP_BARRIER_BEFORE", &s_expBarrierBefore) != 0;
     {
         VkImageView v;
         VkSampler s;
         rlvkResolveTexBinding(tex0Slot, &v, &s);
         if (rlvkDebugFlag("RLVK_EXP_DEFAULT_SAMPLER", &s_expDefaultSampler))
             s = RLVK.textureSlots[RLVK.defaultTextureSlot].sampler;
-        VkImageLayout l0 = expBarrierBefore ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        imgInfos[img] = (VkDescriptorImageInfo){.sampler = s, .imageView = v, .imageLayout = l0};
+        imgInfos[img] = (VkDescriptorImageInfo){.sampler = s, .imageView = v, .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         writes[n++] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = (u32)texture0Binding, .descriptorCount = 1,
                                              .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &imgInfos[img]};
         img++;
@@ -975,12 +999,15 @@ static void rlvkPushSet0Batch(VkCommandBuffer cmdBuffer, rlvkShaderSlot *shader,
         RLVK.pushedSampler[texture0Binding] = s;
     }
 
+    bool seen[RLVK_MAX_TEXTURE_UNITS] = {false};
+    seen[texture0Binding] = true;
     // Other samplers (resolve exactly like rlvkBindShaderSamplers).
     for (int sIdx = 0; sIdx < shader->samplerCount; sIdx++)
     {
         int b = shader->samplerBindings[sIdx];
-        if (b == texture0Binding)
+        if ((unsigned)b >= RLVK_MAX_TEXTURE_UNITS || seen[b])
             continue;
+        seen[b] = true;
         u32 tex = shader->bindingTexture[b];
         if (tex == 0)
         {
@@ -1007,13 +1034,9 @@ static void rlvkPushSet0Batch(VkCommandBuffer cmdBuffer, rlvkShaderSlot *shader,
     if (rlvkDebugFlag("RLVK_EXP_FULL_TEX", &s_expFullTex))
     {
         rlvkTextureSlot *def = &RLVK.textureSlots[RLVK.defaultTextureSlot];
-        for (u32 b = 1; b < RLVK_MAX_TEXTURE_UNITS; b++)
+        for (u32 b = 0; b < RLVK_MAX_TEXTURE_UNITS; b++)
         {
-            bool already = false;
-            for (u32 k = 0; k < img; k++)
-                if (writes[(n - img) + k].dstBinding == b)
-                    already = true;
-            if (already)
+            if (seen[b])
                 continue;
             imgInfos[img] = (VkDescriptorImageInfo){
                 .sampler = RLVK.pushedSampler[b] ? RLVK.pushedSampler[b] : def->sampler,
@@ -1045,28 +1068,10 @@ static void rlvkPushSet0Batch(VkCommandBuffer cmdBuffer, rlvkShaderSlot *shader,
     {
         u32 safeSlot = (tex0Slot < RLVK_MAX_TEXTURE_SLOTS) ? tex0Slot : RLVK.defaultTextureSlot;
         rlvkTextureSlot *ts = &RLVK.textureSlots[safeSlot];
+        (void)ts;
         TRACELOG(RL_LOG_WARNING, "SET0BATCH tex0Slot=%u slotView=%p slotImg=%p layout=%d sampleImg=%p pushView=%p defView=%p n=%u",
                  tex0Slot, (void *)ts->view, (void *)ts->image, (int)ts->currentLayout, (void *)ts->sampleImage,
                  (void *)imgInfos[0].imageView, (void *)RLVK.textureSlots[RLVK.defaultTextureSlot].view, n);
-    }
-    if (expBarrierBefore && tex0Slot < RLVK_MAX_TEXTURE_SLOTS)
-    {
-        rlvkTextureSlot *ct = &RLVK.textureSlots[tex0Slot];
-        if (ct->image)
-            vk.CmdPipelineBarrier2(cmdBuffer, &(VkDependencyInfo){
-                                                  VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-                                                  .imageMemoryBarrierCount = 1,
-                                                  .pImageMemoryBarriers = &(VkImageMemoryBarrier2){
-                                                      VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                                                      .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                                                      .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_MEMORY_READ_BIT,
-                                                      .dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-                                                      .dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                                                      .oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                                      .newLayout = VK_IMAGE_LAYOUT_GENERAL,
-                                                      .image = ct->image,
-                                                      .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-                                                  }});
     }
     // Reaching here means a binding changed for the compat shim's benefit (rlvkFlushSet0 rebinds).
     RLVK.set0Dirty = true;
@@ -1086,7 +1091,7 @@ static bool rlvkInitDefaultShader(void)
     VkPushConstantRange pcRange = {
         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(rlvkPushConstants)};
 
-    RLVK_CHECK(vkCreatePipelineLayout(RLVK.device,
+    if (vkCreatePipelineLayout(RLVK.device,
                                       &(VkPipelineLayoutCreateInfo){
                                           VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
                                           .setLayoutCount = 1,
@@ -1094,7 +1099,7 @@ static bool rlvkInitDefaultShader(void)
                                           .pushConstantRangeCount = 1,
                                           .pPushConstantRanges = &pcRange,
                                       },
-                                      RLVK_ALLOC, &RLVK.pipelineLayout));
+                                      RLVK_ALLOC, &RLVK.pipelineLayout) != VK_SUCCESS) return false;
 
     u32 slot = rlvkAllocShaderSlot();
     if (slot == RLVK_INVALID_SLOT)
@@ -1102,29 +1107,29 @@ static bool rlvkInitDefaultShader(void)
     for (int i = 0; i < RL_MAX_SHADER_LOCATIONS; i++)
         RLVK.shaderSlots[slot].locs[i] = -1;
 
-    // Explicit (const uint32_t *) cast prevents alignment traps on ARM architectures
-    vkCreateShaderModule(RLVK.device, &(VkShaderModuleCreateInfo){
+    // Embedded shader arrays must be word-aligned, including on ARM.
+    if (vkCreateShaderModule(RLVK.device, &(VkShaderModuleCreateInfo){
                                           VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
                                           .codeSize = sizeof(rlvkDefaultVertSpv),
                                           .pCode = (const uint32_t *)rlvkDefaultVertSpv,
                                       },
-                         RLVK_ALLOC, &RLVK.shaderSlots[slot].vertMod);
+                         RLVK_ALLOC, &RLVK.shaderSlots[slot].vertMod) != VK_SUCCESS) return false;
 
-    vkCreateShaderModule(RLVK.device, &(VkShaderModuleCreateInfo){
+    if (vkCreateShaderModule(RLVK.device, &(VkShaderModuleCreateInfo){
                                           VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
                                           .codeSize = sizeof(rlvkDefaultFragSpv),
                                           .pCode = (const uint32_t *)rlvkDefaultFragSpv,
                                       },
-                         RLVK_ALLOC, &RLVK.shaderSlots[slot].fragMod);
+                         RLVK_ALLOC, &RLVK.shaderSlots[slot].fragMod) != VK_SUCCESS) return false;
 
     int *L = RLVK.shaderSlots[slot].locs;
-    L[SHADER_LOC_VERTEX_POSITION] = RLVK_ALOC_POSITION;
-    L[SHADER_LOC_VERTEX_TEXCOORD01] = RLVK_ALOC_TEXCOORD;
-    L[SHADER_LOC_VERTEX_NORMAL] = RLVK_ALOC_NORMAL;
-    L[SHADER_LOC_VERTEX_COLOR] = RLVK_ALOC_COLOR;
-    L[SHADER_LOC_MATRIX_MVP] = RLVK_ULOC_MVP;
-    L[SHADER_LOC_COLOR_DIFFUSE] = RLVK_ULOC_COLDIFFUSE;
-    L[SHADER_LOC_MAP_DIFFUSE] = RLVK_ULOC_TEXTURE0;
+    L[RL_SHADER_LOC_VERTEX_POSITION] = RLVK_ALOC_POSITION;
+    L[RL_SHADER_LOC_VERTEX_TEXCOORD01] = RLVK_ALOC_TEXCOORD;
+    L[RL_SHADER_LOC_VERTEX_NORMAL] = RLVK_ALOC_NORMAL;
+    L[RL_SHADER_LOC_VERTEX_COLOR] = RLVK_ALOC_COLOR;
+    L[RL_SHADER_LOC_MATRIX_MVP] = RLVK_ULOC_MVP;
+    L[RL_SHADER_LOC_COLOR_DIFFUSE] = RLVK_ULOC_COLDIFFUSE;
+    L[RL_SHADER_LOC_MAP_DIFFUSE] = RLVK_ULOC_TEXTURE0;
 
     rlvkShaderSlot *shader = &RLVK.shaderSlots[slot];
     for (int i = 0; i < RLVK_ATTRIB_COUNT; i++)

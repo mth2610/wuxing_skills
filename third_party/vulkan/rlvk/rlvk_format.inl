@@ -101,27 +101,29 @@ static inline Matrix rlvkMatrixInvert(Matrix m)
 
 // Get pixel data size in bytes (image or texture), mirrors rlGetPixelDataSize()
 // Handles block-compressed formats accurately and uses 64-bit arithmetic to prevent overflow.
-static int rlvkGetPixelDataSize(int width, int height, int format)
+static u64 rlvkPixelBytes(int width, int height, int format)
 {
     if (width <= 0 || height <= 0)
         return 0;
 
     u64 w = (u64)width;
     u64 h = (u64)height;
+    // Even the densest supported block format needs at least one byte per four pixels.
+    if (w * h > (u64)INT32_MAX * 4u) return 0;
 
     switch (format)
     {
     case RL_PIXELFORMAT_UNCOMPRESSED_GRAYSCALE:
-        return (int)(w * h);
+        return (w * h);
     case RL_PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA:
     case RL_PIXELFORMAT_UNCOMPRESSED_R5G6B5:
     case RL_PIXELFORMAT_UNCOMPRESSED_R5G5B5A1:
     case RL_PIXELFORMAT_UNCOMPRESSED_R4G4B4A4:
     case RL_PIXELFORMAT_UNCOMPRESSED_R16:
     case RLVK_PIXELFORMAT_R8G8_UNORM:
-        return (int)(w * h * 2);
+        return (w * h * 2);
     case RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8:
-        return (int)(w * h * 3);
+        return (w * h * 3);
     case RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8:
     case RL_PIXELFORMAT_UNCOMPRESSED_R32:
     case RLVK_PIXELFORMAT_R16G16F:
@@ -129,38 +131,55 @@ static int rlvkGetPixelDataSize(int width, int height, int format)
     case RLVK_PIXELFORMAT_A2B10G10R10:
     case RLVK_PIXELFORMAT_SRGB8_A8:
     case RLVK_PIXELFORMAT_D32F:
-        return (int)(w * h * 4);
+        return (w * h * 4);
     case RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16:
-        return (int)(w * h * 6);
+        return (w * h * 6);
     case RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16:
-        return (int)(w * h * 8);
+        return (w * h * 8);
     case RL_PIXELFORMAT_UNCOMPRESSED_R32G32B32:
-        return (int)(w * h * 12);
+        return (w * h * 12);
     case RL_PIXELFORMAT_UNCOMPRESSED_R32G32B32A32:
-        return (int)(w * h * 16);
+        return (w * h * 16);
 
     // 4x4 block-compressed formats with 8 bytes per block (4 bpp)
     case RL_PIXELFORMAT_COMPRESSED_DXT1_RGB:
     case RL_PIXELFORMAT_COMPRESSED_DXT1_RGBA:
     case RL_PIXELFORMAT_COMPRESSED_ETC1_RGB:
     case RL_PIXELFORMAT_COMPRESSED_ETC2_RGB:
-    case RL_PIXELFORMAT_COMPRESSED_PVRT_RGB:
-    case RL_PIXELFORMAT_COMPRESSED_PVRT_RGBA:
-        return (int)(((w + 3) / 4) * ((h + 3) / 4) * 8);
+        return (((w + 3) / 4) * ((h + 3) / 4) * 8);
 
     // 4x4 block-compressed formats with 16 bytes per block (8 bpp)
     case RL_PIXELFORMAT_COMPRESSED_DXT3_RGBA:
     case RL_PIXELFORMAT_COMPRESSED_DXT5_RGBA:
     case RL_PIXELFORMAT_COMPRESSED_ETC2_EAC_RGBA:
     case RL_PIXELFORMAT_COMPRESSED_ASTC_4x4_RGBA:
-        return (int)(((w + 3) / 4) * ((h + 3) / 4) * 16);
+        return (((w + 3) / 4) * ((h + 3) / 4) * 16);
 
     // 8x8 block-compressed format with 16 bytes per block (2 bpp)
     case RL_PIXELFORMAT_COMPRESSED_ASTC_8x8_RGBA:
-        return (int)(((w + 7) / 8) * ((h + 7) / 8) * 16);
+        return (((w + 7) / 8) * ((h + 7) / 8) * 16);
 
     default:
-        return (int)(w * h * 4);
+        return 0;
+    }
+}
+
+static int rlvkGetPixelDataSize(int width, int height, int format)
+{
+    u64 n = rlvkPixelBytes(width, height, format);
+    return n <= INT32_MAX ? (int)n : 0;
+}
+
+static int rlvkStorageFormat(int format)
+{
+    switch (format)
+    {
+    case RL_PIXELFORMAT_UNCOMPRESSED_GRAYSCALE:
+    case RL_PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA:
+    case RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8: return RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
+    case RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16: return RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16;
+    case RL_PIXELFORMAT_UNCOMPRESSED_R32G32B32: return RL_PIXELFORMAT_UNCOMPRESSED_R32G32B32A32;
+    default: return format;
     }
 }
 
@@ -225,7 +244,7 @@ static VkFormat rlvkGetVkTextureFormat(int format)
     case RL_PIXELFORMAT_COMPRESSED_ASTC_8x8_RGBA:
         return VK_FORMAT_ASTC_8x8_UNORM_BLOCK;
     default:
-        return VK_FORMAT_R8G8B8A8_UNORM;
+        return VK_FORMAT_UNDEFINED;
     }
 }
 
@@ -241,17 +260,8 @@ static VkFormatFeatureFlags rlvkQueryFormatFeatures(int rlFormat)
         return 0;
 
     // Match the actual VkFormat created by rlLoadTexture (which expands 1/2/3-channel formats to 4 channels)
-    VkFormat vkfmt;
-    if (rlFormat == RL_PIXELFORMAT_UNCOMPRESSED_GRAYSCALE ||
-        rlFormat == RL_PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA ||
-        rlFormat == RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8)
-        vkfmt = VK_FORMAT_R8G8B8A8_UNORM;
-    else if (rlFormat == RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16)
-        vkfmt = VK_FORMAT_R16G16B16A16_SFLOAT;
-    else if (rlFormat == RL_PIXELFORMAT_UNCOMPRESSED_R32G32B32)
-        vkfmt = VK_FORMAT_R32G32B32A32_SFLOAT;
-    else
-        vkfmt = rlvkGetVkTextureFormat(rlFormat);
+    VkFormat vkfmt = rlvkGetVkTextureFormat(rlvkStorageFormat(rlFormat));
+    if (vkfmt == VK_FORMAT_UNDEFINED) return 0;
 
     VkFormatProperties props = {0};
     vkGetPhysicalDeviceFormatProperties(RLVK.physicalDevice, vkfmt, &props);

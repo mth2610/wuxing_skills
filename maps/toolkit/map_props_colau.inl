@@ -280,6 +280,11 @@ static Shader CoLau_GetShader(bool shadow)
                 shadow ? "maps/toolkit/shaders/nature_shadow.fs"
                        : "maps/toolkit/shaders/colau_plume.fs");
         }
+        if (!shader->id || !shader->locs || shader->id == rlGetShaderIdDefault())
+        {
+            *shader = (Shader){0};
+            return *shader;
+        }
         if (shader->id != 0 && shader->locs != NULL)
         {
             shader->locs[SHADER_LOC_VERTEX_POSITION] = GetShaderLocationAttrib(*shader, "vertexPosition");
@@ -485,10 +490,6 @@ void MapProp_DrawCoLauFieldBatch(MapCoLauField *fields, int fieldCount, Vector3 
     if (!fields || fieldCount <= 0 || !s_coLauTemplateReady)
         return;
 
-    Shader shader = CoLau_GetShader(false);
-    if (shader.id == 0 || shader.id == rlGetShaderIdDefault() || !shader.locs)
-        return;
-
     Nature_RefreshFrustumCache();
 
     GfxQuality quality = GfxQuality_Get();
@@ -549,6 +550,10 @@ void MapProp_DrawCoLauFieldBatch(MapCoLauField *fields, int fieldCount, Vector3 
     }
 
     if (drawCount <= 0)
+        return;
+
+    Shader shader = CoLau_GetShader(false);
+    if (shader.id == 0 || shader.id == rlGetShaderIdDefault() || !shader.locs)
         return;
 
     if (s_velCoLauCount < NATURE_VEL_MAX_COLAU)
@@ -654,7 +659,10 @@ static Shader CoLau_GetVelShader(void)
             s_coLauVelShader = ResourceManager_LoadShader("maps/toolkit/shaders/colau_velocity.vs",
                                                           "maps/toolkit/shaders/colau_velocity.fs");
         if (s_coLauVelShader.id == 0 || s_coLauVelShader.id == rlGetShaderIdDefault() || !s_coLauVelShader.locs)
+        {
+            s_coLauVelShader = (Shader){0};
             return s_coLauVelShader;
+        }
         s_coLauVelInstLoc = GetShaderLocation(s_coLauVelShader, "u_coLauInstances");
         s_coLauVelStrideLoc = GetShaderLocation(s_coLauVelShader, "u_lodStride");
         s_coLauVelOffsetLoc = GetShaderLocation(s_coLauVelShader, "u_worldOffset");
@@ -701,7 +709,7 @@ static void CoLau_DrawVelocity(const NatureVelCoLauEntry *entry, Matrix currVP, 
     {
         int u3 = 3;
         rlActiveTextureSlot(u3);
-        rlEnableTexture(s_naturePrevInteractionReady ? s_naturePrevInteractionTexture.id : rlGetTextureIdDefault());
+        rlEnableTexture(s_naturePrevInteractionReady ? Nature_PreviousInteractionId() : rlGetTextureIdDefault());
         SetShaderValue(shader, s_coLauVelPrevInterMapLoc, &u3, SHADER_UNIFORM_INT);
     }
     if (s_coLauVelSilkLoc >= 0)
@@ -906,6 +914,19 @@ void MapProp_UnloadCoLauField(MapCoLauField *field)
     if (!field || !field->ready)
         return;
 
+    // A queued batch borrows its entire contiguous field array.
+    Nature_ForgetVelTime(field);
+    int kept = 0;
+    for (int i = 0; i < s_velCoLauCount; ++i)
+    {
+        const NatureVelCoLauEntry entry = s_velCoLauQueue[i];
+        const uintptr_t base = (uintptr_t)entry.fields;
+        if ((uintptr_t)field >= base &&
+            ((uintptr_t)field - base) / sizeof(*field) < (size_t)entry.fieldCount)
+            continue;
+        s_velCoLauQueue[kept++] = entry;
+    }
+    s_velCoLauCount = kept;
     if (field->instanceTexture.id != 0)
     {
         UnloadTexture(field->instanceTexture);

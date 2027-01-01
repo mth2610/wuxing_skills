@@ -69,7 +69,7 @@
 #define RLVK_MAX_PIPELINES 1024
 #endif
 // Per-frame flush arena STARTING capacity, as a multiple of one batch buffer; the arena
-// grows automatically (with a mid-frame drain on first overflow) when a frame demands more
+// grows by switching buffers, retiring the old allocation with its frame fence
 #ifndef RLVK_ARENA_SLOTS
 #define RLVK_ARENA_SLOTS 4
 #endif
@@ -252,10 +252,8 @@ static inline VkPipelineStageFlags rlvkStageMask1(VkPipelineStageFlags2 s)
         out |= VK_PIPELINE_STAGE_TRANSFER_BIT;
     if (s & (VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT | VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT))
         out |= VK_PIPELINE_STAGE_VERTEX_INPUT_BIT;
-#ifdef VK_PIPELINE_STAGE_2_PRE_RASTERIZATION_SHADERS_BIT
     if (s & VK_PIPELINE_STAGE_2_PRE_RASTERIZATION_SHADERS_BIT)
-        out |= VK_PIPELINE_STAGE_VERTEX_SHADER_BIT;
-#endif
+        out |= VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT;
     return out;
 }
 
@@ -288,10 +286,22 @@ static VKAPI_ATTR void VKAPI_CALL rlvkCmdPipelineBarrier2Compat(VkCommandBuffer 
 
     if ((nMem > RLVK_SYNC1_MAX_BARRIERS) || (nBuf > RLVK_SYNC1_MAX_BARRIERS) || (nImg > RLVK_SYNC1_MAX_BARRIERS))
     {
-        TRACELOG(RL_LOG_ERROR, "RLVK: sync1 shim barrier overflow (%u/%u/%u)", nMem, nBuf, nImg);
-        nMem = (nMem > RLVK_SYNC1_MAX_BARRIERS) ? RLVK_SYNC1_MAX_BARRIERS : nMem;
-        nBuf = (nBuf > RLVK_SYNC1_MAX_BARRIERS) ? RLVK_SYNC1_MAX_BARRIERS : nBuf;
-        nImg = (nImg > RLVK_SYNC1_MAX_BARRIERS) ? RLVK_SYNC1_MAX_BARRIERS : nImg;
+        // Keep the stack bounded without silently dropping dependencies.
+        VkDependencyInfo part = *dep;
+        while (nMem || nBuf || nImg)
+        {
+            part.memoryBarrierCount = nMem > RLVK_SYNC1_MAX_BARRIERS ? RLVK_SYNC1_MAX_BARRIERS : nMem;
+            part.bufferMemoryBarrierCount = nBuf > RLVK_SYNC1_MAX_BARRIERS ? RLVK_SYNC1_MAX_BARRIERS : nBuf;
+            part.imageMemoryBarrierCount = nImg > RLVK_SYNC1_MAX_BARRIERS ? RLVK_SYNC1_MAX_BARRIERS : nImg;
+            rlvkCmdPipelineBarrier2Compat(cmdBuffer, &part);
+            nMem -= part.memoryBarrierCount;
+            nBuf -= part.bufferMemoryBarrierCount;
+            nImg -= part.imageMemoryBarrierCount;
+            if (nMem) part.pMemoryBarriers += part.memoryBarrierCount;
+            if (nBuf) part.pBufferMemoryBarriers += part.bufferMemoryBarrierCount;
+            if (nImg) part.pImageMemoryBarriers += part.imageMemoryBarrierCount;
+        }
+        return;
     }
     for (uint32_t i = 0; i < nMem; i++)
     {

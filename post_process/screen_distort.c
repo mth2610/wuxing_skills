@@ -11,6 +11,7 @@ static Shader distortShader, meshDistortShader;
 static bool s_initialized, s_distortReady, s_meshReady, s_meshActive;
 static DistortionSource sources[MAX_DISTORTION_SOURCES];
 static int activeSourcesCount;
+static bool s_projectionCached;
 static int centersLoc, radiiLoc, strengthsLoc, progressLoc, countLoc, aspectLoc;
 static int meshLocSceneTex, meshLocHasScene, meshLocStrength, meshLocFlowSpeed;
 static int meshLocTintColor, meshLocEdgeFade, meshLocTime, meshLocResolution;
@@ -25,7 +26,7 @@ static bool TextureValid(Texture2D t) {
 static bool Finite3(Vector3 v) {
     return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
 }
-static float Clamp(float x, float lo, float hi) {
+static float DistortClamp(float x, float lo, float hi) {
     return fminf(hi, fmaxf(lo, x));
 }
 static void UnloadOwnedShader(Shader *s) {
@@ -84,6 +85,7 @@ void ScreenDistort_Init(void) {
         TraceLog(LOG_WARNING, "ScreenDistort: mesh refraction shader unavailable");
     }
     activeSourcesCount = 0;
+    s_projectionCached = false;
 }
 
 void ScreenDistort_Unload(void) {
@@ -94,12 +96,14 @@ void ScreenDistort_Unload(void) {
     UnloadOwnedShader(&meshDistortShader);
     s_distortReady = s_meshReady = s_initialized = false;
     activeSourcesCount = 0;
+    s_projectionCached = false;
 }
 
 void ScreenDistort_Add(Vector3 worldPos, float radius, float strength, float lifetime, float speed) {
     if (!s_distortReady || !Finite3(worldPos) || !isfinite(radius) || !isfinite(strength) ||
         !isfinite(lifetime) || radius <= 0.0f || strength <= 0.0f || lifetime <= 0.0001f) return;
     // Existing radius is in logical screen pixels. Speed remains reserved for ABI compatibility.
+    s_projectionCached = false;
     DistortionSource src = {worldPos, fminf(radius, 1000000.0f), fminf(strength, 16.0f), lifetime, lifetime,
                             isfinite(speed) ? speed : 0.0f};
     if (activeSourcesCount < MAX_DISTORTION_SOURCES) {
@@ -120,6 +124,7 @@ bool ScreenDistort_HasLiveSources(void) { return s_distortReady && activeSources
 
 void ScreenDistort_Update(float dt) {
     if (!isfinite(dt) || dt <= 0.0f) return;
+    s_projectionCached = false;
     for (int i = activeSourcesCount - 1; i >= 0; --i) {
         if (dt >= sources[i].lifetime) sources[i] = sources[--activeSourcesCount];
         else sources[i].lifetime -= dt;
@@ -141,6 +146,18 @@ static ProjectedSources ProjectSources(Camera3D camera, Texture2D scene) {
         (camera.projection == CAMERA_PERSPECTIVE && camera.fovy >= 179.0f)) return out;
     int w = GetScreenWidth(), h = GetScreenHeight();
     if (w <= 0 || h <= 0) return out;
+    // HasVisibleSources and Draw usually query the same list back to back.
+    // Compare fields explicitly to avoid testing Camera3D padding.
+    static Camera3D cachedCamera;
+    static ProjectedSources cached;
+    static int cachedW, cachedH;
+    if (s_projectionCached && w == cachedW && h == cachedH &&
+        camera.projection == cachedCamera.projection && camera.fovy == cachedCamera.fovy &&
+        camera.position.x == cachedCamera.position.x && camera.position.y == cachedCamera.position.y &&
+        camera.position.z == cachedCamera.position.z && camera.target.x == cachedCamera.target.x &&
+        camera.target.y == cachedCamera.target.y && camera.target.z == cachedCamera.target.z &&
+        camera.up.x == cachedCamera.up.x && camera.up.y == cachedCamera.up.y && camera.up.z == cachedCamera.up.z)
+        return cached;
     float iw = 1.0f / (float)w, ih = 1.0f / (float)h;
     out.aspect = (float)w * ih;
     Vector3 f = {camera.target.x - camera.position.x, camera.target.y - camera.position.y,
@@ -158,25 +175,32 @@ static ProjectedSources ProjectSources(Camera3D camera, Texture2D scene) {
         Vector3 d = {s->worldPos.x-camera.position.x, s->worldPos.y-camera.position.y, s->worldPos.z-camera.position.z};
         float z = d.x*f.x + d.y*f.y + d.z*f.z;
         if (!isfinite(z) || z <= 0.01f) continue;
-        float p = Clamp(1.0f - s->lifetime/s->maxLifetime, 0.0f, 1.0f);
+        float p = DistortClamp(1.0f - s->lifetime/s->maxLifetime, 0.0f, 1.0f);
         if (p <= 0.0f || p >= 1.0f) continue;
         Vector2 pos = GetWorldToScreen(s->worldPos, camera);
         if (!isfinite(pos.x) || !isfinite(pos.y)) continue;
         float rad = s->radius * p;
         // Circle/viewport intersection, not a fixed 200-pixel margin.
-        float dx = pos.x - Clamp(pos.x, 0.0f, (float)w);
-        float dy = pos.y - Clamp(pos.y, 0.0f, (float)h);
-        if (hypotf(dx, dy) >= rad) continue;
+        float dx = pos.x - DistortClamp(pos.x, 0.0f, (float)w);
+        float dy = pos.y - DistortClamp(pos.y, 0.0f, (float)h);
+        if (dx*dx + dy*dy >= rad*rad) continue;
         float inner = fmaxf(rad - s->radius * 0.15f, 0.0f);
         float farX = fmaxf(fabsf(pos.x), fabsf(pos.x-(float)w));
         float farY = fmaxf(fabsf(pos.y), fabsf(pos.y-(float)h));
-        if (hypotf(farX, farY) <= inner) continue;
+        if (farX*farX + farY*farY <= inner*inner) continue;
+        // The shader uniform arrays contain 16 elements even in larger pools.
+        if (out.count == 16) break;
         int j = out.count++;
         out.centers[j] = (Vector2){pos.x*iw, 1.0f-pos.y*ih};
         out.radii[j] = s->radius*iw;
         out.strengths[j] = s->strength;
         out.progress[j] = p;
     }
+    cached = out;
+    cachedW = w;
+    cachedH = h;
+    cachedCamera = camera;
+    s_projectionCached = true;
     return out;
 }
 
@@ -221,7 +245,7 @@ static bool BeginMeshPassInternal(Texture2D flowMap, float strength, Vector2 flo
                    snapshot.width == scene.width && snapshot.height == scene.height && snapshot.format == scene.format;
     Texture2D fallback = {rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
     int hasFlow = TextureValid(flowMap) && flowMap.id != scene.id ? 1 : -1;
-    strength = isfinite(strength) ? Clamp(strength, 0.0f, 0.25f) : 0.0f;
+    strength = isfinite(strength) ? DistortClamp(strength, 0.0f, 0.25f) : 0.0f;
     if (!allowInvisible && (!hasScene || strength <= 0.0f)) return false;
     flowSpeed.x = isfinite(flowSpeed.x) ? flowSpeed.x : 0.0f;
     flowSpeed.y = isfinite(flowSpeed.y) ? flowSpeed.y : 0.0f;
@@ -236,7 +260,6 @@ static bool BeginMeshPassInternal(Texture2D flowMap, float strength, Vector2 flo
     Vector2 resolution = {(float)scene.width, (float)scene.height};
     float edgeFade = 1.0f;
     SceneTargets_BeginVFXBody();
-    rlDrawRenderBatchActive();
     rlDisableDepthMask();
     rlEnableColorBlend();
     BeginBlendMode(BLEND_ALPHA);

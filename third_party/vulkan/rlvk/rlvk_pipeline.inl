@@ -86,14 +86,14 @@ static bool rlvkDiskCachePayloadMatches(const rlvkDiskPipelineCacheHeader *heade
 // Fast 64-bit word-at-a-time FNV-1a hash for the 64-byte rlvkPipelineKey (8 iterations instead of 64)
 static inline u64 rlvkHashPipelineKey(const rlvkPipelineKey *key)
 {
-    const u64 *words = (const u64 *)key;
     u64 hash = 14695981039346656037ull;
-    for (size_t i = 0; i < sizeof(rlvkPipelineKey) / sizeof(u64); i++)
+    for (size_t i = 0; i < sizeof(*key); i += sizeof(u64))
     {
-        hash ^= words[i];
-        hash *= 1099511628211ull;
+        u64 word;
+        memcpy(&word, (const unsigned char *)key + i, sizeof(word));
+        hash = (hash ^ word) * 1099511628211ull;
     }
-    return hash;
+    return hash ^ (hash >> 32);
 }
 
 // Get the pipeline-cache file path (driver blob reused across runs for instant creation)
@@ -255,7 +255,7 @@ static VkPipelineColorBlendAttachmentState rlvkGetBlendAttachmentState(const rlv
         .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
         .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
         .alphaBlendOp = VK_BLEND_OP_ADD,
-        .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
+        .colorWriteMask = key->colorWriteMask,
     };
 
     if (!blendEnabled)
@@ -582,7 +582,7 @@ static VkPipeline rlvkBuildPipeline(const rlvkPipelineKey *key)
         .pVertexAttributeDescriptions = attrs,
     };
 
-    bool blendEnabled = (key->blendMode != RLVK_BLEND_DISABLED) && ((int)key->blendMode >= 0);
+    bool blendEnabled = (key->blendMode != RLVK_BLEND_DISABLED);
     VkPipelineColorBlendAttachmentState blendAttachments[8];
     for (u32 a = 0; a < key->colorCount && a < 8; a++)
     {
@@ -677,25 +677,33 @@ static VkPipeline rlvkBuildPipeline(const rlvkPipelineKey *key)
     return pipeline;
 }
 
+// One-based links let a zero-initialized table represent empty buckets.
+static void rlvkIndexPipeline(u32 i)
+{
+    const u64 h = RLVK.pipelineHashes[i];
+    const u32 bucket = (u32)((h ^ (h >> 17)) % RLVK_MAX_PIPELINES);
+    RLVK.pipelineNext[i] = RLVK.pipelineHead[bucket];
+    RLVK.pipelineHead[bucket] = i + 1;
+}
+
+static void rlvkReindexPipelines(void)
+{
+    memset(RLVK.pipelineHead, 0, sizeof(RLVK.pipelineHead));
+    for (int i = 0; i < RLVK.pipelineCount; i++)
+        rlvkIndexPipeline((u32)i);
+}
+
 // Get (or build and cache) the pipeline for a state key. A prewarm may use only
 // part of the table so uncommon runtime variants keep space for lazy creation.
 static VkPipeline rlvkGetPipeline(const rlvkPipelineKey *key, rlvkPipelinePrewarmResult *prewarm)
 {
-    // Direct hot-field pre-filter before full 64-byte comparison: immune to parallel-array
-    // desynchronization when rlUnloadShaderProgram swap-removes entries from RLVK.pipelines[],
-    // and avoids paying a 64-byte hash loop before checking small pipeline tables.
     const int count = RLVK.pipelineCount;
-    for (int i = 0; i < count; i++)
+    const u64 hash = rlvkHashPipelineKey(key);
+    const u32 bucket = (u32)((hash ^ (hash >> 17)) % RLVK_MAX_PIPELINES);
+    for (u32 link = RLVK.pipelineHead[bucket]; link; link = RLVK.pipelineNext[link - 1])
     {
-        const rlvkPipelineKey *k = &RLVK.pipelines[i].key;
-        if ((k->shaderSlot == key->shaderSlot) &&
-            (k->vertexLayout == key->vertexLayout) &&
-            (k->blendMode == key->blendMode) &&
-            (k->topology == key->topology) &&
-            (k->depthTest == key->depthTest) &&
-            (k->depthWrite == key->depthWrite) &&
-            (k->colorFormats[0] == key->colorFormats[0]) &&
-            (memcmp(k, key, sizeof(rlvkPipelineKey)) == 0))
+        const u32 i = link - 1;
+        if (RLVK.pipelineHashes[i] == hash && memcmp(&RLVK.pipelines[i].key, key, sizeof(*key)) == 0)
         {
             if (rlvkDebugFlag("RLVK_PROFILE", &s_dbgProfile))
                 s_profileOps.pipelineHits++;
@@ -708,12 +716,6 @@ static VkPipeline rlvkGetPipeline(const rlvkPipelineKey *key, rlvkPipelinePrewar
     if (prewarm && count >= RLVK_MAX_PIPELINES - RLVK_MAX_PIPELINES / 4)
         return VK_NULL_HANDLE;
 
-    if (RLVK.pipelineCount >= RLVK_MAX_PIPELINES)
-    {
-        TRACELOG(RL_LOG_WARNING, "RLVK: pipeline cache table full - raise RLVK_MAX_PIPELINES");
-        return VK_NULL_HANDLE;
-    }
-
     bool profile = rlvkDebugFlag("RLVK_PROFILE", &s_dbgProfile);
     f64 start = profile ? rlvkProfileNow() : 0;
     VkPipeline pipeline = rlvkBuildPipeline(key);
@@ -725,10 +727,29 @@ static VkPipeline rlvkGetPipeline(const rlvkPipelineKey *key, rlvkPipelinePrewar
     if (pipeline == VK_NULL_HANDLE)
         return VK_NULL_HANDLE;
 
-    RLVK.pipelines[RLVK.pipelineCount].key = *key;
-    RLVK.pipelines[RLVK.pipelineCount].pipeline = pipeline;
-    RLVK.pipelineHashes[RLVK.pipelineCount] = rlvkHashPipelineKey(key);
-    RLVK.pipelineCount++;
+    const bool full = count == RLVK_MAX_PIPELINES;
+    const u32 i = full ? RLVK.pipelineVictim : (u32)RLVK.pipelineCount++;
+    if (full)
+    {
+        // Recorded draws may still reference this handle until the frame fence signals.
+        // Remove only the victim from its collision chain.
+        u64 oldHash = RLVK.pipelineHashes[i];
+        u32 *link = &RLVK.pipelineHead[(oldHash ^ (oldHash >> 17)) % RLVK_MAX_PIPELINES];
+        while (*link && *link != i + 1) link = &RLVK.pipelineNext[*link - 1];
+        if (*link) *link = RLVK.pipelineNext[i];
+        VkPipeline old = RLVK.pipelines[i].pipeline;
+        if (RLVK.boundPipeline == old)
+        {
+            RLVK.boundPipeline = VK_NULL_HANDLE;
+            s_pipelineFastValid = false;
+        }
+        rlvkDeferDestroy(VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, old);
+        RLVK.pipelineVictim = (i + 1) % RLVK_MAX_PIPELINES;
+    }
+    RLVK.pipelines[i].key = *key;
+    RLVK.pipelines[i].pipeline = pipeline;
+    RLVK.pipelineHashes[i] = hash;
+    rlvkIndexPipeline(i);
     if (prewarm)
         *prewarm = RLVK_PREWARM_PIPELINE_CREATED;
     return pipeline;
@@ -759,7 +780,7 @@ static rlvkPipelinePrewarmResult rlvkPrewarmPipeline(u32 shaderSlot, unsigned sh
     else
     {
         const rlvkFramebufferSlot *fb = &RLVK.fbSlots[framebufferId];
-        if (!fb->inUse)
+        if (!rlvkFramebufferValid(fb))
             return RLVK_PREWARM_PIPELINE_SKIPPED;
         rlvkTextureSlot *colors[8] = {0};
         rlvkTextureSlot *depth = NULL;
@@ -775,6 +796,8 @@ static rlvkPipelinePrewarmResult rlvkPrewarmPipeline(u32 shaderSlot, unsigned sh
         key.depthResolve = msaa && depth;
     }
 
+    key.colorWriteMask = (unsigned char)(RLVK.State.colorMask[0] | (RLVK.State.colorMask[1] << 1) |
+                                         (RLVK.State.colorMask[2] << 2) | (RLVK.State.colorMask[3] << 3));
     key.shaderSlot = (unsigned short)shaderSlot;
     key.topology = 1; // triangle list
     key.vertexLayout = vertexLayout;
@@ -783,6 +806,7 @@ static rlvkPipelinePrewarmResult rlvkPrewarmPipeline(u32 shaderSlot, unsigned sh
     key.polygonMode = VK_POLYGON_MODE_FILL;
     key.depthTest = depthTest;
     key.depthWrite = depthWrite;
+    key.depthCompareOp = RLVK.State.depthCompareOp;
     if (blendMode == RLVK_PREWARM_BLEND_MIN)
     {
         key.blendMode = RL_BLEND_CUSTOM;
@@ -842,6 +866,8 @@ static rlvkPipelineKey rlvkCurrentPipelineKey(unsigned char topology, unsigned s
     for (u32 a = 0; a < RLVK.scope.colorCount && a < 8; a++)
         key.colorFormats[a] = RLVK.scope.colorFormats[a];
     key.depthFormat = scopeHasDepth ? scopeDepthFormat : VK_FORMAT_UNDEFINED;
+    key.colorWriteMask = (unsigned char)(RLVK.State.colorMask[0] | (RLVK.State.colorMask[1] << 1) |
+                                         (RLVK.State.colorMask[2] << 2) | (RLVK.State.colorMask[3] << 3));
     key.shaderSlot = (unsigned short)shaderSlot;
     key.topology = topology;
     key.vertexLayout = vertexLayout;
@@ -879,6 +905,9 @@ static rlvkPipelineKey rlvkCurrentPipelineKey(unsigned char topology, unsigned s
 
 static bool rlvkBindPipeline(VkCommandBuffer cmdBuffer, unsigned char topology, unsigned short vertexLayout, u32 shaderSlot)
 {
+    if (!RLVK.scopeOpen || shaderSlot >= RLVK_MAX_SHADER_SLOTS ||
+        !RLVK.shaderSlots[shaderSlot].vertMod || !RLVK.shaderSlots[shaderSlot].fragMod)
+        return false;
     if (s_pipelineFastValid && (RLVK.State.stateGeneration == s_lastGeneration) &&
         (shaderSlot == s_lastShaderSlot) && (vertexLayout == s_lastVertexLayout) && (topology == s_lastTopology))
     {
@@ -939,9 +968,9 @@ static bool rlvkBindPipeline(VkCommandBuffer cmdBuffer, unsigned char topology, 
 
     if (RLVK.State.scissorEnabled)
     {
-        int sx = RLVK.State.scissorX;
-        int sy = RLVK.scope.flipY ? ((int)RLVK.scope.height - (RLVK.State.scissorY + RLVK.State.scissorH)) : RLVK.State.scissorY;
-        int scw = RLVK.State.scissorW, sch = RLVK.State.scissorH;
+        ill sx = RLVK.State.scissorX;
+        ill sy = RLVK.scope.flipY ? ((ill)RLVK.scope.height - ((ill)RLVK.State.scissorY + RLVK.State.scissorH)) : RLVK.State.scissorY;
+        ill scw = RLVK.State.scissorW, sch = RLVK.State.scissorH;
         if (sx < 0)
         {
             scw += sx;
@@ -1001,10 +1030,10 @@ static void rlvkFlipToSwapchain(VkCommandBuffer cmdBuffer)
                                               },
                                               {
                                                   VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                                                  .srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                                  .srcStageMask = VK_PIPELINE_STAGE_2_BLIT_BIT,
                                                   .dstStageMask = VK_PIPELINE_STAGE_2_BLIT_BIT,
                                                   .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                                  .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                                  .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
                                                   .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                                   .image = RLVK.swapchainImages[imageIndex],
                                                   .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
@@ -1029,10 +1058,9 @@ static void rlvkFlipToSwapchain(VkCommandBuffer cmdBuffer)
                                               VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
                                               .srcStageMask = VK_PIPELINE_STAGE_2_BLIT_BIT,
                                               .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                              .dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                                              .dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                                              .dstStageMask = VK_PIPELINE_STAGE_2_NONE,
                                               .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                              .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                              .newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
                                               .image = RLVK.swapchainImages[imageIndex],
                                               .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
                                           },
@@ -1058,99 +1086,103 @@ bool rlvkInitFrameRing(void)
 {
     for (int i = 0; i < RLVK_FRAME_INDEX_COUNT; i++)
     {
-        RLVK_CHECK(vkCreateCommandPool(RLVK.device,
+        if (vkCreateCommandPool(RLVK.device,
                                        &(VkCommandPoolCreateInfo){
                                            VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
                                            .queueFamilyIndex = RLVK.graphicsFamily,
                                        },
-                                       RLVK_ALLOC, &RLVK.cmdPools[i]));
+                                       RLVK_ALLOC, &RLVK.cmdPools[i]) != VK_SUCCESS) return false;
 
-        RLVK_CHECK(vkAllocateCommandBuffers(RLVK.device,
+        if (vkAllocateCommandBuffers(RLVK.device,
                                             &(VkCommandBufferAllocateInfo){
                                                 VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
                                                 .commandPool = RLVK.cmdPools[i],
                                                 .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
                                                 .commandBufferCount = 1,
                                             },
-                                            &RLVK.cmdBuffers[i]));
+                                            &RLVK.cmdBuffers[i]) != VK_SUCCESS) return false;
 
-        if (!RLVK.Caps.pushDescriptor)
-        {
-            RLVK_CHECK(vkCreateDescriptorPool(RLVK.device,
-                                              &(VkDescriptorPoolCreateInfo){
-                                                  VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-                                                  .maxSets = RLVK_DESC_SETS_PER_FRAME,
-                                                  .poolSizeCount = 3,
-                                                  .pPoolSizes = (VkDescriptorPoolSize[]){
-                                                      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, RLVK_DESC_SETS_PER_FRAME * RLVK_MAX_TEXTURE_UNITS},
-                                                      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, RLVK_DESC_SETS_PER_FRAME * 2},
-                                                      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, RLVK_DESC_SETS_PER_FRAME * RLVK_SET0_SSBO_COUNT},
-                                                  },
-                                              },
-                                              RLVK_ALLOC, &RLVK.descPools[i]));
-        }
+        if (!RLVK.Caps.pushDescriptor && !rlvkCreateGraphicsPool(&RLVK.descPools[i]))
+            return false;
     }
     return true;
 }
 
-// LINKAGE FIX: Xóa từ khóa static
-bool rlvkCreateBatchBacking(int bufferElements, rlvkBatchBackingBuffer *out)
+static bool rlvkCreateMappedBuffer(VkDeviceSize size, VkBufferUsageFlags usage, rlvkBatchBackingBuffer *out)
 {
-    size_t posBytes = (size_t)bufferElements * 3 * 4 * sizeof(f32);
-    size_t uvBytes = (size_t)bufferElements * 2 * 4 * sizeof(f32);
-    size_t nrmBytes = (size_t)bufferElements * 3 * 4 * sizeof(f32);
-    size_t colBytes = (size_t)bufferElements * 4 * 4 * sizeof(unsigned char);
-    size_t idxBytes = (size_t)bufferElements * 6 * sizeof(unsigned int);
-    VkDeviceSize total = (VkDeviceSize)(posBytes + uvBytes + nrmBytes + colBytes + idxBytes);
-
-    RLVK_CHECK(vkCreateBuffer(RLVK.device,
-                              &(VkBufferCreateInfo){
-                                  VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-                                  .size = total,
-                                  .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                  .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-                              },
-                              RLVK_ALLOC, &out->buffer));
-
-    VkMemoryRequirements memReq;
-    vkGetBufferMemoryRequirements(RLVK.device, out->buffer, &memReq);
-
-    out->memory = rlvkAllocMemory(memReq, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-
-    RLVK_CHECK(vkBindBufferMemory(RLVK.device, out->buffer, out->memory, 0));
-    RLVK_CHECK(vkMapMemory(RLVK.device, out->memory, 0, total, 0, &out->mapped));
-
-    out->sizeBytes = (u32)total;
+    if (!size || size > UINT32_MAX || size > SIZE_MAX)
+        return false;
+    rlvkBatchBackingBuffer b = {0};
+    VkBufferCreateInfo info = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size,
+                               .usage = usage, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
+    if (vkCreateBuffer(RLVK.device, &info, RLVK_ALLOC, &b.buffer) != VK_SUCCESS)
+        return false;
+    VkMemoryRequirements req;
+    vkGetBufferMemoryRequirements(RLVK.device, b.buffer, &req);
+    b.memory = rlvkAllocMemory(req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if (!b.memory || vkBindBufferMemory(RLVK.device, b.buffer, b.memory, 0) != VK_SUCCESS ||
+        vkMapMemory(RLVK.device, b.memory, 0, size, 0, &b.mapped) != VK_SUCCESS)
+    {
+        vkDestroyBuffer(RLVK.device, b.buffer, RLVK_ALLOC);
+        if (b.memory) vkFreeMemory(RLVK.device, b.memory, RLVK_ALLOC);
+        return false;
+    }
+    b.sizeBytes = (u32)size;
+    *out = b;
     return true;
 }
 
-// LINKAGE FIX: Xóa từ khóa static
+bool rlvkCreateBatchBacking(int elements, rlvkBatchBackingBuffer *out)
+{
+    return elements > 0 && rlvkCreateMappedBuffer((VkDeviceSize)elements * 168u,
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+        VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
+        VK_BUFFER_USAGE_TRANSFER_SRC_BIT, out);
+}
+
 void rlvkDestroyBatchBacking(rlvkBatchBackingBuffer *b)
 {
-    if (b->memory)
-    {
-        vkUnmapMemory(RLVK.device, b->memory);
-        vkFreeMemory(RLVK.device, b->memory, RLVK_ALLOC);
-    }
-    if (b->buffer)
-        vkDestroyBuffer(RLVK.device, b->buffer, RLVK_ALLOC);
+    if (b->mapped) vkUnmapMemory(RLVK.device, b->memory);
+    if (b->buffer) vkDestroyBuffer(RLVK.device, b->buffer, RLVK_ALLOC);
+    if (b->memory) vkFreeMemory(RLVK.device, b->memory, RLVK_ALLOC);
     memset(b, 0, sizeof(*b));
+}
+
+// Grow without submitting the frame. Previously recorded draws keep the old allocation.
+// A new epoch forces the next UBO snapshot to use the new buffer, even for unchanged data.
+static bool rlvkReserveArena(u32 frame, VkDeviceSize bytes)
+{
+    rlvkBatchBackingBuffer *arena = &RLVK.arena[frame];
+    if (RLVK.arenaOffset[frame] + bytes <= arena->sizeBytes)
+        return true;
+    const VkDeviceSize maxBytes = (UINT32_MAX / 168u) * 168u;
+    VkDeviceSize target = (VkDeviceSize)arena->sizeBytes * 2;
+    if (target < bytes) target = bytes;
+    if (target > maxBytes) target = maxBytes;
+    rlvkBatchBackingBuffer next = {0};
+    if (bytes <= maxBytes && rlvkCreateBatchBacking((int)((target + 167) / 168), &next))
+    {
+        rlvkDeferDestroy(arena->buffer, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, arena->memory, VK_NULL_HANDLE);
+        *arena = next;
+        RLVK.arenaOffset[frame] = 0;
+        RLVK.State.cbEpoch++;
+        RLVK.lastUboShader = NULL;
+        return true;
+    }
+    if (bytes > arena->sizeBytes) return false;
+    rlvkFlushFrame();
+    return RLVK.frameActive;
 }
 
 static u32 rlvkFindMemoryType(u32 typeBits, VkMemoryPropertyFlags wanted)
 {
-    static VkPhysicalDevice s_cachedDev = VK_NULL_HANDLE;
-    static VkPhysicalDeviceMemoryProperties s_memProps;
-    if (s_cachedDev != RLVK.physicalDevice)
-    {
-        vkGetPhysicalDeviceMemoryProperties(RLVK.physicalDevice, &s_memProps);
-        s_cachedDev = RLVK.physicalDevice;
-    }
-    for (u32 i = 0; i < s_memProps.memoryTypeCount; i++)
-        if ((typeBits & (1u << i)) && (s_memProps.memoryTypes[i].propertyFlags & wanted) == wanted)
+    const VkPhysicalDeviceMemoryProperties *props = &RLVK.memoryProperties;
+    for (u32 i = 0; i < props->memoryTypeCount; i++)
+        if ((typeBits & (1u << i)) && (props->memoryTypes[i].propertyFlags & wanted) == wanted)
             return i;
     return UINT32_MAX;
 }
+
 
 // LINKAGE FIX: Xóa từ khóa static
 VkDeviceMemory rlvkAllocMemory(VkMemoryRequirements memReq, VkMemoryPropertyFlags props)
@@ -1164,7 +1196,9 @@ VkDeviceMemory rlvkAllocMemory(VkMemoryRequirements memReq, VkMemoryPropertyFlag
 
     u32 memTypeIndex = rlvkFindMemoryType(memReq.memoryTypeBits, effectiveProps);
     if (memTypeIndex == UINT32_MAX)
-        memTypeIndex = rlvkFindMemoryType(memReq.memoryTypeBits, 0);
+        memTypeIndex = rlvkFindMemoryType(memReq.memoryTypeBits, props & ~VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (memTypeIndex == UINT32_MAX)
+        return VK_NULL_HANDLE;
 
     VkMemoryPriorityAllocateInfoEXT priorityInfo = {
         VK_STRUCTURE_TYPE_MEMORY_PRIORITY_ALLOCATE_INFO_EXT,

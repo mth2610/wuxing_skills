@@ -33,15 +33,27 @@ static VkRenderPass rlvkGetRenderPass(const rlvkRenderPassKey *key)
         }
     }
 
-    if (count >= RLVK_MAX_RENDER_PASSES)
+    if (count == RLVK.renderPassCapacity)
     {
-        TRACELOG(RL_LOG_WARNING, "RLVK: render-pass cache full (%d), raise RLVK_MAX_RENDER_PASSES", RLVK_MAX_RENDER_PASSES);
-        return VK_NULL_HANDLE;
+        size_t capacity = count ? (size_t)count * 2 : RLVK_MAX_RENDER_PASSES;
+        if (capacity <= count || capacity > INT32_MAX || capacity > SIZE_MAX/sizeof(*RLVK.renderPasses))
+            return VK_NULL_HANDLE;
+        rlvkRenderPassEntry *entries = RL_REALLOC(RLVK.renderPasses, capacity * sizeof(*entries));
+        if (!entries) return VK_NULL_HANDLE;
+        RLVK.renderPasses = entries;
+        RLVK.renderPassCapacity = capacity;
     }
 
     VkSampleCountFlagBits samples = (key->samples > 1) ? (VkSampleCountFlagBits)key->samples : VK_SAMPLE_COUNT_1_BIT;
     bool hasDepth = (key->depthFormat != VK_FORMAT_UNDEFINED);
     u32 attCount = 0;
+    // Reopening a render pass with LOAD must see the previous pass' stores,
+    // including multisampled attachments whose layouts never change.
+    const VkPipelineStageFlags stages = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    const VkAccessFlags writes = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    const VkAccessFlags accesses = writes | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+    const VkSubpassDependency dep = {VK_SUBPASS_EXTERNAL,0,stages,stages,writes,accesses,VK_DEPENDENCY_BY_REGION_BIT};
     VkAttachmentDescription atts[RLVK_MAX_SCOPE_ATTACHMENTS];
     VkAttachmentReference colorRefs[8], resolveRef, depthRef;
 
@@ -166,6 +178,12 @@ static VkRenderPass rlvkGetRenderPass(const rlvkRenderPassKey *key)
                                                     .pAttachments = atts2,
                                                     .subpassCount = 1,
                                                     .pSubpasses = &subpass2,
+                                                    .dependencyCount = 1,
+                                                    .pDependencies = &(VkSubpassDependency2){
+                                                        VK_STRUCTURE_TYPE_SUBPASS_DEPENDENCY_2, .srcSubpass = VK_SUBPASS_EXTERNAL,
+                                                        .dstSubpass = 0, .srcStageMask = stages, .dstStageMask = stages,
+                                                        .srcAccessMask = writes, .dstAccessMask = accesses,
+                                                        .dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT},
                                                 },
                                                 RLVK_ALLOC, &pass2);
         if (res2 != VK_SUCCESS)
@@ -191,8 +209,7 @@ static VkRenderPass rlvkGetRenderPass(const rlvkRenderPassKey *key)
                                               .pResolveAttachments = key->hasResolve ? &resolveRef : NULL,
                                               .pDepthStencilAttachment = hasDepth ? &depthRef : NULL,
                                           },
-                                          // No subpass dependencies: rlvk orders everything with explicit barriers outside
-                                          // the pass, exactly like the dynamic-rendering path did
+                                          .dependencyCount = 1, .pDependencies = &dep,
                                       },
                                       RLVK_ALLOC, &pass);
     if (res != VK_SUCCESS)
@@ -208,6 +225,8 @@ static VkRenderPass rlvkGetRenderPass(const rlvkRenderPassKey *key)
 // Get (or build and cache) the framebuffer for a pass + attachment view set
 static VkFramebuffer rlvkGetFramebuffer(VkRenderPass pass, const VkImageView *views, u32 viewCount, u32 width, u32 height)
 {
+    if (!viewCount || viewCount > RLVK_MAX_SCOPE_ATTACHMENTS || !width || !height) return VK_NULL_HANDLE;
+    for (u32 v = 0; v < viewCount; v++) if (!views[v]) return VK_NULL_HANDLE;
     const u32 count = RLVK.framebufferCount;
     const VkImageView firstView = viewCount ? views[0] : VK_NULL_HANDLE;
     for (u32 i = 0; i < count; i++)
@@ -267,7 +286,7 @@ static void rlvkEvictFramebuffersForView(VkImageView view)
 {
     if (view == VK_NULL_HANDLE)
         return;
-    for (u32 i = 0; i < RLVK.framebufferCount;)
+    for (int i = 0; i < RLVK.framebufferCount;)
     {
         rlvkFramebufferEntry *e = &RLVK.framebuffers[i];
         bool hit = false;
@@ -318,6 +337,7 @@ static void rlvkBeginScopeRenderPass(VkCommandBuffer cmdBuffer, const rlvkRender
                              .pClearValues = clears,
                          },
                          VK_SUBPASS_CONTENTS_INLINE);
+    RLVK.scopeOpen = true;
     rlvkProfileBeginScope(profileSlot, key, width, height);
 }
 
@@ -346,43 +366,6 @@ static bool rlvkDeferFramebufferDepthSample(u32 id)
 // FBO's colours nevertheless become shader inputs before the next FBO opens: without
 // this transition an FBO-to-FBO switch leaves the previous colour image in
 // COLOR_ATTACHMENT_OPTIMAL and any compositor sampling it is undefined.
-static void rlvkCloseFramebufferColorsForSwitch(VkCommandBuffer cmdBuffer, u32 id)
-{
-    if (id == 0 || id >= RLVK_MAX_FRAMEBUFFER_SLOTS)
-        return;
-    rlvkFramebufferSlot *old = &RLVK.fbSlots[id];
-    rlvkDeferFramebufferDepthSample(id);
-    VkImageMemoryBarrier2 barriers[8];
-    u32 count = 0;
-    for (u32 c = 0; c < old->colorCount && c < 8; c++)
-    {
-        u32 texSlot = old->colorTextures[c];
-        if (!texSlot || texSlot >= RLVK_MAX_TEXTURE_SLOTS)
-            continue;
-        rlvkTextureSlot *color = &RLVK.textureSlots[texSlot];
-        if (!color->image || color->currentLayout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-            continue;
-        barriers[count++] = (VkImageMemoryBarrier2){
-            VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-            .srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-            .srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-            .dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-            .dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-            .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-            .image = color->image,
-            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, (u32)(color->mipCount > 0 ? color->mipCount : 1), 0, (u32)(color->arrayLayers > 0 ? color->arrayLayers : 1)},
-        };
-        color->currentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    }
-    if (count)
-        vk.CmdPipelineBarrier2(cmdBuffer, &(VkDependencyInfo){
-                                              VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-                                              .imageMemoryBarrierCount = count,
-                                              .pImageMemoryBarriers = barriers,
-                                          });
-}
-
 static u32 rlvkGetFramebufferAttachments(const rlvkFramebufferSlot *f, rlvkTextureSlot *colors[8],
                                           rlvkTextureSlot **depth)
 {
@@ -407,13 +390,7 @@ static bool rlvkFramebufferUsesMsaa(const rlvkFramebufferSlot *f, u32 colorCount
 
 void rlEnableFramebuffer(unsigned int id)
 {
-    if (RLVK.State.currentFramebufferSlot != id)
-    {
-        RLVK.State.stateGeneration++;
-        RLVK.State.currentFramebufferSlot = id;
-    }
-    if (!isGpuReady || id == 0 || id >= RLVK_MAX_FRAMEBUFFER_SLOTS)
-        return;
+    if (!isGpuReady || !id || id >= RLVK_MAX_FRAMEBUFFER_SLOTS || !rlvkFramebufferValid(&RLVK.fbSlots[id])) return;
     if (RLVK.scope.fbSlot == id && RLVK.frameActive)
         return; // this framebuffer's scope is already open
 
@@ -430,14 +407,12 @@ void rlEnableFramebuffer(unsigned int id)
     if (!color && !fbDepth)
         return; // nothing attached yet
 
-    u32 previousId = RLVK.scope.fbSlot;
+    if (RLVK.scope.fbSlot) rlDisableFramebuffer();
     if (!RLVK.scopeOpen && (RLVK.pendingClearColor || RLVK.pendingClearDepth))
         rlvkEnsureScopeOpen();
-    if (RLVK.scopeOpen)
-    {
-        rlvkCloseScopeIfOpen(cmdBuffer);
-        rlvkCloseFramebufferColorsForSwitch(cmdBuffer, previousId);
-    }
+    rlvkCloseScopeIfOpen(cmdBuffer);
+    RLVK.State.stateGeneration++;
+    RLVK.State.currentFramebufferSlot = id;
 
     bool fbMsaa = rlvkFramebufferUsesMsaa(f, colorCount, fbDepth);
     int fbMip = color ? f->colorMips[0] : f->depthMip;
@@ -569,7 +544,7 @@ void rlDisableFramebuffer(void)
             VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
             .srcStageMask = wasUndefined ? VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
             .srcAccessMask = wasUndefined ? 0 : VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-            .dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
             .dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
             .oldLayout = color->currentLayout,
             .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -600,8 +575,8 @@ void rlDisableFramebuffer(void)
             // DEPTH_STENCIL_ATTACHMENT_OPTIMAL (the scope-open guard then skips re-transitioning it).
             batchedBarriers[barrierCount++] = (VkImageMemoryBarrier2){
                 VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                .srcStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                .srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                .srcStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                .srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                 .dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
                 .dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT,
                 .oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
@@ -635,9 +610,12 @@ void rlDisableFramebuffer(void)
             bool wasUndefined = (depth->currentLayout == VK_IMAGE_LAYOUT_UNDEFINED);
             batchedBarriers[barrierCount++] = (VkImageMemoryBarrier2){
                 VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                .srcStageMask = wasUndefined ? VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT : (VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT),
-                .srcAccessMask = wasUndefined ? 0 : VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                .dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                .srcStageMask = wasUndefined ? VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT :
+                    (VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT |
+                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT),
+                .srcAccessMask = wasUndefined ? 0 :
+                    (VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
+                .dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                 .dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
                 .oldLayout = depth->currentLayout,
                 .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -696,8 +674,8 @@ static bool rlvkRefreshDepthTwin(u32 textureSlot, u32 profileSlot)
     VkImageMemoryBarrier2 barriers[2] = {
         {
             VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-            .srcStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-            .srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+            .srcStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            .srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
             .dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
             .dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT,
             .oldLayout = depth->currentLayout,
@@ -800,7 +778,7 @@ static void rlvkOpenSwapchainScope(VkCommandBuffer cmdBuffer)
                              clearColor ? &clearColorVal : NULL,
                              clearDepth ? &clearDepthVal : NULL, 0);
     rlvkSetSwapchainScopeMeta();
-    RLVK.scopeOpen = true;
+    if (!RLVK.scopeOpen) return;
     RLVK.swapchainInitialized = true;
     RLVK.pendingClearColor = false;
     RLVK.pendingClearDepth = false;
@@ -866,7 +844,7 @@ static void rlvkOpenFboScope(VkCommandBuffer cmdBuffer, u32 id)
         batchedBarriers[barrierCount++] = (VkImageMemoryBarrier2){
             VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
             .srcStageMask = wasGeneral ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
-                            : wasRead  ? (VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
+                            : wasRead  ? (VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
                                        : VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
             .srcAccessMask = wasGeneral ? (VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT)
                              : wasRead  ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT
@@ -887,11 +865,14 @@ static void rlvkOpenFboScope(VkCommandBuffer cmdBuffer, u32 id)
         batchedBarriers[barrierCount++] = (VkImageMemoryBarrier2){
             VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
             .srcStageMask = wasSampled
-                                ? (VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT)
+                                ? (VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT)
                                 : (VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT),
             .srcAccessMask = wasSampled ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : 0,
-            .dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-            .dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+            // Depth resolve writes execute in COLOR_ATTACHMENT_OUTPUT.
+            .dstStageMask = fbMsaa ? VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT :
+                VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+            .dstAccessMask = fbMsaa ? VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT :
+                VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
             .oldLayout = wasSampled ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
             .newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
             .image = depth->image,
@@ -923,7 +904,7 @@ static void rlvkOpenFboScope(VkCommandBuffer cmdBuffer, u32 id)
     {
         scopeViews[scopeViewCount++] = f->msColorView;
         rpKey.colorFormats[0] = colors[0]->format;
-        scopeViews[scopeViewCount++] = (f->colorLayers[0] >= 0 || f->colorMips[0] > 0)
+        scopeViews[scopeViewCount++] = (f->colorLayers[0] >= 0 || f->colorMips[0] > 0 || colors[0]->mipCount > 1 || colors[0]->arrayLayers > 1)
                                            ? rlvkGetTextureLayerView(colors[0], f->colorMips[0], f->colorLayers[0] >= 0 ? f->colorLayers[0] : 0)
                                            : colors[0]->view;
     }
@@ -934,7 +915,7 @@ static void rlvkOpenFboScope(VkCommandBuffer cmdBuffer, u32 id)
             // Match actual channel index in f->colorTextures for layer/mip metadata
             int layer = f->colorLayers[c];
             int mip = f->colorMips[c];
-            VkImageView cv = (layer >= 0 || mip > 0 || colors[c]->viewType == VK_IMAGE_VIEW_TYPE_CUBE || colors[c]->viewType == VK_IMAGE_VIEW_TYPE_2D_ARRAY)
+            VkImageView cv = (layer >= 0 || colors[c]->mipCount > 1 || colors[c]->viewType == VK_IMAGE_VIEW_TYPE_CUBE || colors[c]->viewType == VK_IMAGE_VIEW_TYPE_2D_ARRAY)
                                  ? rlvkGetTextureLayerView(colors[c], mip, layer >= 0 ? layer : 0)
                                  : colors[c]->view;
             scopeViews[scopeViewCount++] = cv;
@@ -945,7 +926,7 @@ static void rlvkOpenFboScope(VkCommandBuffer cmdBuffer, u32 id)
     VkImageView dv = VK_NULL_HANDLE;
     if (fbHasDepth)
     {
-        dv = (f->depthLayer >= 0 || f->depthMip > 0 || depth->viewType == VK_IMAGE_VIEW_TYPE_2D_ARRAY)
+        dv = (f->depthLayer >= 0 || depth->mipCount > 1 || depth->viewType == VK_IMAGE_VIEW_TYPE_2D_ARRAY)
                  ? rlvkGetTextureLayerView(depth, f->depthMip, f->depthLayer >= 0 ? f->depthLayer : 0)
                  : depth->view;
     }
@@ -978,7 +959,7 @@ static void rlvkOpenFboScope(VkCommandBuffer cmdBuffer, u32 id)
     rlvkBeginScopeRenderPass(cmdBuffer, &rpKey, scopeViews, scopeViewCount, (u32)fbW, (u32)fbH,
                              RLVK.pendingClearColor ? &clearColorVal : NULL,
                              RLVK.pendingClearDepth ? &clearDepthVal : NULL, id);
-    RLVK.scopeOpen = true;
+    if (!RLVK.scopeOpen) return;
     RLVK.pendingClearColor = false;
     RLVK.pendingClearDepth = false;
 }
@@ -995,15 +976,15 @@ static void rlvkEnsureScopeOpen(void)
         rlvkOpenFboScope(cmdBuffer, RLVK.scope.fbSlot);
 }
 
-// Wait the fences of every frame slot except the recording one: full completion of submitted
-// work without vkDeviceWaitIdle's whole-device drain (the recording slot's fence is reset with
-// nothing pending, so including it would deadlock)
+// Wait only for submitted slots. A failed submit can leave a fence unsignaled forever.
 static void rlvkWaitInFlightFrames(void)
 {
+    if (RLVK.frameFailed) return;
     u32 recording = RLVK.frameActive ? (u32)(RLVK.frameCounter % RLVK_FRAME_INDEX_COUNT) : UINT32_MAX;
     for (u32 i = 0; i < RLVK_FRAME_INDEX_COUNT; i++)
         if ((i != recording) && (RLVK.frameFences[i] != VK_NULL_HANDLE))
-            rlvkProfileWaitFences(RLVK.device, 1, &RLVK.frameFences[i], VK_TRUE, UINT64_MAX);
+            if (rlvkProfileWaitFences(RLVK.device, 1, &RLVK.frameFences[i], VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+            { rlvkStopFrame("fence wait"); return; }
 }
 
 // Submit the current recording, wait for it, resume recording in the same frame (same arena and
@@ -1024,26 +1005,25 @@ static void rlvkFlushFrame(void)
     if (openFb)
         rlDisableFramebuffer();
     rlvkCloseScopeIfOpen(cmdBuffer);
-    vk.EndCommandBuffer(cmdBuffer);
-
-    vk.QueueSubmit2(RLVK.graphicsQueue, 1, &(VkSubmitInfo2){
+    if (vk.EndCommandBuffer(cmdBuffer) != VK_SUCCESS ||
+        vkResetFences(RLVK.device, 1, &RLVK.frameFences[frameIndex]) != VK_SUCCESS)
+    { rlvkStopFrame("flush end"); return; }
+    // The acquired image is only used by the final blit, so wait at presentation.
+    if (vk.QueueSubmit2(RLVK.graphicsQueue, 1, &(VkSubmitInfo2){
                                                VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
-                                               .waitSemaphoreInfoCount = RLVK.acquireWaited ? 0u : 1u,
-                                               .pWaitSemaphoreInfos = &(VkSemaphoreSubmitInfo){VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = RLVK.acquireSemaphores[frameIndex], .stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT},
                                                .commandBufferInfoCount = 1,
                                                .pCommandBufferInfos = &(VkCommandBufferSubmitInfo){VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = cmdBuffer},
                                            },
-                    RLVK.frameFences[frameIndex]);
-    RLVK.acquireWaited = true;
-
-    rlvkProfileWaitFences(RLVK.device, 1, &RLVK.frameFences[frameIndex], VK_TRUE, UINT64_MAX);
-    vkResetFences(RLVK.device, 1, &RLVK.frameFences[frameIndex]);
+                    RLVK.frameFences[frameIndex]) != VK_SUCCESS ||
+        rlvkProfileWaitFences(RLVK.device, 1, &RLVK.frameFences[frameIndex], VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+    { rlvkStopFrame("flush submit/wait"); return; }
     RLVK.arenaOffset[frameIndex] = 0; // the drained submission consumed all arena data: reuse from the start
 
     // Resume recording into the same frame: fresh command buffer, content preserved (LOAD)
-    vkResetCommandPool(RLVK.device, RLVK.cmdPools[frameIndex], 0);
-    vk.BeginCommandBuffer(cmdBuffer, &(VkCommandBufferBeginInfo){
-                                         VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT});
+    if (vkResetCommandPool(RLVK.device, RLVK.cmdPools[frameIndex], 0) != VK_SUCCESS ||
+        vk.BeginCommandBuffer(cmdBuffer, &(VkCommandBufferBeginInfo){
+                                         VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT}) != VK_SUCCESS)
+    { rlvkStopFrame("resume"); return; }
     RLVK.boundPipeline = VK_NULL_HANDLE;                    // pipeline binding is command-buffer state too
     memset(RLVK.pushedView, 0, sizeof(RLVK.pushedView));    // push-descriptor state resets with the command buffer
     memset(RLVK.pushedSsbo, 0xFF, sizeof(RLVK.pushedSsbo)); // graphics-SSBO pushes die with the cb too (0xFF = never pushed)
@@ -1056,12 +1036,7 @@ static void rlvkFlushFrame(void)
     // also invalidated the shadowed UBO regions
     memset(RLVK.shadowUbo, 0, sizeof(RLVK.shadowUbo));
     RLVK.set0Dirty = true;
-    if (!RLVK.Caps.pushDescriptor && RLVK.descPools[frameIndex])
-    {
-        vkResetDescriptorPool(RLVK.device, RLVK.descPools[frameIndex], 0);
-        RLVK.set0CacheCount[frameIndex] = 0; // pool reset freed every cached snapshot set
-        RLVK.boundSet0 = VK_NULL_HANDLE;
-    }
+    rlvkResetGraphicsPool(frameIndex);
     rlvkResetComputeCache();
     if (RLVK.computeDescPools[frameIndex])
         vkResetDescriptorPool(RLVK.device, RLVK.computeDescPools[frameIndex], 0);
@@ -1166,6 +1141,7 @@ void rlvkPassMark(const char *label)
         for (int i = 0; i < s_markCount; i++)
         {
             f64 ms = s_marks[i].sumMs / (s_marks[i].hits ? s_marks[i].hits : 1);
+            (void)ms;
             TRACELOG(RL_LOG_WARNING, "VKPASS %-16s %7.3f ms %5.1f%%", s_marks[i].name, ms, total > 0.0 ? 100.0 * ms / total : 0.0);
             TRACELOG(RL_LOG_WARNING, "VKGEOM %s hits=%u draws=%llu indirect=%llu vertices=%llu triangles=%llu",
                      s_marks[i].name, s_marks[i].hits, (unsigned long long)s_marks[i].geometry.draws,
@@ -1235,8 +1211,8 @@ void rlBlitFramebuffer(int srcX, int srcY, int srcWidth, int srcHeight, int dstX
                                               },
                                               {
                                                   VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                                                  .srcStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                                                  .srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                                                  .srcStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                                  .srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                                                   .dstStageMask = VK_PIPELINE_STAGE_2_BLIT_BIT,
                                                   .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
                                                   .oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
@@ -1376,6 +1352,11 @@ void rlDisableBackfaceCulling(void)
 // Set color mask active for screen read/draw
 void rlColorMask(bool r, bool g, bool b, bool a)
 {
+    if (RLVK.State.colorMask[0] == r && RLVK.State.colorMask[1] == g &&
+        RLVK.State.colorMask[2] == b && RLVK.State.colorMask[3] == a)
+        return;
+    if (RLVK.State.vertexCounter) rlDrawRenderBatchActive();
+    RLVK.State.stateGeneration++;
     RLVK.State.colorMask[0] = r;
     RLVK.State.colorMask[1] = g;
     RLVK.State.colorMask[2] = b;

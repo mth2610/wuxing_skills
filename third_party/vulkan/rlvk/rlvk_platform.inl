@@ -71,8 +71,7 @@ static void rlvkDestroySwapchainSizedObjects(void)
         rlvkEvictFramebuffersForView(RLVK.interView[i]);
         rlvkEvictFramebuffersForView(RLVK.msaaView[i]);
     }
-    for (int i = 0; i < RLVK_MAX_SWAPCHAIN_IMAGES; i++)
-        rlvkEvictFramebuffersForView(RLVK.swapchainViews[i]);
+    RLVK.havePresented = false;
     rlvkDrainAllDeadResources();
 
     for (int i = 0; i < RLVK_FRAME_INDEX_COUNT; i++)
@@ -107,11 +106,8 @@ static void rlvkDestroySwapchainSizedObjects(void)
     }
     for (int i = 0; i < RLVK_MAX_SWAPCHAIN_IMAGES; i++)
     {
-        if (RLVK.swapchainViews[i])
-            vkDestroyImageView(RLVK.device, RLVK.swapchainViews[i], RLVK_ALLOC);
         if (RLVK.renderSemaphores[i])
             vkDestroySemaphore(RLVK.device, RLVK.renderSemaphores[i], RLVK_ALLOC);
-        RLVK.swapchainViews[i] = VK_NULL_HANDLE;
         RLVK.renderSemaphores[i] = VK_NULL_HANDLE;
         RLVK.swapchainImages[i] = VK_NULL_HANDLE;
     }
@@ -131,6 +127,7 @@ void rlvkDetachSurface(void)
 {
     if (!isGpuReady || (RLVK.surface == VK_NULL_HANDLE))
         return;
+    if (RLVK.frameActive) rlvkFlushFrame();
     vkDeviceWaitIdle(RLVK.device); // nothing may still reference the surface/swapchain/images below
 
     // If a frame was caught mid-recording, reset command pools first so no recording command buffer
@@ -161,7 +158,7 @@ void rlvkDetachSurface(void)
     vkDestroySurfaceKHR(RLVK.instance, RLVK.surface, RLVK_ALLOC);
     RLVK.surface = VK_NULL_HANDLE;
     RLVK.frameActive = false;
-    RLVK.acquireWaited = false;
+
     TRACELOG(RL_LOG_INFO, "RLVK: surface detached");
 }
 
@@ -174,7 +171,7 @@ static void rlvkRecreateSwapchain(void)
     vkDeviceWaitIdle(RLVK.device);
 
     VkSurfaceCapabilitiesKHR caps;
-    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(RLVK.physicalDevice, RLVK.surface, &caps);
+    if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(RLVK.physicalDevice, RLVK.surface, &caps) != VK_SUCCESS) return;
 
     // When minimized (extent = 0x0), tear down swapchain-sized objects and leave swapchain = NULL
     // so rlvkBeginFrame safely skips frames until the window is restored.
@@ -194,6 +191,11 @@ static void rlvkRecreateSwapchain(void)
 // size-dependent objects; the once-only per-frame pacing objects are guarded below.
 void rlvkAttachSurface(VkSurfaceKHR surface)
 {
+    if (RLVK.swapchain || (RLVK.surface && RLVK.surface != surface))
+    {
+        TRACELOG(RL_LOG_WARNING, "RLVK: detach the current surface before attaching another");
+        return;
+    }
     RLVK.surface = surface;
     if (!isGpuReady || (surface == VK_NULL_HANDLE))
         return;
@@ -206,16 +208,19 @@ void rlvkAttachSurface(VkSurfaceKHR surface)
 
     // Confirm the graphics queue family can present to this surface
     VkBool32 presentSupport = VK_FALSE;
-    vkGetPhysicalDeviceSurfaceSupportKHR(RLVK.physicalDevice, RLVK.graphicsFamily, surface, &presentSupport);
-    RLVK_CHECK_LOG(!presentSupport, "graphics queue family cannot present to surface");
+    if (vkGetPhysicalDeviceSurfaceSupportKHR(RLVK.physicalDevice, RLVK.graphicsFamily, surface, &presentSupport) != VK_SUCCESS ||
+        !presentSupport) return;
 
     // Surface capabilities -> extent + image count
     VkSurfaceCapabilitiesKHR caps;
-    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(RLVK.physicalDevice, surface, &caps);
+    if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(RLVK.physicalDevice, surface, &caps) != VK_SUCCESS ||
+        !(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
+        caps.minImageCount > RLVK_MAX_SWAPCHAIN_IMAGES) return;
 
     VkExtent2D extent = caps.currentExtent;
     if (extent.width == UINT32_MAX)
     {
+        if (RLVK.State.framebufferWidth <= 0 || RLVK.State.framebufferHeight <= 0) return;
         extent.width = (u32)RLVK.State.framebufferWidth;
         extent.height = (u32)RLVK.State.framebufferHeight;
     }
@@ -240,9 +245,13 @@ void rlvkAttachSurface(VkSurfaceKHR surface)
 
     // Pick a UNORM (non-sRGB) BGRA or RGBA format so stored bytes match the GL default framebuffer
     u32 fmtCount = 0;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(RLVK.physicalDevice, surface, &fmtCount, NULL);
+    if (vkGetPhysicalDeviceSurfaceFormatsKHR(RLVK.physicalDevice, surface, &fmtCount, NULL) != VK_SUCCESS || !fmtCount) return;
     VkSurfaceFormatKHR *fmts = (VkSurfaceFormatKHR *)RL_MALLOC(fmtCount * sizeof(VkSurfaceFormatKHR));
-    vkGetPhysicalDeviceSurfaceFormatsKHR(RLVK.physicalDevice, surface, &fmtCount, fmts);
+    if (!fmts || vkGetPhysicalDeviceSurfaceFormatsKHR(RLVK.physicalDevice, surface, &fmtCount, fmts) != VK_SUCCESS || !fmtCount)
+    {
+        RL_FREE(fmts);
+        return;
+    }
     VkSurfaceFormatKHR chosen = fmts[0];
     bool foundBgra = false;
     for (u32 i = 0; i < fmtCount; i++)
@@ -267,6 +276,12 @@ void rlvkAttachSurface(VkSurfaceKHR surface)
     }
     RL_FREE(fmts);
 
+    if (chosen.format == VK_FORMAT_UNDEFINED) chosen.format = VK_FORMAT_B8G8R8A8_UNORM;
+    VkFormatProperties props;
+    vkGetPhysicalDeviceFormatProperties(RLVK.physicalDevice, chosen.format, &props);
+    const VkFormatFeatureFlags needed = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT |
+                                        VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
+    if ((props.optimalTilingFeatures & needed) != needed) return;
     RLVK.swapchainFormat = chosen.format;
     RLVK.swapchainExtent = extent;
 
@@ -337,7 +352,7 @@ void rlvkAttachSurface(VkSurfaceKHR surface)
         }
     }
 
-    RLVK_CHECK(vkCreateSwapchainKHR(RLVK.device,
+    if (vkCreateSwapchainKHR(RLVK.device,
                                     &(VkSwapchainCreateInfoKHR){
                                         VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
                                         .surface = surface,
@@ -346,37 +361,26 @@ void rlvkAttachSurface(VkSurfaceKHR surface)
                                         .imageColorSpace = chosen.colorSpace,
                                         .imageExtent = extent,
                                         .imageArrayLayers = 1,
-                                        // TRANSFER_DST: the unmirrored intermediate image is flip-blitted INTO the
-                                        // swapchain image; TRANSFER_SRC: rlReadScreenPixels copies out of it
-                                        .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                                        // Only the final vertical flip writes the acquired image.
+                                        .imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                                         .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
                                         .preTransform = preTransform,
                                         .compositeAlpha = compositeAlpha,
                                         .presentMode = presentMode,
                                         .clipped = VK_TRUE,
                                     },
-                                    RLVK_ALLOC, &RLVK.swapchain));
+                                    RLVK_ALLOC, &RLVK.swapchain) != VK_SUCCESS) goto fail;
 
-    vkGetSwapchainImagesKHR(RLVK.device, RLVK.swapchain, &RLVK.swapchainImageCount, NULL);
-    if (RLVK.swapchainImageCount > RLVK_MAX_SWAPCHAIN_IMAGES)
-        RLVK.swapchainImageCount = RLVK_MAX_SWAPCHAIN_IMAGES;
-    vkGetSwapchainImagesKHR(RLVK.device, RLVK.swapchain, &RLVK.swapchainImageCount, RLVK.swapchainImages);
+    if (vkGetSwapchainImagesKHR(RLVK.device, RLVK.swapchain, &RLVK.swapchainImageCount, NULL) != VK_SUCCESS ||
+        !RLVK.swapchainImageCount || RLVK.swapchainImageCount > RLVK_MAX_SWAPCHAIN_IMAGES ||
+        vkGetSwapchainImagesKHR(RLVK.device, RLVK.swapchain, &RLVK.swapchainImageCount, RLVK.swapchainImages) != VK_SUCCESS)
+        goto fail;
 
     for (u32 i = 0; i < RLVK.swapchainImageCount; i++)
     {
-        RLVK_CHECK(vkCreateImageView(RLVK.device,
-                                     &(VkImageViewCreateInfo){
-                                         VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-                                         .image = RLVK.swapchainImages[i],
-                                         .viewType = VK_IMAGE_VIEW_TYPE_2D,
-                                         .format = chosen.format,
-                                         .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-                                     },
-                                     RLVK_ALLOC, &RLVK.swapchainViews[i]));
-
-        RLVK_CHECK(vkCreateSemaphore(RLVK.device,
+        if (vkCreateSemaphore(RLVK.device,
                                      &(VkSemaphoreCreateInfo){VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO},
-                                     RLVK_ALLOC, &RLVK.renderSemaphores[i]));
+                                     RLVK_ALLOC, &RLVK.renderSemaphores[i]) != VK_SUCCESS) goto fail;
     }
 
     // Once-only frame pacing objects (size-independent): survive swapchain recreation
@@ -384,12 +388,12 @@ void rlvkAttachSurface(VkSurfaceKHR surface)
     {
         for (int i = 0; i < RLVK_FRAME_INDEX_COUNT; i++)
         {
-            RLVK_CHECK(vkCreateSemaphore(RLVK.device,
+            if (vkCreateSemaphore(RLVK.device,
                                          &(VkSemaphoreCreateInfo){VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO},
-                                         RLVK_ALLOC, &RLVK.acquireSemaphores[i]));
-            RLVK_CHECK(vkCreateFence(RLVK.device,
+                                         RLVK_ALLOC, &RLVK.acquireSemaphores[i]) != VK_SUCCESS) goto fail;
+            if (vkCreateFence(RLVK.device,
                                      &(VkFenceCreateInfo){VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT},
-                                     RLVK_ALLOC, &RLVK.frameFences[i]));
+                                     RLVK_ALLOC, &RLVK.frameFences[i]) != VK_SUCCESS) goto fail;
         }
     }
 
@@ -397,7 +401,7 @@ void rlvkAttachSurface(VkSurfaceKHR surface)
     RLVK.depthFormat = VK_FORMAT_D32_SFLOAT;
     for (int i = 0; i < RLVK_FRAME_INDEX_COUNT; i++)
     {
-        RLVK_CHECK(vkCreateImage(RLVK.device,
+        if (vkCreateImage(RLVK.device,
                                  &(VkImageCreateInfo){
                                      VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                                      .imageType = VK_IMAGE_TYPE_2D,
@@ -410,14 +414,15 @@ void rlvkAttachSurface(VkSurfaceKHR surface)
                                      .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                                      .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
                                  },
-                                 RLVK_ALLOC, &RLVK.depthImage[i]));
+                                 RLVK_ALLOC, &RLVK.depthImage[i]) != VK_SUCCESS) goto fail;
 
         VkMemoryRequirements memReq;
         vkGetImageMemoryRequirements(RLVK.device, RLVK.depthImage[i], &memReq);
         RLVK.depthMemory[i] = rlvkAllocMemory(memReq, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        RLVK_CHECK(vkBindImageMemory(RLVK.device, RLVK.depthImage[i], RLVK.depthMemory[i], 0));
+        if (!RLVK.depthMemory[i]) goto fail;
+        if (vkBindImageMemory(RLVK.device, RLVK.depthImage[i], RLVK.depthMemory[i], 0) != VK_SUCCESS) goto fail;
 
-        RLVK_CHECK(vkCreateImageView(RLVK.device,
+        if (vkCreateImageView(RLVK.device,
                                      &(VkImageViewCreateInfo){
                                          VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
                                          .image = RLVK.depthImage[i],
@@ -425,13 +430,13 @@ void rlvkAttachSurface(VkSurfaceKHR surface)
                                          .format = RLVK.depthFormat,
                                          .subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1},
                                      },
-                                     RLVK_ALLOC, &RLVK.depthView[i]));
+                                     RLVK_ALLOC, &RLVK.depthView[i]) != VK_SUCCESS) goto fail;
     }
 
     // 1x UNMIRRORED color targets (per frame-in-flight)
     for (int i = 0; i < RLVK_FRAME_INDEX_COUNT; i++)
     {
-        RLVK_CHECK(vkCreateImage(RLVK.device,
+        if (vkCreateImage(RLVK.device,
                                  &(VkImageCreateInfo){
                                      VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                                      .imageType = VK_IMAGE_TYPE_2D,
@@ -444,12 +449,13 @@ void rlvkAttachSurface(VkSurfaceKHR surface)
                                      .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                                      .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
                                  },
-                                 RLVK_ALLOC, &RLVK.interImage[i]));
+                                 RLVK_ALLOC, &RLVK.interImage[i]) != VK_SUCCESS) goto fail;
         VkMemoryRequirements memReq;
         vkGetImageMemoryRequirements(RLVK.device, RLVK.interImage[i], &memReq);
         RLVK.interMemory[i] = rlvkAllocMemory(memReq, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        RLVK_CHECK(vkBindImageMemory(RLVK.device, RLVK.interImage[i], RLVK.interMemory[i], 0));
-        RLVK_CHECK(vkCreateImageView(RLVK.device,
+        if (!RLVK.interMemory[i]) goto fail;
+        if (vkBindImageMemory(RLVK.device, RLVK.interImage[i], RLVK.interMemory[i], 0) != VK_SUCCESS) goto fail;
+        if (vkCreateImageView(RLVK.device,
                                      &(VkImageViewCreateInfo){
                                          VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
                                          .image = RLVK.interImage[i],
@@ -457,7 +463,7 @@ void rlvkAttachSurface(VkSurfaceKHR surface)
                                          .format = RLVK.swapchainFormat,
                                          .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
                                      },
-                                     RLVK_ALLOC, &RLVK.interView[i]));
+                                     RLVK_ALLOC, &RLVK.interView[i]) != VK_SUCCESS) goto fail;
     }
 
     // 4x MSAA color targets
@@ -465,7 +471,7 @@ void rlvkAttachSurface(VkSurfaceKHR surface)
     {
         for (int i = 0; i < RLVK_FRAME_INDEX_COUNT; i++)
         {
-            RLVK_CHECK(vkCreateImage(RLVK.device,
+            if (vkCreateImage(RLVK.device,
                                      &(VkImageCreateInfo){
                                          VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                                          .imageType = VK_IMAGE_TYPE_2D,
@@ -478,12 +484,13 @@ void rlvkAttachSurface(VkSurfaceKHR surface)
                                          .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
                                          .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
                                      },
-                                     RLVK_ALLOC, &RLVK.msaaImage[i]));
+                                     RLVK_ALLOC, &RLVK.msaaImage[i]) != VK_SUCCESS) goto fail;
             VkMemoryRequirements memReq;
             vkGetImageMemoryRequirements(RLVK.device, RLVK.msaaImage[i], &memReq);
             RLVK.msaaMemory[i] = rlvkAllocMemory(memReq, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-            RLVK_CHECK(vkBindImageMemory(RLVK.device, RLVK.msaaImage[i], RLVK.msaaMemory[i], 0));
-            RLVK_CHECK(vkCreateImageView(RLVK.device,
+        if (!RLVK.msaaMemory[i]) goto fail;
+            if (vkBindImageMemory(RLVK.device, RLVK.msaaImage[i], RLVK.msaaMemory[i], 0) != VK_SUCCESS) goto fail;
+            if (vkCreateImageView(RLVK.device,
                                          &(VkImageViewCreateInfo){
                                              VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
                                              .image = RLVK.msaaImage[i],
@@ -491,7 +498,7 @@ void rlvkAttachSurface(VkSurfaceKHR surface)
                                              .format = RLVK.swapchainFormat,
                                              .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
                                          },
-                                         RLVK_ALLOC, &RLVK.msaaView[i]));
+                                         RLVK_ALLOC, &RLVK.msaaView[i]) != VK_SUCCESS) goto fail;
         }
     }
 
@@ -499,12 +506,25 @@ void rlvkAttachSurface(VkSurfaceKHR surface)
              extent.width, extent.height, RLVK.swapchainImageCount,
              presentMode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "IMMEDIATE" : presentMode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX"
                                                                                                                      : "FIFO");
+    return;
+fail:
+    TRACELOG(RL_LOG_ERROR, "RLVK: swapchain setup failed");
+    rlvkDestroySwapchainSizedObjects();
+    for (u32 i = 0; i < RLVK_FRAME_INDEX_COUNT; i++)
+    {
+        if (RLVK.acquireSemaphores[i]) vkDestroySemaphore(RLVK.device,RLVK.acquireSemaphores[i],RLVK_ALLOC);
+        if (RLVK.frameFences[i]) vkDestroyFence(RLVK.device,RLVK.frameFences[i],RLVK_ALLOC);
+        RLVK.acquireSemaphores[i] = VK_NULL_HANDLE;
+        RLVK.frameFences[i] = VK_NULL_HANDLE;
+    }
 }
 
 // A recording or pending command buffer can still reference a resource. Grow
 // the queue on a burst so the recording can finish on its normal fence.
 static void rlvkQueueDeadResource(rlvkDeadResource resource)
 {
+    // Even before frame zero, queued compute commands may reference this resource.
+    if (RLVK.computeBatch.open) rlvkComputeBatchFlush();
     if (RLVK.frameCounter == 0 && !RLVK.frameActive)
     {
         rlvkDestroyDeadResource(&resource);
@@ -522,8 +542,13 @@ static void rlvkQueueDeadResource(rlvkDeadResource resource)
             items = RL_REALLOC(queue->items, capacity * sizeof(*items));
         if (!items)
         {
-            TRACELOG(RL_LOG_ERROR, "RLVK: cannot allocate fence-gated resource retirement storage");
-            abort();
+            // Do not abort or destroy an object still in flight. Discard the
+            // current recording and drain submitted work before releasing it.
+            rlvkStopFrame("resource retirement allocation");
+            vkDeviceWaitIdle(RLVK.device);
+            rlvkDrainAllDeadResources();
+            rlvkDestroyDeadResource(&resource);
+            return;
         }
         if (profile && queue->capacity > 0)
             s_profileRetirementGrowths++;
@@ -555,13 +580,18 @@ static void rlvkDeferDestroyFramebufferOnly(VkFramebuffer framebuffer)
 // Begin a frame: acquire a swapchain image and open the rendering scope
 static void rlvkBeginFrame(void)
 {
-    if (RLVK.frameActive || !isGpuReady || !RLVK.swapchain)
-        return;
+    if (RLVK.frameActive || !isGpuReady || RLVK.frameFailed) return;
+    if (!RLVK.swapchain && RLVK.surface && RLVK.State.framebufferWidth > 0 && RLVK.State.framebufferHeight > 0)
+        rlvkAttachSurface(RLVK.surface);
+    if (!RLVK.swapchain) return;
+    rlvkComputeBatchFlush();
+    if (RLVK.frameFailed) return;
 
     u32 frameIndex = (u32)(RLVK.frameCounter % RLVK_FRAME_INDEX_COUNT);
     bool profile = rlvkDebugFlag("RLVK_PROFILE", &s_dbgProfile);
     f64 profileTime = profile ? rlvkProfileNow() : 0;
-    vkWaitForFences(RLVK.device, 1, &RLVK.frameFences[frameIndex], VK_TRUE, UINT64_MAX);
+    if (vkWaitForFences(RLVK.device, 1, &RLVK.frameFences[frameIndex], VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+    { rlvkStopFrame("frame wait"); return; }
 
     if (profile)
         s_profileFenceMs += rlvkProfileNow() - profileTime;
@@ -599,14 +629,13 @@ static void rlvkBeginFrame(void)
     if (profile)
         s_profileAcquireMs += rlvkProfileNow() - profileTime;
     RLVK.currentImageIndex = imageIndex;
-    RLVK.acquireWaited = false;
 
-    vkResetFences(RLVK.device, 1, &RLVK.frameFences[frameIndex]);
 
     VkCommandBuffer cmdBuffer = RLVK.cmdBuffers[frameIndex];
-    vkResetCommandPool(RLVK.device, RLVK.cmdPools[frameIndex], 0);
-    vk.BeginCommandBuffer(cmdBuffer, &(VkCommandBufferBeginInfo){
-                                         VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT});
+    if (vkResetCommandPool(RLVK.device, RLVK.cmdPools[frameIndex], 0) != VK_SUCCESS ||
+        vk.BeginCommandBuffer(cmdBuffer, &(VkCommandBufferBeginInfo){
+            VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT}) != VK_SUCCESS)
+    { rlvkStopFrame("begin"); return; }
     RLVK.boundPipeline = VK_NULL_HANDLE;                    // pipeline binding is command-buffer state too
     memset(RLVK.pushedView, 0, sizeof(RLVK.pushedView));    // push-descriptor state resets with the command buffer
     memset(RLVK.pushedSsbo, 0xFF, sizeof(RLVK.pushedSsbo)); // graphics-SSBO pushes die with the cb too (0xFF = never pushed)
@@ -618,16 +647,7 @@ static void rlvkBeginFrame(void)
     // Pool-ring fallback: this slot's fence has signaled, its snapshot sets are reusable
     memset(RLVK.shadowUbo, 0, sizeof(RLVK.shadowUbo));
     RLVK.set0Dirty = true;
-    if (!RLVK.Caps.pushDescriptor && RLVK.descPools[frameIndex])
-    {
-        vkResetDescriptorPool(RLVK.device, RLVK.descPools[frameIndex], 0);
-        RLVK.set0CacheCount[frameIndex] = 0; // pool reset freed every cached snapshot set
-        RLVK.boundSet0 = VK_NULL_HANDLE;
-    }
-    /* BEFORE the reset, not after: a pending batch's command buffer still
-     * references descriptor sets allocated from this pool, and resetting it
-     * would free them out from under work that has not been submitted yet. */
-    rlvkComputeBatchFlush();
+    rlvkResetGraphicsPool(frameIndex);
     rlvkResetComputeCache();
     if (RLVK.computeDescPools[frameIndex])
         vkResetDescriptorPool(RLVK.device, RLVK.computeDescPools[frameIndex], 0);
@@ -636,11 +656,6 @@ static void rlvkBeginFrame(void)
     rlvkPassTimersBeginFrame(cmdBuffer, frameIndex);
 
     RLVK.arenaOffset[frameIndex] = 0; // reset this frame's bump arena (the frame fence gates reuse)
-    // A freshly-begun frame WILL be presented: cancel any pending consumed-skip. Without this,
-    // a rlReadScreenPixels that presented its own frame leaves the flag armed, the NEXT frame's
-    // present gets skipped while its command buffer is still recording, frameCounter advances
-    // under it, and later commands land in a never-begun command buffer (GPU fault).
-    RLVK.frameConsumed = false;
 
     // GPU trace: harvest the ring-behind frame's timestamps, then reset+stamp this frame's start
     if (RLVK.Caps.queueTimestamps && rlvkDebugFlag("RLVK_GPU_TRACE", &s_dbgGpu))
@@ -659,18 +674,8 @@ static void rlvkBeginFrame(void)
         }
         else if (RLVK.frameCounter >= RLVK_FRAME_INDEX_COUNT)
         {
-            /* WAIT, and check availability per query.
-             *
-             * Without VK_QUERY_RESULT_WAIT_BIT the spec allows an unavailable
-             * query to leave its slot untouched and the call to report
-             * VK_NOT_READY — but MoltenVK returns VK_SUCCESS with the buffer
-             * still zeroed, so the trace happily averaged 0.000 ms forever and
-             * looked like "GPU timestamps are unsupported on this device". They
-             * are not: the queue family advertises timestampValidBits=64 and
-             * timestampPeriod=1.0 ns. Waiting is free here because the frame
-             * being harvested is RLVK_FRAME_INDEX_COUNT behind and its fence has
-             * already been waited on; the availability word is belt and braces,
-             * and catches the same failure returning as garbage rather than zero. */
+            // A detached or interrupted frame can leave queries unwritten.
+            // Check availability after the fence instead of waiting on missing stamps.
             struct
             {
                 u64 value, available;
@@ -678,7 +683,6 @@ static void rlvkBeginFrame(void)
             VkResult qres = vkGetQueryPoolResults(RLVK.device, s_gpuPool, frameIndex * 3, 3,
                                                   sizeof(qa), qa, sizeof(qa[0]),
                                                   VK_QUERY_RESULT_64_BIT |
-                                                      VK_QUERY_RESULT_WAIT_BIT |
                                                       VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
             u64 q[3] = {qa[0].value, qa[1].value, qa[2].value};
             bool qok = (qres == VK_SUCCESS) && qa[0].available && qa[1].available && qa[2].available;
@@ -700,20 +704,9 @@ static void rlvkBeginFrame(void)
             }
         }
     }
-    // Grow this frame's bump arena when its last use ran out (mid-frame drains recorded the
-    // demanded size): 168 bytes per batch element, 2x headroom so growth converges in one step
-    if (RLVK.arenaWanted[frameIndex] > RLVK.arena[frameIndex].sizeBytes)
-    {
-        rlvkBatchBackingBuffer *grown = &RLVK.arena[frameIndex];
-        int elems = (int)(RLVK.arenaWanted[frameIndex] * 5 / 4 / 168) + 64; // 25% headroom over measured demand
-        rlvkDeferDestroy(grown->buffer, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, grown->memory, VK_NULL_HANDLE);
-        if (rlvkCreateBatchBacking(elems, grown))
-            TRACELOG(RL_LOG_INFO, "RLVK: flush arena grown to %u bytes", grown->sizeBytes);
-    }
-    RLVK.arenaWanted[frameIndex] = 0;
 
     // Coalesced frame-start barrier: host-write visibility + layout transitions for interImage,
-    // optional msaaImage, swapchainImage, and depthImage in a SINGLE CmdPipelineBarrier2 call.
+    // optional msaaImage and depthImage in a SINGLE CmdPipelineBarrier2 call.
     {
         VkMemoryBarrier2 hostBarrier = {
             VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
@@ -749,17 +742,6 @@ static void rlvkBeginFrame(void)
         }
         imgBarriers[imgBarrierCount++] = (VkImageMemoryBarrier2){
             VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-            // srcStage matches the acquire-semaphore wait stage so the transition happens-after acquire
-            .srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-            .dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-            .dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-            .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            .image = RLVK.swapchainImages[imageIndex],
-            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-        };
-        imgBarriers[imgBarrierCount++] = (VkImageMemoryBarrier2){
-            VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
             .srcStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
             .dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
             .dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
@@ -788,12 +770,8 @@ static void rlvkBeginFrame(void)
 
     // Lazy scope open (R1): populate swapchain scope metadata without beginning a VkRenderPass
     // until the first draw/clear or rlvkPresent(). Eliminates empty fb=0 opens on FBO-heavy frames.
-    RLVK.scope.fbSlot = 0;
-    RLVK.scope.width = RLVK.swapchainExtent.width;
-    RLVK.scope.height = RLVK.swapchainExtent.height;
-    RLVK.scope.colorCount = 1;
-    RLVK.scope.colorFormats[0] = RLVK.swapchainFormat;
-    RLVK.scope.samples = (u32)RLVK.msaaSamples;
+    rlvkSetSwapchainScopeMeta();
+    RLVK.State.currentFramebufferSlot = 0;
     RLVK.scope.depthResolve = false; // the swapchain scope resolves colour only
     RLVK.scope.flipY = false;        // UNMIRRORED: swapchain-scope rendering matches GL memory orientation
 
@@ -813,16 +791,7 @@ void rlvkBeginFrameCommands(void)
 // SwapScreenBuffer. If nothing drew this frame, still present a cleared frame.
 void rlvkPresent(void)
 {
-    if (rlvkDebugFlag("RLVK_DEBUG_FBO", &s_dbgFbo))
-        TRACELOG(RL_LOG_WARNING, "VKDBG present FA=%d consumed=%d fc=%llu", (int)RLVK.frameActive, (int)RLVK.frameConsumed, (ull)RLVK.frameCounter);
-    if (!isGpuReady || !RLVK.swapchain)
-        return;
-    if (RLVK.frameConsumed)
-    {
-        RLVK.frameConsumed = false;
-        RLVK.frameCounter++;
-        return;
-    } // rlReadScreenPixels already presented
+    if (!isGpuReady || RLVK.frameFailed) return;
     if (rlvkDebugFlag("RLVK_MEM_REPORT", &s_dbgMem) && ((RLVK.frameCounter & 2047) == 2047))
         TRACELOG(RL_LOG_WARNING, "VKMEM local=%lldKB host=%lldKB allocs=%d vboCreate=%d vboReuse=%d", s_memLocalBytes / 1024, s_memHostBytes / 1024, s_memAllocCount, s_vboCreateCount, s_vboReuseCount);
     if (!RLVK.frameActive)
@@ -834,35 +803,22 @@ void rlvkPresent(void)
     u32 imageIndex = RLVK.currentImageIndex;
     VkCommandBuffer cmdBuffer = RLVK.cmdBuffers[frameIndex];
 
+    if (RLVK.scope.fbSlot) rlDisableFramebuffer();
     if (!RLVK.swapchainInitialized || RLVK.pendingClearColor || RLVK.pendingClearDepth)
         rlvkEnsureScopeOpen();
     rlvkCloseScopeIfOpen(cmdBuffer);
     rlvkFinishSwapchainImage(cmdBuffer); // flip-blit the frame into the swapchain
 
-    // COLOR_ATTACHMENT_OPTIMAL -> PRESENT_SRC
-    vk.CmdPipelineBarrier2(cmdBuffer, &(VkDependencyInfo){
-                                          VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-                                          .imageMemoryBarrierCount = 1,
-                                          .pImageMemoryBarriers = &(VkImageMemoryBarrier2){
-                                              VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                                              .srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                                              .srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                                              .dstStageMask = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
-                                              .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                                              .newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-                                              .image = RLVK.swapchainImages[imageIndex],
-                                              .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-                                          },
-                                      });
-
-    vk.EndCommandBuffer(cmdBuffer);
+    if (vk.EndCommandBuffer(cmdBuffer) != VK_SUCCESS ||
+        vkResetFences(RLVK.device, 1, &RLVK.frameFences[frameIndex]) != VK_SUCCESS)
+    { rlvkStopFrame("end"); return; }
 
     bool profile = rlvkDebugFlag("RLVK_PROFILE", &s_dbgProfile);
     f64 profileTime = profile ? rlvkProfileNow() : 0;
-    vk.QueueSubmit2(RLVK.graphicsQueue, 1, &(VkSubmitInfo2){
+    if (vk.QueueSubmit2(RLVK.graphicsQueue, 1, &(VkSubmitInfo2){
                                                VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
-                                               .waitSemaphoreInfoCount = RLVK.acquireWaited ? 0u : 1u, // a mid-frame flush may have consumed it
-                                               .pWaitSemaphoreInfos = &(VkSemaphoreSubmitInfo){VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = RLVK.acquireSemaphores[frameIndex], .stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT},
+                                               .waitSemaphoreInfoCount = 1u,
+                                               .pWaitSemaphoreInfos = &(VkSemaphoreSubmitInfo){VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = RLVK.acquireSemaphores[frameIndex], .stageMask = VK_PIPELINE_STAGE_2_BLIT_BIT},
                                                .commandBufferInfoCount = 1,
                                                .pCommandBufferInfos = &(VkCommandBufferSubmitInfo){VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = cmdBuffer},
                                                .signalSemaphoreInfoCount = 1,
@@ -870,7 +826,8 @@ void rlvkPresent(void)
                                                                                                  // Signal after all work (incl. the ->PRESENT_SRC transition) so the present waits for it
                                                                                                  .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT},
                                            },
-                    RLVK.frameFences[frameIndex]);
+                    RLVK.frameFences[frameIndex]) != VK_SUCCESS)
+    { rlvkStopFrame("submit"); return; }
 
     if (profile)
     {
@@ -890,6 +847,9 @@ void rlvkPresent(void)
         s_profilePresentMs += rlvkProfileNow() - profileTime;
     rlvkProfileReport();
     RLVK.frameActive = false;
+    RLVK.havePresented = true;
+    if (pres != VK_SUCCESS && pres != VK_SUBOPTIMAL_KHR && pres != VK_ERROR_OUT_OF_DATE_KHR)
+        rlvkStopFrame("present");
     RLVK.frameCounter++;
 
     // The frame's work is already submitted (its fence gates the drain inside the rebuild);

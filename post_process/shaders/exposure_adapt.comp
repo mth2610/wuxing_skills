@@ -12,41 +12,52 @@ uniform sampler2D u_prevExposureTex;
 uniform vec4 u_adaptParams; // x=dt, y=targetKey(0.18), z=speedUp, w=speedDown
 uniform vec4 u_logMeta;     // x=minLog(-10), y=logRange(14), z=lowCut(0.10), w=highCut(0.98)
 
-shared uint  s_counts[256];
+// Sixteen chunks of sixteen bins. The old single-lane reduction walked
+// all 255 bins twice. Keep the same fractional trim at both cut points.
+shared uint counts[256];
+shared uint totals[16];
+shared vec2 weighted[16];
 
 void main() {
     uint tid = gl_LocalInvocationIndex;
-    s_counts[tid] = b_bins[tid];
+    counts[tid] = tid == 0u ? 0u : b_bins[tid];
     barrier();
-
-    if (tid == 0u) {
-        float total = 0.0;
-        for (uint i = 1u; i < 256u; ++i) total += float(s_counts[i]);
-        float lowThresh  = total * u_logMeta.z;
-        float highThresh = total * u_logMeta.w;
-
-        float accum = 0.0;
-        float weightedSum = 0.0;
-        float keptWeight = 0.0;
-        for (uint i = 1u; i < 256u; ++i) {
-            float c = float(s_counts[i]);
-            float nextAccum = accum + c;
-            float overlapLo = max(accum, lowThresh);
-            float overlapHi = min(nextAccum, highThresh);
-            float kept = max(overlapHi - overlapLo, 0.0);
-            if (kept > 0.0) {
-                float binLog = u_logMeta.x + ((float(i) - 1.0) / 254.0) * u_logMeta.y;
-                weightedSum += binLog * kept;
-                keptWeight += kept;
-            }
-            accum = nextAccum;
+    if (tid < 16u) {
+        uint subtotal = 0u;
+        for (uint i=0u; i<16u; ++i) subtotal += counts[tid*16u+i];
+        totals[tid] = subtotal;
+    }
+    barrier();
+    if (tid < 16u) {
+        uint total = 0u, prefix = 0u;
+        for (uint i=0u; i<16u; ++i) {
+            total += totals[i];
+            if (i < tid) prefix += totals[i];
         }
-
+        float low = float(total) * u_logMeta.z;
+        float high = float(total) * u_logMeta.w;
+        vec2 part = vec2(0.0);
+        for (uint i=0u; i<16u; ++i) {
+            uint bin = tid*16u+i;
+            uint next = prefix + counts[bin];
+            float w = max(0.0, min(float(next), high) - max(float(prefix), low));
+            float binLog = u_logMeta.x + (float(bin)-1.0) * (u_logMeta.y / 254.0);
+            part += vec2(binLog, 1.0) * w;
+            prefix = next;
+        }
+        weighted[tid] = part;
+    }
+    barrier();
+    if (tid == 0u) {
+        vec2 result = vec2(0.0);
+        for (uint i=0u; i<16u; ++i) result += weighted[i];
+        float weightedSum = result.x;
+        float keptWeight = result.y;
         float avgLum = (keptWeight > 0.5) ? exp2(weightedSum / keptWeight) : 0.18;
         // Clamp <= 1.0 (BRIGHT_BACKGROUND_VFX_SPEC §7.5): never over-brighten night arenas;
         // smoothly expose down bright daytime/snow backgrounds so emissive VFX keep headroom.
         float targetExp = clamp(u_adaptParams.y / max(avgLum, 0.02), 0.10, 1.0);
-        float prevExp = texture(u_prevExposureTex, vec2(0.5)).r;
+        float prevExp = texelFetch(u_prevExposureTex, ivec2(0), 0).r;
         if (prevExp <= 0.01 || isnan(prevExp) || isinf(prevExp)) prevExp = targetExp;
 
         float speed = (targetExp > prevExp) ? u_adaptParams.z : u_adaptParams.w;

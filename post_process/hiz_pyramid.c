@@ -13,6 +13,12 @@ extern void rlvkMemoryBarrierImage(unsigned int texId, bool toShaderRead) __attr
 extern bool rlvkFormatSupportsStorageImage(int rlFormat) __attribute__((weak));
 #endif
 
+#if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
+#define HIZ_COMPUTE 1
+#else
+#define HIZ_COMPUTE 0
+#endif
+
 #define HIZ_PIXELFORMAT_R16G16F 100
 #define HIZ_MAX_MIPS 8
 
@@ -23,13 +29,16 @@ static bool s_initialized = false;
 static bool s_currValid = false, s_prevValid = false;
 static bool s_allocFailed = false;
 static unsigned int s_compProg = 0;
+#if HIZ_COMPUTE
 static int s_format;
+#endif
 static int s_locSrcTex = -1, s_locPass = -1, s_locSrcSize = -1, s_locDstSize = -1;
 static Texture2D s_firstMinLevel;
 static unsigned int s_firstMinProg;
 static int s_firstMinSrcTex = -1;
 static bool s_firstMinAllocFailed;
 
+#if HIZ_COMPUTE
 static int HiZ_CalcMips(int w, int h)
 {
     int m = 1;
@@ -40,6 +49,8 @@ static int HiZ_CalcMips(int w, int h)
     }
     return m;
 }
+
+#endif
 
 static void HiZ_DestroyTextures(void)
 {
@@ -54,16 +65,19 @@ static void HiZ_DestroyTextures(void)
     s_builtMips = 0;
 }
 
+#if HIZ_COMPUTE
 static bool HiZ_EnsureTextures(int w, int h)
 {
     if (s_pyramids[0].id && s_pyramids[1].id && s_width == w && s_height == h)
         return true;
+    if (w != s_width || h != s_height) s_allocFailed = false;
     if (s_allocFailed || w < 8 || h < 8)
         return false;
-#if defined(__GNUC__) || defined(__clang__)
     if (!rlvkLoadTexture2DMips || !rlvkBindComputeStorageImage || !rlvkMemoryBarrierImage)
         return false;
     HiZ_DestroyTextures();
+    s_width = w;
+    s_height = h;
     int mips = HiZ_CalcMips(w, h);
     for (int i = 0; i < 2; i++) {
         unsigned int id = rlvkLoadTexture2DMips(w, h, s_format, mips);
@@ -77,15 +91,9 @@ static bool HiZ_EnsureTextures(int w, int h)
         SetTextureFilter(s_pyramids[i], TEXTURE_FILTER_POINT);
         SetTextureWrap(s_pyramids[i], TEXTURE_WRAP_CLAMP);
     }
-    s_width = w;
-    s_height = h;
     s_mipCount = mips;
     TraceLog(LOG_INFO, "HiZ: allocated ping-pong min/max depth pyramid %dx%d (%d mips)", w, h, mips);
     return true;
-#else
-    (void)w; (void)h;
-    return false;
-#endif
 }
 
 static unsigned int HiZ_LoadCompute(bool firstMinOnly)
@@ -100,7 +108,7 @@ static unsigned int HiZ_LoadCompute(bool firstMinOnly)
     if (s_format == RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16) {
         const char prefix[] = "#define HIZ_RGBA ";
         char *flag = strstr(code, prefix);
-        if (!flag) {
+        if (!flag || (flag[sizeof(prefix) - 1] != '0' && flag[sizeof(prefix) - 1] != '1')) {
             UnloadFileText(code);
             return 0;
         }
@@ -109,7 +117,7 @@ static unsigned int HiZ_LoadCompute(bool firstMinOnly)
     if (firstMinOnly) {
         const char prefix[] = "#define HIZ_FIRST_MIN_ONLY ";
         char *flag = strstr(code, prefix);
-        if (!flag) {
+        if (!flag || (flag[sizeof(prefix) - 1] != '0' && flag[sizeof(prefix) - 1] != '1')) {
             UnloadFileText(code);
             return 0;
         }
@@ -122,6 +130,8 @@ static unsigned int HiZ_LoadCompute(bool firstMinOnly)
     return prog;
 }
 
+#endif
+
 void HiZ_Init(int width, int height)
 {
     if (s_initialized) HiZ_Shutdown();
@@ -129,7 +139,7 @@ void HiZ_Init(int width, int height)
     s_allocFailed = false;
     s_width = (width >= 8) ? width : 0;
     s_height = (height >= 8) ? height : 0;
-#if defined(GRAPHICS_API_VULKAN)
+#if HIZ_COMPUTE
     s_format = (rlvkFormatSupportsStorageImage && rlvkFormatSupportsStorageImage(HIZ_PIXELFORMAT_R16G16F))
                    ? HIZ_PIXELFORMAT_R16G16F
                    : RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16;
@@ -152,6 +162,8 @@ void HiZ_Resize(int width, int height)
     if (!s_initialized || width < 8 || height < 8) return;
     if (width == s_width && height == s_height) return;
     HiZ_DestroyTextures();
+    if (s_firstMinLevel.id) rlUnloadTexture(s_firstMinLevel.id);
+    s_firstMinLevel = (Texture2D){0};
     s_width = width;
     s_height = height;
     s_allocFailed = s_firstMinAllocFailed = false;
@@ -180,32 +192,36 @@ void HiZ_Shutdown(void)
 
 void HiZ_InvalidateHistory(void)
 {
-    s_prevValid = false;
+    // The current pyramid must not become "previous" on the next build after a cut.
+    s_currValid = s_prevValid = false;
+    s_builtMips = 0;
 }
 
 bool HiZ_BuildMaxMips(Texture2D linearDepth, int maxMips)
 {
-    if (!s_initialized || !s_compProg || !linearDepth.id || linearDepth.width < 8 || linearDepth.height < 8)
+#if HIZ_COMPUTE
+    if (!s_initialized || !s_compProg || !linearDepth.id || linearDepth.width < 8 || linearDepth.height < 8 ||
+        (GfxQuality_Get() < GFX_HIGH && !GfxSettings_NeedsHiZ()) ||
+        !rlvkBindComputeStorageImage || !rlvkMemoryBarrierImage ||
+        !HiZ_EnsureTextures(linearDepth.width, linearDepth.height)) {
+        HiZ_InvalidateHistory();
         return false;
-    if (GfxQuality_Get() < GFX_HIGH && !GfxSettings_NeedsHiZ())
-        return false;
-#if defined(__GNUC__) || defined(__clang__)
-    if (!rlvkBindComputeStorageImage || !rlvkMemoryBarrierImage)
-        return false;
-    if (!HiZ_EnsureTextures(linearDepth.width, linearDepth.height))
-        return false;
+    }
 
     int nextIdx = s_currValid ? (1 - s_currIdx) : s_currIdx;
     Texture2D dst = s_pyramids[nextIdx];
     int buildMips = (maxMips > 0 && maxMips < s_mipCount) ? maxMips : s_mipCount;
 
+    // The seed kernel always generates a pair. Even a one-level request needs
+    // a distinct mip 1 output and the dispatch grid of the paired pass.
+    int dispatchMips = buildMips < 2 ? 2 : buildMips;
     // Each invocation writes a disjoint tile of mip m and reduces it directly
     // to one texel of m+1. Only the next pair needs to read from the image.
     rlEnableShader(s_compProg);
     if (s_locSrcTex >= 0) rlSetUniformSampler(s_locSrcTex, linearDepth.id);
     int prevW = dst.width, prevH = dst.height;
-    for (int m = 0; m < buildMips; m += 2) {
-        bool paired = m + 1 < buildMips;
+    for (int m = 0; m < dispatchMips; m += 2) {
+        bool paired = m + 1 < dispatchMips;
         int pass = m == 0 ? 0 : (paired ? 1 : 2);
         int srcSize[2] = {prevW, prevH};
         int dstSize[2] = {m && prevW > 1 ? prevW >> 1 : prevW,
@@ -227,7 +243,8 @@ bool HiZ_BuildMaxMips(Texture2D linearDepth, int maxMips)
     rlDisableShader();
     rlvkMemoryBarrierImage(dst.id, true);
 
-    s_prevValid = s_currValid;
+    // Consumers use one common LOD limit. Do not expose unbuilt old levels.
+    s_prevValid = s_currValid && s_builtMips >= buildMips;
     s_currIdx = nextIdx;
     s_currValid = true;
     s_builtMips = buildMips;
@@ -283,6 +300,6 @@ bool HiZ_IsReady(void) { return s_currValid && s_pyramids[s_currIdx].id != 0; }
 bool HiZ_HasPrevious(void) { return s_prevValid && s_pyramids[1 - s_currIdx].id != 0; }
 Texture2D HiZ_GetCurrentTexture(void) { return s_currValid ? s_pyramids[s_currIdx] : (Texture2D){0}; }
 Texture2D HiZ_GetPreviousTexture(void) { return s_prevValid ? s_pyramids[1 - s_currIdx] : (Texture2D){0}; }
-int HiZ_GetMipCount(void) { return (s_currValid && s_builtMips > 0) ? s_builtMips : s_mipCount; }
+int HiZ_GetMipCount(void) { return s_currValid ? s_builtMips : 0; }
 int HiZ_GetWidth(void) { return s_width; }
 int HiZ_GetHeight(void) { return s_height; }

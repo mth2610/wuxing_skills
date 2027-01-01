@@ -2150,10 +2150,16 @@ void MapProp_PrepareMeadow(MapMeadowSurface *meadow, Vector3 worldOffset)
     NatureParametricMeadow *data = meadow->parametric;
     if (!data->compact && !data->nearFirst)
         return;
+    Nature_RefreshFrustumCache();
+    if (s_natureFrustumCache.degenerate)
+    {
+        // Invalid projection or camera basis: do not dispatch a bad culling matrix.
+        data->prepared = false;
+        return;
+    }
     const NatureMeadowView view = NatureParametric_View(meadow);
     if (NatureParametric_IsPrepared(meadow, worldOffset, view.bands))
         return;
-    Nature_RefreshFrustumCache();
 
     // Frame-cached velocity margin so valleyMeadow, reedMeadow and pampasMeadow share identical
     // predictive frustum padding during fast Khinh Cong / dashes.
@@ -2171,6 +2177,8 @@ void MapProp_PrepareMeadow(MapMeadowSurface *meadow, Vector3 worldOffset)
     const float cullMargin = 2.0f + fminf(s_cachedCamMove * 1.5f, 4.0f);
 
     const bool hasDrawDist = (view.drawDistance > 0.0f);
+    const float drawLimit = view.drawDistance / (data->compact ? 0.86f : 1.0f);
+    int visibleChunks = 0;
     const float camX = camera.position.x;
     const float camZ = camera.position.z;
     for (int i = 0; i < meadow->chunkCount; i++)
@@ -2184,7 +2192,7 @@ void MapProp_PrepareMeadow(MapMeadowSurface *meadow, Vector3 worldOffset)
         {
             const float dx = camX - center.x;
             const float dz = camZ - center.z;
-            const float maxDrawDist = view.drawDistance / (data->compact ? 0.86f : 1.0f) + chunk->radius + cullMargin;
+            const float maxDrawDist = drawLimit + chunk->radius + cullMargin;
             if (dx * dx + dz * dz > maxDrawDist * maxDrawDist)
             {
                 chunk->visibleThisFrame = false;
@@ -2192,8 +2200,9 @@ void MapProp_PrepareMeadow(MapMeadowSurface *meadow, Vector3 worldOffset)
             }
         }
         chunk->visibleThisFrame = Nature_IsChunkVisibleFast(center, chunk->radius + cullMargin);
+        visibleChunks += chunk->visibleThisFrame ? 1 : 0;
     }
-    NatureParametric_PrepareVisible(meadow, worldOffset, view.bands);
+    NatureParametric_PrepareVisible(meadow, worldOffset, view, visibleChunks);
 }
 
 static inline float Nature_SquarePositive(float v)
@@ -2253,8 +2262,6 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
         return;
     const GfxQuality quality = GfxQuality_Get();
     const NatureMeadowView view = NatureParametric_View(meadow);
-    const float lodScale = view.lodScale;
-    const float zoomFactor = view.zoomFactor;
     float lodDistance = view.lodDistance;
     float drawDistance = view.drawDistance;
     const Vector4 tuftBands = view.bands;
@@ -2270,9 +2277,6 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
 
     Nature_RefreshFrustumCache();
 
-    const float fdx = camera.position.x - camera.target.x;
-    const float fdz = camera.position.z - camera.target.z;
-    const float focalDist = (!meadow->parametric && lodDistance > 0.0f) ? sqrtf(fdx * fdx + fdz * fdz) : 0.0f;
     bool hasAnyContactShadow = false;
 
     const NatureShadowMode shadowMode = Nature_GetShadowMode();
@@ -2298,6 +2302,10 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
     float *lodDepth[3] = {localDepth[0], localDepth[1], localDepth[2]};
     int lodCounts[3] = {0, 0, 0};
 
+    // A fallback draw replaces visibleThisFrame. Never pair those flags with
+    // an older prepared list when switching back to the previous camera.
+    if (ordered && !alreadyPrepared) ordered->prepared = false;
+
     if (!alreadyPrepared && meadow->chunkCount > 128)
     {
         if (meadow->chunkCount > s_lodBufCapacity)
@@ -2322,9 +2330,10 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
         }
     }
 
-    const float baseFarDist = focalDist + lodDistance * lodScale * zoomFactor;
+    // NatureParametric_View already applied focal offset, quality and zoom.
+    const float baseFarDist = lodDistance;
     const float baseMidDist = (meadow->midLodDistance > 0.0f)
-                                  ? (focalDist + meadow->midLodDistance * lodScale * zoomFactor)
+                                  ? fminf(view.bands.x, baseFarDist)
                                   : 0.0f;
     const float hysteresis = (quality >= GFX_HIGH) ? 1.1f : 1.8f;
 
@@ -2546,7 +2555,7 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
     const bool noDebug = (int)GfxDebug_GetView() == 0 && GfxDebug_GetShaderFlags() == 0;
     Shader shader = meadow->parametric ? NatureParametric_VisibleShader(noState, noDebug)
                                        : Nature_GetShader(meadow->textured);
-    if (shader.id == 0)
+    if (!shader.id || !shader.locs || shader.id == rlGetShaderIdDefault())
         return;
 
     Nature_BeginWindReceiverShader(shader);
@@ -2653,22 +2662,19 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
         for (int k = 0; k < lodCounts[0]; k++)
         {
             const Model *m = &meadow->chunks[lodOrder[0][k]].nearModel;
-            for (int sub = 0; sub < m->meshCount; sub++)
-                DrawMesh(m->meshes[sub], m->materials[m->meshMaterial[sub]], worldTransform);
+            Nature_DrawReceiverModel(m, shader, worldTransform);
             s_natureRenderStats.meadowNearDraws++;
         }
         for (int k = 0; k < lodCounts[1]; k++)
         {
             const Model *m = &meadow->chunks[lodOrder[1][k]].midModel;
-            for (int sub = 0; sub < m->meshCount; sub++)
-                DrawMesh(m->meshes[sub], m->materials[m->meshMaterial[sub]], worldTransform);
+            Nature_DrawReceiverModel(m, shader, worldTransform);
             s_natureRenderStats.meadowMidDraws++;
         }
         for (int k = 0; k < lodCounts[2]; k++)
         {
             const Model *m = &meadow->chunks[lodOrder[2][k]].farModel;
-            for (int sub = 0; sub < m->meshCount; sub++)
-                DrawMesh(m->meshes[sub], m->materials[m->meshMaterial[sub]], worldTransform);
+            Nature_DrawReceiverModel(m, shader, worldTransform);
             s_natureRenderStats.meadowFarDraws++;
         }
     }
@@ -2798,7 +2804,7 @@ void MapProp_DrawMeadowShadowCasters(MapMeadowSurface *meadow, Vector3 worldOffs
         return;
 
     Shader shader = meadow->parametric ? NatureParametric_Shader(true) : NatureShadow_GetShader();
-    if (shader.id == 0)
+    if (!shader.id || !shader.locs || shader.id == rlGetShaderIdDefault())
         return;
 
     Nature_BeginWindReceiverShader(shader);
@@ -2809,8 +2815,10 @@ void MapProp_DrawMeadowShadowCasters(MapMeadowSurface *meadow, Vector3 worldOffs
     {
         static unsigned int s_shadowFadeShaderId = 0;
         static int s_shadowFadeLoc = -1;
-        if (s_shadowFadeShaderId != shader.id)
+        static uintptr_t fadeLocsKey = 0;
+        if (s_shadowFadeShaderId != shader.id || fadeLocsKey != (uintptr_t)shader.locs)
         {
+            fadeLocsKey = (uintptr_t)shader.locs;
             s_shadowFadeShaderId = shader.id;
             s_shadowFadeLoc = GetShaderLocation(shader, "u_shadowFade");
         }
@@ -2851,6 +2859,12 @@ void MapProp_UnloadMeadow(MapMeadowSurface *meadow)
         return;
     if (meadow->parametric)
     {
+        Nature_ForgetVelTime(meadow);
+        int kept = 0;
+        for (int i = 0; i < s_velMeadowCount; ++i)
+            if (s_velMeadowQueue[i].meadow != meadow)
+                s_velMeadowQueue[kept++] = s_velMeadowQueue[i];
+        s_velMeadowCount = kept;
         NatureParametric_Destroy(meadow);
         if (meadow->chunks)
             MemFree(meadow->chunks);

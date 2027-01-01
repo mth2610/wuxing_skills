@@ -35,6 +35,7 @@ static bool TargetValid(RenderTexture2D t)
 }
 static void DestroyTargets(void)
 {
+    s_currentOutput = (Texture2D){0};
     if (s_aoRaw.id || s_aoDenoised.id) rlDrawRenderBatchActive();
     if (s_aoRaw.id) UnloadRenderTexture(s_aoRaw);
     if (s_aoDenoised.id) UnloadRenderTexture(s_aoDenoised);
@@ -177,6 +178,7 @@ void GTAO_SetEnabled(bool enabled)
     if (env) enabled = atoi(env) != 0;
     if (enabled && !s_enabled) s_allocationFailed = s_denoiseAllocationFailed = false;
     s_enabled = enabled;
+    if (!s_enabled && s_userOverride != 1) s_currentOutput = (Texture2D){0};
 }
 
 void GTAO_SetUserOverride(int overrideMode)
@@ -187,6 +189,7 @@ void GTAO_SetUserOverride(int overrideMode)
         s_allocationFailed = s_denoiseAllocationFailed = false;
     }
     s_userOverride = overrideMode;
+    if (overrideMode == 0 || (overrideMode < 0 && !s_enabled)) s_currentOutput = (Texture2D){0};
 }
 
 int GTAO_GetUserOverride(void)
@@ -265,9 +268,9 @@ Texture2D GTAO_RenderEx(Texture2D linearDepth, Texture2D gbufferNormalRM, Camera
     float contactRadius = detailed ? fminf(0.60f, 0.34f * radius) : 0.50f;
     float bias = detailed ? 0.022f : 0.024f;
 
-    Matrix viewMat = MatrixLookAt(camera.position, camera.target, camera.up);
-    Matrix invViewMat = MatrixInvert(viewMat);
-    float hasGB = (gbufferNormalRM.id != 0 && gbufferNormalRM.width > 0) ? 1.0f : 0.0f;
+    float hasGB = (s_locGBufferNormalRM >= 0 && gbufferNormalRM.id &&
+                   gbufferNormalRM.id != s_aoRaw.texture.id &&
+                   gbufferNormalRM.width == s_width && gbufferNormalRM.height == s_height) ? 1.0f : 0.0f;
 
     BeginTextureMode(s_aoRaw);
     BeginShaderMode(s_gtaoShader);
@@ -285,10 +288,13 @@ Texture2D GTAO_RenderEx(Texture2D linearDepth, Texture2D gbufferNormalRM, Camera
         SetShaderValue(s_gtaoShader,s_locHasGBufferNormals,&hasGB,SHADER_UNIFORM_FLOAT);
     if (s_locGBufferNormalRM >= 0)
         SetShaderValueTexture(s_gtaoShader,s_locGBufferNormalRM,hasGB > 0.5f ? gbufferNormalRM : linearDepth);
-    if (s_locViewMatrix >= 0)
-        SetShaderValueMatrix(s_gtaoShader,s_locViewMatrix,viewMat);
-    if (s_locInvViewMatrix >= 0)
-        SetShaderValueMatrix(s_gtaoShader,s_locInvViewMatrix,invViewMat);
+    if (s_locViewMatrix >= 0 || s_locInvViewMatrix >= 0) {
+        Matrix viewMat = MatrixLookAt(camera.position, camera.target, camera.up);
+        if (s_locViewMatrix >= 0)
+            SetShaderValueMatrix(s_gtaoShader,s_locViewMatrix,viewMat);
+        if (s_locInvViewMatrix >= 0)
+            SetShaderValueMatrix(s_gtaoShader,s_locInvViewMatrix,MatrixInvert(viewMat));
+    }
     DrawFullscreen(linearDepth);
     EndShaderMode();
     if (!TargetValid(s_aoDenoised)) {
@@ -297,7 +303,6 @@ Texture2D GTAO_RenderEx(Texture2D linearDepth, Texture2D gbufferNormalRM, Camera
         return s_aoRaw.texture;
     }
 
-    rlDrawRenderBatchActive();
     rlEnableFramebuffer(s_aoDenoised.id);
     rlViewport(0,0,s_aoWidth,s_aoHeight);
     BeginShaderMode(s_denoiseShader);

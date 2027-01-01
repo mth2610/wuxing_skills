@@ -192,6 +192,8 @@ bool SMAA_Resolve(Texture2D ldrTex, int outW, int outH, float subNativeSharpen)
         return false;
 
     int w = ldrTex.width, h = ldrTex.height;
+    if (ldrTex.id == s_edgesTex.texture.id || ldrTex.id == s_blendTex.texture.id) return false;
+    SMAA_Resize(w, h);
     if (!SmaaEnsureTargets(w, h)) return false;
 
     float texel[2] = { 1.0f / (float)w, 1.0f / (float)h };

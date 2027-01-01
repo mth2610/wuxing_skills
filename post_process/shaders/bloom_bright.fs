@@ -10,6 +10,7 @@ uniform float u_exposure;
 uniform float u_autoExposure;
 uniform float u_highlightProtection;
 uniform vec2 u_sourceTexelSize;
+uniform vec2 u_brightTexelSize; // Actual extraction target, independent of TAA output
 uniform float u_maxEnergy;
 uniform float u_knee;
 
@@ -49,11 +50,13 @@ void main() {
     // all 16 source texels with equal area weights (before nonlinear extraction).
     // Match the ceil-divided target sizes in the optimized post_fx.c; clamp
     // sampling at the texture edges through the caller's CLAMP sampler.
-    vec2 t = u_sourceTexelSize;
-    if (any(isnan(t)) || any(isinf(t)) || any(lessThanEqual(t, vec2(0.0))))
-        t = 1.0 / vec2(textureSize(texture0, 0));
-    vec2 srcSize = max(vec2(1.0), floor(1.0 / t + 0.5));
-    vec2 h = 0.25 / ceil(srcSize * 0.25);
+    vec2 h = 0.25 * u_brightTexelSize;
+    if (!all(greaterThan(h, vec2(0.0)))) {
+        // Compatibility with versions of PostFX predating the separate grids.
+        vec2 t = u_sourceTexelSize;
+        if (!all(greaterThan(t, vec2(0.0)))) t = 1.0 / vec2(textureSize(texture0, 0));
+        h = 0.25 / ceil(floor(1.0 / t + 0.5) * 0.25);
+    }
     const vec2 offsets[4] = vec2[4](vec2(-1,-1), vec2(1,-1), vec2(-1,1), vec2(1,1));
 
     float energySum = 0.0;

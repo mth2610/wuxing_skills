@@ -9,6 +9,7 @@ static float s_shakeTime = 0.0f;
 
 void CameraFX_Shake(float trauma)
 {
+  if (!isfinite(trauma)) return;
   currentTrauma = Clamp(currentTrauma + trauma, 0.0f, 1.0f);
 }
 
@@ -26,11 +27,10 @@ static inline float NoiseFast(int seed, float baseTime)
 
 void CameraFX_Update(Camera3D *camera, float dt)
 {
-  if (!camera) return;
+  if (!camera || !isfinite(dt) || dt < 0.0f) return;
   if (currentTrauma <= 0.0001f)
   {
     currentTrauma = 0.0f;
-    camera->up = (Vector3){0.0f, 1.0f, 0.0f};
     return;
   }
 
@@ -59,7 +59,10 @@ void CameraFX_Update(Camera3D *camera, float dt)
   float offsetRoll = maxRoll * shake * NoiseFast(3, baseTime);
 
   Vector3 worldUp = {0.0f, 1.0f, 0.0f};
-  Vector3 forward = Vector3Normalize(Vector3Subtract(camera->target, camera->position));
+  Vector3 direction = Vector3Subtract(camera->target, camera->position);
+  float lengthSquared = Vector3LengthSqr(direction);
+  if (!isfinite(lengthSquared) || lengthSquared < 1e-12f) return;
+  Vector3 forward = Vector3Normalize(direction);
   Vector3 right = Vector3CrossProduct(forward, worldUp);
   if (Vector3LengthSqr(right) < 1e-6f) right = (Vector3){1.0f, 0.0f, 0.0f};
   else right = Vector3Normalize(right);

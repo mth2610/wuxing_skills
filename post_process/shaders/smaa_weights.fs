@@ -100,17 +100,19 @@ void main()
         float dL = 0.0;
         for (int i = 1; i <= SMAA_MAX_SEARCH_STEPS; ++i) {
             vec2 q = uv - vec2(float(i) * u_texel.x, 0.0);
-            if (SampleEdge(q).g < 0.5) break;
+            vec2 edge = SampleEdge(q);
+            if (edge.g < 0.5) break;
             dL = float(i);
             // Stop at a crossing vertical edge inside the run
-            if (SampleEdge(q).r > 0.5 || SampleEdge(q - vec2(0.0, u_texel.y)).r > 0.5) break;
+            if (edge.r > 0.5 || SampleEdge(q - vec2(0.0, u_texel.y)).r > 0.5) break;
         }
         float dR = 0.0;
         for (int i = 1; i <= SMAA_MAX_SEARCH_STEPS; ++i) {
             vec2 q = uv + vec2(float(i) * u_texel.x, 0.0);
-            if (SampleEdge(q).g < 0.5) break;
+            vec2 edge = SampleEdge(q);
+            if (edge.g < 0.5) break;
             // Crossing vertical edge at q sits between (x+i-1) and (x+i), ending our run before q
-            if (SampleEdge(q).r > 0.5 || SampleEdge(q - vec2(0.0, u_texel.y)).r > 0.5) break;
+            if (edge.r > 0.5 || SampleEdge(q - vec2(0.0, u_texel.y)).r > 0.5) break;
             dR = float(i);
         }
 
@@ -148,15 +150,17 @@ void main()
         float dD = 0.0;
         for (int i = 1; i <= SMAA_MAX_SEARCH_STEPS; ++i) {
             vec2 q = uv - vec2(0.0, float(i) * u_texel.y);
-            if (SampleEdge(q).r < 0.5) break;
+            vec2 edge = SampleEdge(q);
+            if (edge.r < 0.5) break;
             dD = float(i);
-            if (SampleEdge(q).g > 0.5 || SampleEdge(q - vec2(u_texel.x, 0.0)).g > 0.5) break;
+            if (edge.g > 0.5 || SampleEdge(q - vec2(u_texel.x, 0.0)).g > 0.5) break;
         }
         float dU = 0.0;
         for (int i = 1; i <= SMAA_MAX_SEARCH_STEPS; ++i) {
             vec2 q = uv + vec2(0.0, float(i) * u_texel.y);
-            if (SampleEdge(q).r < 0.5) break;
-            if (SampleEdge(q).g > 0.5 || SampleEdge(q - vec2(u_texel.x, 0.0)).g > 0.5) break;
+            vec2 edge = SampleEdge(q);
+            if (edge.r < 0.5) break;
+            if (edge.g > 0.5 || SampleEdge(q - vec2(u_texel.x, 0.0)).g > 0.5) break;
             dU = float(i);
         }
 

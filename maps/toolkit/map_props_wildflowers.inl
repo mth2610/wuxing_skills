@@ -44,7 +44,7 @@ static int Flora_CollectBloomRoots(FloraBloomRoot *roots, const MapMeadowPlaceme
         int slot = (int)(region * 3.999f);
         if (Nature_Hash01(seed ^ 0x14a1u) < 0.12f) slot = (slot + 1) & 3;
         const int species = override >= 0 ? override : mix.species[slot];
-        if (species > MAP_FLOWER_SPECIES_KIM_NGAN) continue;
+        if (species < 0 || species > MAP_FLOWER_SPECIES_KIM_NGAN) continue;
         roots[n++] = (FloraBloomRoot){(int)floorf(x / 14.0f), (int)floorf(z / 14.0f), i, seed, species};
     }
     return n;
@@ -71,8 +71,21 @@ static int Flora_AppendWildflowers(const MapMeadowPlacement *grass, int count, M
         return 0;
     }
     qsort(roots, n, sizeof(*roots), Flora_CompareBloomRoots);
+    // Allocate one descriptor per tile group, not one per blossom.
+    enum { MAX_FLOWERS_PER_GROUP = 128 };
+    int groupCount = 0, inGroup = 0;
+    for (int i = 0; i < n; ++i)
+    {
+        if (!i || roots[i - 1].tileX != roots[i].tileX || roots[i - 1].tileZ != roots[i].tileZ ||
+            inGroup >= MAX_FLOWERS_PER_GROUP)
+        {
+            ++groupCount;
+            inGroup = 0;
+        }
+        ++inGroup;
+    }
     MapFlowerPlacement *all = RL_MALLOC((size_t)(authored + n) * sizeof(*all));
-    MapFloraFlowerCluster *fields = RL_MALLOC((size_t)(beds + n) * sizeof(*fields));
+    MapFloraFlowerCluster *fields = RL_MALLOC((size_t)(beds + groupCount) * sizeof(*fields));
     if (!all || !fields)
     {
         RL_FREE(all);
@@ -88,7 +101,7 @@ static int Flora_AppendWildflowers(const MapMeadowPlacement *grass, int count, M
         const FloraBloomRoot r = roots[i];
         const MapMeadowPlacement *g = &grass[r.index];
         if (!i || roots[i - 1].tileX != r.tileX || roots[i - 1].tileZ != r.tileZ ||
-            fields[beds + groups - 1].flowerCount >= 128)
+            fields[beds + groups - 1].flowerCount >= MAX_FLOWERS_PER_GROUP)
             fields[beds + groups++] = (MapFloraFlowerCluster){.center = g->position, .primarySpecies = r.species};
         fields[beds + groups - 1].flowerCount++;
         unsigned int rng = r.seed;

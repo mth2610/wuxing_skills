@@ -100,10 +100,10 @@ void rlTranslatef(f32 x, f32 y, f32 z)
 // NOTE: The provided angle must be in degrees
 void rlRotatef(f32 angleDeg, f32 x, f32 y, f32 z)
 {
-    f32 a = angleDeg * DEG2RAD;
+    f32 a = angleDeg * (3.14159265358979323846f / 180.0f);
     f32 c = cosf(a), s = sinf(a);
     f32 lenSq = x * x + y * y + z * z;
-    if (lenSq > 1e-12f)
+    if (lenSq <= 1e-12f) return;
     {
         f32 il = 1.0f / sqrtf(lenSq);
         x *= il;
@@ -216,14 +216,10 @@ void rlBegin(int mode)
     {
         if (cur->vertexCount > 0)
         {
-            if (cur->mode == RL_LINES)
-                cur->vertexAlignment = (cur->vertexCount < 4) ? cur->vertexCount : (cur->vertexCount % 4);
-            else if (cur->mode == RL_TRIANGLES)
-                cur->vertexAlignment = (cur->vertexCount < 4) ? 1 : (4 - (cur->vertexCount % 4));
-            else
-                cur->vertexAlignment = 0;
+            cur->vertexAlignment = (4 - (cur->vertexCount & 3)) & 3;
 
-            if (!rlCheckRenderBatchLimit(cur->vertexAlignment))
+            if (batch->drawCounter >= RL_DEFAULT_BATCH_DRAWCALLS) rlDrawRenderBatch(batch);
+            else if (!rlCheckRenderBatchLimit(cur->vertexAlignment))
             {
                 RLVK.State.vertexCounter += cur->vertexAlignment;
                 batch->drawCounter++;
@@ -248,7 +244,7 @@ void rlEnd(void)
         RLVK.currentBatch->currentDepth += (1.0f / 20000.0f);
 }
 
-// Hot path: writes go directly into the persistently-mapped GPU buffer behind rlVertexBuffer.
+// Vertex submission writes to batch-local CPU storage.
 void rlVertex3f(f32 x, f32 y, f32 z)
 {
     rlRenderBatch *batch = RLVK.currentBatch;
@@ -284,6 +280,7 @@ void rlVertex3f(f32 x, f32 y, f32 z)
     }
 
     int i = RLVK.State.vertexCounter;
+    if (i >= vb->elementCount * 4) return;
 
     f32 *v = &vb->vertices[3 * i];
     v[0] = tx;
@@ -366,15 +363,54 @@ bool rlEnableVertexArray(unsigned int v)
 }
 // Disable vertex array object (VAO)
 void rlDisableVertexArray(void) { RLVK.State.currentVAO = 0; }
-// Enable vertex buffer (VBO)
-void rlEnableVertexBuffer(unsigned int id) { RLVK.State.currentVBO = id; }
+// Track the common one-VAO case so transient instance buffers can detach in O(1).
+static void rlvkMarkVaoOwner(u32 buffer, u32 vao)
+{
+    if (!buffer) return;
+    u32 *owner = &RLVK.bufferSlots[buffer].vaoOwner;
+    *owner = !*owner || *owner == vao ? vao : UINT32_MAX;
+}
+
+static void rlvkDetachBufferFromVaos(u32 id)
+{
+    if (RLVK.State.currentVBO == id) RLVK.State.currentVBO = 0;
+    u32 owner = RLVK.bufferSlots[id].vaoOwner;
+    if (!owner) return;
+    RLVK.bufferSlots[id].vaoOwner = 0;
+    u32 start = owner == UINT32_MAX ? 1 : owner;
+    u32 end = owner == UINT32_MAX ? RLVK_MAX_VAO_SLOTS : owner + 1;
+    for (u32 i = start; i < end; i++)
+    {
+        rlvkVertexArray *a = &RLVK.vertexArrays[i];
+        if (!a->inUse) continue;
+        if (a->indexSlot == id) a->indexSlot = 0;
+        if (a->posSlot == id) a->posSlot = 0;
+        if (a->uvSlot == id) a->uvSlot = 0;
+        if (a->normalSlot == id) a->normalSlot = 0;
+        if (a->colorSlot == id) a->colorSlot = 0;
+        if (a->tangentSlot == id) a->tangentSlot = 0;
+        if (a->uv2Slot == id) a->uv2Slot = 0;
+        if (a->instSlot == id) a->instSlot = 0;
+        if (a->boneIdSlot == id) a->boneIdSlot = 0;
+        if (a->boneWtSlot == id) a->boneWtSlot = 0;
+    }
+}
+
+void rlEnableVertexBuffer(unsigned int id)
+{
+    RLVK.State.currentVBO = id < RLVK_MAX_BUFFER_SLOTS && RLVK.bufferSlots[id].inUse &&
+                            !RLVK.bufferSlots[id].isIndex ? id : 0;
+}
 // Disable vertex buffer (VBO)
-void rlDisableVertexBuffer(void) {}
+void rlDisableVertexBuffer(void) { RLVK.State.currentVBO = 0; }
 // Enable vertex buffer element (VBO element)
 void rlEnableVertexBufferElement(unsigned int id)
 {
-    if (RLVK.State.currentVAO && RLVK.State.currentVAO < RLVK_MAX_VAO_SLOTS && id < RLVK_MAX_BUFFER_SLOTS)
-        RLVK.vertexArrays[RLVK.State.currentVAO].indexSlot = id;
+    const u32 vao = RLVK.State.currentVAO;
+    if (!vao || vao >= RLVK_MAX_VAO_SLOTS || id >= RLVK_MAX_BUFFER_SLOTS) return;
+    if (id && (!RLVK.bufferSlots[id].inUse || !RLVK.bufferSlots[id].isIndex)) return;
+    rlvkMarkVaoOwner(id, vao);
+    RLVK.vertexArrays[vao].indexSlot = id;
 }
 // Disable vertex buffer element (VBO element)
 void rlDisableVertexBufferElement(void) {}
@@ -452,6 +488,22 @@ static f32 rlvkEffectiveMipBias(const rlvkTextureSlot *t)
 
 static void rlvkRebuildTextureSampler(rlvkTextureSlot *t, f32 mipBias)
 {
+    VkSampler next = VK_NULL_HANDLE;
+    if (vkCreateSampler(RLVK.device,
+                               &(VkSamplerCreateInfo){
+                                   VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+                                   .magFilter = t->magFilter,
+                                   .minFilter = t->minFilter,
+                                   .mipmapMode = t->mipMode,
+                                   .addressModeU = t->wrapS,
+                                   .addressModeV = t->wrapT,
+                                   .addressModeW = t->wrapT,
+                                   .mipLodBias = mipBias,
+                                   .anisotropyEnable = (RLVK.Caps.samplerAnisotropy && t->maxAniso > 1.0f) ? VK_TRUE : VK_FALSE,
+                                   .maxAnisotropy = (RLVK.Caps.samplerAnisotropy && t->maxAniso > 1.0f) ? t->maxAniso : 1.0f,
+                                   .maxLod = (t->mipEnabled && t->mipCount > 1) ? (f32)(t->mipCount - 1) : 0.0f,
+                               },
+                               RLVK_ALLOC, &next) != VK_SUCCESS) return;
     VkSampler oldSampler = t->sampler;
     for (u32 b = 0; b < RLVK_MAX_TEXTURE_UNITS; b++)
     {
@@ -466,21 +518,7 @@ static void rlvkRebuildTextureSampler(rlvkTextureSlot *t, f32 mipBias)
     t->mipLodBias = mipBias;
     if (oldSampler != VK_NULL_HANDLE)
         rlvkDeferDestroy(VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, oldSampler, VK_NULL_HANDLE, VK_NULL_HANDLE);
-    RLVK_CHECK(vkCreateSampler(RLVK.device,
-                               &(VkSamplerCreateInfo){
-                                   VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-                                   .magFilter = t->magFilter,
-                                   .minFilter = t->minFilter,
-                                   .mipmapMode = t->mipMode,
-                                   .addressModeU = t->wrapS,
-                                   .addressModeV = t->wrapT,
-                                   .addressModeW = t->wrapT,
-                                   .mipLodBias = mipBias,
-                                   .anisotropyEnable = (RLVK.Caps.samplerAnisotropy && t->maxAniso > 1.0f) ? VK_TRUE : VK_FALSE,
-                                   .maxAnisotropy = (RLVK.Caps.samplerAnisotropy && t->maxAniso > 1.0f) ? t->maxAniso : 1.0f,
-                                   .maxLod = (t->mipEnabled && t->mipCount > 1) ? (f32)(t->mipCount - 1) : 0.0f,
-                               },
-                               RLVK_ALLOC, &t->sampler));
+    t->sampler = next;
 }
 
 void rlvkSetGlobalMipLodBias(float bias)

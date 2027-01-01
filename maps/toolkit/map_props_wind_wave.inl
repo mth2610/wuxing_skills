@@ -60,10 +60,11 @@ static Texture2D Nature_GetWindWaveTexture(void)
     {
         const float v = ((float)j + 0.5f) * twoPiOverH;
         float centre[3];
-        float high[3];
+        float high[3], crosswind[3];
         for (int i = 0; i < 3; i++)
         {
             const float fi = (float)i;
+            crosswind[i] = sinf(v * 4.0f + fi);
             centre[i] = fronts[i]
                 + 1.64f * sinf(2.0f * v + fi * 0.77f)
                 + 0.88f * sinf(4.0f * v + 1.80f * fi)
@@ -94,7 +95,7 @@ static Texture2D Nature_GetWindWaveTexture(void)
                               + 0.18f * NatureWave_FrontProfile((d - 0.19f) * 2.5f))
                    - 0.136f * NatureWave_FrontProfile((d - 3.0f) * 1.78f)
                    - 0.10f * ripple;
-                c += 0.22f * pressure * sinf(v * 4.0f + (float)i) + 0.13f * ripple;
+                c += 0.22f * pressure * crosswind[i] + 0.13f * ripple;
             }
 
             const size_t p = ((size_t)j * (size_t)W + (size_t)k) * 4u;

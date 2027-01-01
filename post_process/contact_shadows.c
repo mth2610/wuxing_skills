@@ -15,23 +15,34 @@ extern bool rlvkFormatSupportsStorageImage(int rlFormat) __attribute__((weak));
 
 static Texture2D s_maskTex = {0};
 static unsigned int s_compShader = 0;
+#if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
 static int s_locDepth = -1;
 static int s_locProj = -1;
 static int s_locInvProj = -1;
 static int s_locSunDirView = -1;
 static int s_locParams = -1;
 static int s_locOutSize = -1;
+#endif
 static int s_width = 0, s_height = 0;
 static bool s_ready = false;
+static int s_fullWidth, s_fullHeight;
+static bool s_allocFailed;
 static bool s_activeThisFrame = false;
 static bool s_hasValidResult = false;
 static int  s_userOverride = -1; // -1 = tier default (>= HIGH), 0 = OFF, 1 = ON
 
-void ContactShadows_SetEnabled(bool enabled) { s_userOverride = enabled ? 1 : 0; }
+void ContactShadows_SetEnabled(bool enabled) {
+    int next = enabled ? 1 : 0;
+    if (s_userOverride != next) {
+        s_activeThisFrame = s_hasValidResult = s_allocFailed = false;
+    }
+    s_userOverride = next;
+}
 bool ContactShadows_IsEnabled(void) {
     return (s_userOverride >= 0) ? (s_userOverride != 0) : (GfxQuality_Get() >= GFX_HIGH);
 }
 
+#if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
 static unsigned int CS_LoadCompute(const char *path)
 {
     char *code = LoadFileText(path);
@@ -41,6 +52,7 @@ static unsigned int CS_LoadCompute(const char *path)
     if (!cs) return 0;
     return rlLoadShaderProgramCompute(cs);
 }
+#endif
 
 static void CS_ReleaseTarget(void)
 {
@@ -49,6 +61,7 @@ static void CS_ReleaseTarget(void)
         s_maskTex = (Texture2D){0};
     }
     s_width = s_height = 0;
+    s_activeThisFrame = s_hasValidResult = false;
 }
 
 static bool CS_AllocTarget(int width, int height)
@@ -98,13 +111,8 @@ void ContactShadows_Init(int width, int height)
     s_locParams     = rlGetLocationUniform(s_compShader, "u_csParams");
     s_locOutSize    = rlGetLocationUniform(s_compShader, "u_outSize");
 
-    if (!CS_AllocTarget(width, height)) {
-        rlUnloadShaderProgram(s_compShader);
-        s_compShader = 0;
-        return;
-    }
     s_ready = true;
-    TraceLog(LOG_INFO, "CONTACT_SHADOWS: ready (%dx%d compute screen-space raymarch)", s_width, s_height);
+    ContactShadows_Resize(width, height);
 #else
     (void)width;
     (void)height;
@@ -113,33 +121,46 @@ void ContactShadows_Init(int width, int height)
 
 void ContactShadows_Resize(int width, int height)
 {
-    if (!s_ready) return;
-    int wantW = width / 4;
-    int wantH = height / 4;
-    if (wantW < 4) wantW = 4;
-    if (wantH < 4) wantH = 4;
-    if (wantW == s_width && wantH == s_height) return;
-    s_ready = CS_AllocTarget(width, height);
+    if (!s_ready || width < 8 || height < 8) return;
+    if (width == s_fullWidth && height == s_fullHeight) return;
+    s_fullWidth = width;
+    s_fullHeight = height;
+    s_activeThisFrame = s_hasValidResult = s_allocFailed = false;
+    int w = width / 4, h = height / 4;
+    if (w < 4) w = 4;
+    if (h < 4) h = 4;
+    if (!ContactShadows_IsEnabled()) {
+        CS_ReleaseTarget();
+        return;
+    }
+    if (w != s_width || h != s_height) s_allocFailed = !CS_AllocTarget(width, height);
 }
 
 void ContactShadows_Shutdown(void)
 {
     CS_ReleaseTarget();
     if (s_compShader) { rlUnloadShaderProgram(s_compShader); s_compShader = 0; }
-    s_ready = false;
-    s_activeThisFrame = false;
-    s_hasValidResult = false;
+    s_ready = s_allocFailed = false;
+    s_fullWidth = s_fullHeight = 0;
+
 }
 
 void ContactShadows_Build(Texture2D linearDepthTex, Camera3D camera, Vector3 sunToLightWorld)
 {
     s_activeThisFrame = false;
 #if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
-    if (!s_ready || !ContactShadows_IsEnabled() || linearDepthTex.id == 0 || s_maskTex.id == 0)
+    if (!s_ready || !ContactShadows_IsEnabled() || !linearDepthTex.id || linearDepthTex.width < 1 ||
+        linearDepthTex.height < 1 || camera.projection != CAMERA_PERSPECTIVE ||
+        !(camera.fovy > 0.0f && camera.fovy < 180.0f)) {
+        s_hasValidResult = false;
         return;
+    }
+    if (!s_width && !s_allocFailed && s_fullWidth && s_fullHeight)
+        s_allocFailed = !CS_AllocTarget(s_fullWidth, s_fullHeight);
+    if (!s_width) return;
 
     Matrix view = MatrixLookAt(camera.position, camera.target, camera.up);
-    double aspect = (s_height > 0) ? ((double)s_width / (double)s_height) : (16.0 / 9.0);
+    double aspect = (double)s_fullWidth / (double)s_fullHeight;
     Matrix proj = MatrixPerspective((double)camera.fovy * DEG2RAD, aspect,
                                     (double)SceneTargets_GetNearPlane(), (double)SceneTargets_GetFarPlane());
     Matrix invProj = MatrixInvert(proj);
@@ -179,6 +200,6 @@ void ContactShadows_Build(Texture2D linearDepthTex, Camera3D camera, Vector3 sun
 }
 
 Texture2D ContactShadows_GetTexture(void) { return s_maskTex; }
-bool      ContactShadows_IsActive(void)   { return s_ready && s_activeThisFrame; }
+bool      ContactShadows_IsActive(void)   { return s_ready && s_activeThisFrame && ContactShadows_IsEnabled(); }
 bool      ContactShadows_HasValidResult(void) { return s_ready && s_hasValidResult && ContactShadows_IsEnabled(); }
 void      ContactShadows_KeepActiveFromHistory(void) { s_activeThisFrame = s_ready && s_hasValidResult && ContactShadows_IsEnabled(); }

@@ -22,6 +22,9 @@ static int s_locVelocityTex = -1, s_locFlagsTex = -1, s_locHasVelocity = -1;
 static int s_locHasCameraReproj = -1, s_locInvCurrVP = -1, s_locPrevVP = -1;
 static int s_locCamPos = -1, s_locCamForward = -1, s_locJitterUV = -1;
 static int s_locGfxDebugView = -1;
+static int s_locPrevJitterUV = -1;
+static Vector2 s_prevJitterUV;
+static int s_historyDebugView;
 
 static int s_width, s_height, s_outWidth, s_outHeight, s_format;
 static int s_writeIdx, s_frameIdx, s_historySamples;
@@ -30,7 +33,7 @@ static bool s_allocationFailed, s_resolvedThisFrame;
 static Texture2D s_resolvedSource, s_resolvedTexture;
 static Camera3D s_currCamera, s_prevCamera;
 static bool s_hasPrevCamera;
-static Matrix s_currVP, s_prevVP, s_invCurrVP;
+static Matrix s_currVP, s_prevVP;
 static bool s_hasPrevVP;
 static unsigned int s_idleFrames;
 enum { TAA_MAX_HISTORY = 8, TAA_IDLE_RELEASE_FRAMES = 300 };
@@ -41,14 +44,14 @@ static bool s_cameraMoved;
    Balances Karis SIGGRAPH 2014 temporal supersampling coverage against crisp
    texture retention, paired with negative mipLodBias (-0.35) on rlvk. */
 static const Vector2 s_jitter[8] = {
-    { 0.000000f, -0.125000f},
-    {-0.187500f,  0.250000f},
-    { 0.187500f, -0.291667f},
-    {-0.281250f, -0.041667f},
-    { 0.093750f,  0.333333f},
-    {-0.093750f, -0.208333f},
-    { 0.281250f,  0.166667f},
-    {-0.328125f,  0.083333f}
+    { 0.041015625f, -0.145833333f},
+    {-0.146484375f,  0.229166667f},
+    { 0.228515625f, -0.312500000f},
+    {-0.240234375f, -0.062500000f},
+    { 0.134765625f,  0.312500000f},
+    {-0.052734375f, -0.229166667f},
+    { 0.322265625f,  0.145833333f},
+    {-0.287109375f,  0.062500000f}
 };
 
 static int SceneFormat(void)
@@ -56,8 +59,14 @@ static int SceneFormat(void)
     return SceneTargets_GetColorFormat();
 }
 
-static int ActiveOutW(void) { return (s_outWidth >= s_width && s_outWidth >= 8) ? s_outWidth : s_width; }
-static int ActiveOutH(void) { return (s_outHeight >= s_height && s_outHeight >= 8) ? s_outHeight : s_height; }
+// Zero means follow the render size. An explicit display size survives scale changes.
+static bool UseDisplaySize(void)
+{
+    return s_outWidth >= s_width && s_outHeight >= s_height && s_outWidth >= 8 && s_outHeight >= 8;
+}
+
+static int ActiveOutW(void) { return UseDisplaySize() ? s_outWidth : s_width; }
+static int ActiveOutH(void) { return UseDisplaySize() ? s_outHeight : s_height; }
 
 static void TAA_SyncMipBias(bool active)
 {
@@ -196,6 +205,7 @@ static Matrix ComputeViewProj(Camera3D cam, int w, int h)
 
 void TAA_InvalidateHistory(void)
 {
+    if (s_frameActive) TAA_SyncMipBias(false);
     s_historyValid = false;
     s_historySamples = 0;
     s_hasPrevCamera = false;
@@ -203,6 +213,8 @@ void TAA_InvalidateHistory(void)
     s_frameActive = false;
     s_resolvedThisFrame = false;
     s_resolvedSource = s_resolvedTexture = (Texture2D){0};
+    s_prevJitterUV = (Vector2){0};
+    s_historyDebugView = 0;
     s_frameIdx = 0;
     s_jitterX = s_jitterY = 0.0f;
 }
@@ -215,8 +227,7 @@ void TAA_Init(int width, int height)
     s_initialized = true;
     s_width = width >= 8 && height >= 8 ? width : 0;
     s_height = s_width ? height : 0;
-    s_outWidth = s_width;
-    s_outHeight = s_height;
+    s_outWidth = s_outHeight = 0;
     s_format = SceneFormat();
     s_allocationFailed = false;
     s_idleFrames = 0;
@@ -243,6 +254,7 @@ void TAA_Init(int width, int height)
         s_locCamPos = GetShaderLocation(s_taaShader, "u_camPos");
         s_locCamForward = GetShaderLocation(s_taaShader, "u_camForward");
         s_locJitterUV = GetShaderLocation(s_taaShader, "u_jitterUV");
+        s_locPrevJitterUV = GetShaderLocation(s_taaShader, "u_prevJitterUV");
         s_locGfxDebugView = GetShaderLocation(s_taaShader, "u_gfxDebugView");
     }
     if (!s_taaShader.id || !s_taaShader.locs || s_locHistoryTex < 0 ||
@@ -259,10 +271,9 @@ void TAA_Resize(int width, int height)
     if (!s_initialized || width < 8 || height < 8) return;
     int format = SceneFormat();
     if (width == s_width && height == s_height && format == s_format) return;
-    DestroyTargets();
     s_width = width; s_height = height; s_format = format;
-    if (s_outWidth < s_width) s_outWidth = s_width;
-    if (s_outHeight < s_height) s_outHeight = s_height;
+    // Dynamic render scale can change while both history images still fit.
+    if (!ValidTarget(s_history[0]) || !ValidTarget(s_history[1])) DestroyTargets();
     s_allocationFailed = false;
     TAA_InvalidateHistory();
 }
@@ -271,16 +282,17 @@ void TAA_SetOutputSize(int displayWidth, int displayHeight)
 {
     if (!s_initialized || displayWidth < 8 || displayHeight < 8) return;
     if (displayWidth == s_outWidth && displayHeight == s_outHeight) return;
-    DestroyTargets();
+    int oldW = ActiveOutW(), oldH = ActiveOutH();
     s_outWidth = displayWidth;
     s_outHeight = displayHeight;
+    if (oldW == ActiveOutW() && oldH == ActiveOutH()) return;
+    DestroyTargets();
     s_allocationFailed = false;
     TAA_InvalidateHistory();
 }
 
 void TAA_Shutdown(void)
 {
-    TAA_SyncMipBias(false);
     DestroyTargets();
     if (s_taaShader.id) UnloadShader(s_taaShader);
     s_taaShader = (Shader){0};
@@ -288,6 +300,7 @@ void TAA_Shutdown(void)
     s_locCurrDepthTex = s_locPrevDepthTex = s_locDepthValid = s_locDepthTexelSize = s_locFastTaps = s_locDepthFar = -1;
     s_locVelocityTex = s_locFlagsTex = s_locHasVelocity = s_locHasCameraReproj = -1;
     s_locInvCurrVP = s_locPrevVP = s_locCamPos = s_locCamForward = s_locJitterUV = -1;
+    s_locPrevJitterUV = s_locGfxDebugView = -1;
     s_width = s_height = s_outWidth = s_outHeight = s_format = 0;
     s_initialized = s_allocationFailed = false;
     s_idleFrames = 0;
@@ -298,6 +311,7 @@ void TAA_ReleaseTargets(void)
 {
     DestroyTargets();
     TAA_InvalidateHistory();
+    s_allocationFailed = false;
     s_idleFrames = 0;
 }
 
@@ -338,6 +352,11 @@ void TAA_NextFrame(Camera3D camera, int width, int height)
         return;
     }
 
+    if (!EnsureTargets()) {
+        TAA_SyncMipBias(false);
+        TAA_InvalidateHistory();
+        return;
+    }
     Matrix nextVP = ComputeViewProj(camera, width, height);
     if (!s_hasPrevCamera || IsCameraCut(camera, s_prevCamera)) {
         TAA_InvalidateHistory();
@@ -353,11 +372,9 @@ void TAA_NextFrame(Camera3D camera, int width, int height)
     s_prevCamera = camera;
     s_hasPrevCamera = true;
     s_currVP = nextVP;
-    s_invCurrVP = MatrixInvert(s_currVP);
     SceneTargets_PublishCameraMatrices(s_currVP, s_prevVP, s_hasPrevVP);
-    SceneTargets_RequestDepth();
+    if (s_locCurrDepthTex >= 0 && s_locPrevDepthTex >= 0) SceneTargets_RequestDepth();
 
-    if (!EnsureTargets()) { TAA_SyncMipBias(false); return; }
     TAA_SyncMipBias(true);
     s_idleFrames = 0;
     s_frameActive = true;
@@ -375,6 +392,10 @@ void TAA_GetJitterPixels(float *outJitterX, float *outJitterY)
 Texture2D TAA_Resolve(Texture2D currHdr)
 {
     if (!s_frameActive) return currHdr;
+    // A second call with the already upscaled result is idempotent too.
+    if (s_resolvedThisFrame && currHdr.id == s_resolvedTexture.id &&
+        currHdr.width == s_resolvedTexture.width && currHdr.height == s_resolvedTexture.height &&
+        currHdr.format == s_resolvedTexture.format) return currHdr;
     if (!currHdr.id || currHdr.width != s_width || currHdr.height != s_height ||
         currHdr.format != s_format || !ValidTarget(s_history[0]) || !ValidTarget(s_history[1])) {
         TAA_InvalidateHistory();
@@ -382,7 +403,6 @@ Texture2D TAA_Resolve(Texture2D currHdr)
     }
     if (s_resolvedThisFrame) {
         if (currHdr.id == s_resolvedSource.id) return s_resolvedTexture;
-        if (currHdr.id == s_resolvedTexture.id) return currHdr;
         TAA_InvalidateHistory();
         return currHdr;
     }
@@ -397,12 +417,21 @@ Texture2D TAA_Resolve(Texture2D currHdr)
     int ow = dst.texture.width, oh = dst.texture.height;
     float texel[2] = {1.0f / (float)s_width, 1.0f / (float)s_height};
     float histTexel[2] = {1.0f / (float)ow, 1.0f / (float)oh};
+    int dv = (int)GfxDebug_GetView();
+    int debugOutput = (dv == 11 || dv == 12) ? dv : 0;
+    // Views 11/12 write diagnostic data into the ping-pong attachment.
+    // Never blend that data into a normal frame on exit.
+    if (s_historyDebugView && !debugOutput) {
+        s_historyValid = false;
+        s_historySamples = 0;
+    }
     float first = s_historyValid ? 0.0f : 1.0f;
     float samples = (float)s_historySamples;
     Texture2D currDepth = SceneTargets_GetCurrentDepthTexture();
     Texture2D prevDepth = SceneTargets_GetPreviousDepthTexture();
-    bool hasDepthPair = s_historyValid &&
-                        currDepth.id != 0 && prevDepth.id != 0 &&
+    bool hasDepthPair = s_historyValid && s_locCurrDepthTex >= 0 && s_locPrevDepthTex >= 0 &&
+                        currDepth.id != 0 && prevDepth.id != 0 && currDepth.id != prevDepth.id &&
+                        currDepth.width > 0 && currDepth.height > 0 &&
                         currDepth.width == prevDepth.width && currDepth.height == prevDepth.height &&
                         currDepth.id != dst.texture.id && prevDepth.id != dst.texture.id &&
                         currDepth.id != hist.id && prevDepth.id != hist.id;
@@ -410,9 +439,18 @@ Texture2D TAA_Resolve(Texture2D currHdr)
 
     Texture2D velTex = SceneTargets_GetGBufferVelocity();
     Texture2D flagsTex = SceneTargets_GetGBufferFlags();
-    float hasVel = (velTex.id != 0 && flagsTex.id != 0) ? 1.0f : 0.0f;
-    // Skip float32 invVP->prevVP roundtrip when the camera pose is stationary
-    float hasCamReproj = (s_hasPrevVP && s_cameraMoved) ? 1.0f : 0.0f;
+    float hasVel = (s_locVelocityTex >= 0 && s_locFlagsTex >= 0 &&
+                    velTex.id && flagsTex.id && velTex.id != dst.texture.id && flagsTex.id != dst.texture.id &&
+                    velTex.width == s_width && velTex.height == s_height &&
+                    flagsTex.width == s_width && flagsTex.height == s_height) ? 1.0f : 0.0f;
+    // Missing depth binds a color fallback, never reconstruct positions from it.
+    float hasCamReproj = (hasDepthPair && s_hasPrevVP && s_cameraMoved &&
+                          s_locInvCurrVP >= 0 && s_locPrevVP >= 0) ? 1.0f : 0.0f;
+    if (s_cameraMoved && hasCamReproj == 0.0f && hasVel == 0.0f) {
+        first = 1.0f;
+        samples = 0.0f;
+        s_historySamples = 0;
+    }
     Vector3 fwd = Vector3Normalize(Vector3Subtract(s_currCamera.target, s_currCamera.position));
     float jitterUV[2] = {s_jitterX / (float)s_width, s_jitterY / (float)s_height};
 
@@ -447,13 +485,16 @@ Texture2D TAA_Resolve(Texture2D currHdr)
     if (s_locFlagsTex >= 0) SetShaderValueTexture(s_taaShader, s_locFlagsTex, hasVel > 0.5f ? flagsTex : currHdr);
     if (s_locHasVelocity >= 0) SetShaderValue(s_taaShader, s_locHasVelocity, &hasVel, SHADER_UNIFORM_FLOAT);
     if (s_locHasCameraReproj >= 0) SetShaderValue(s_taaShader, s_locHasCameraReproj, &hasCamReproj, SHADER_UNIFORM_FLOAT);
-    if (s_locInvCurrVP >= 0) SetShaderValueMatrix(s_taaShader, s_locInvCurrVP, s_invCurrVP);
-    if (s_locPrevVP >= 0) SetShaderValueMatrix(s_taaShader, s_locPrevVP, s_prevVP);
+    if (hasCamReproj > 0.5f) {
+        SetShaderValueMatrix(s_taaShader, s_locInvCurrVP, MatrixInvert(s_currVP));
+        SetShaderValueMatrix(s_taaShader, s_locPrevVP, s_prevVP);
+    }
     if (s_locCamPos >= 0) SetShaderValue(s_taaShader, s_locCamPos, &s_currCamera.position, SHADER_UNIFORM_VEC3);
     if (s_locCamForward >= 0) SetShaderValue(s_taaShader, s_locCamForward, &fwd, SHADER_UNIFORM_VEC3);
     if (s_locJitterUV >= 0) SetShaderValue(s_taaShader, s_locJitterUV, jitterUV, SHADER_UNIFORM_VEC2);
+    if (s_locPrevJitterUV >= 0)
+        SetShaderValue(s_taaShader, s_locPrevJitterUV, &s_prevJitterUV, SHADER_UNIFORM_VEC2);
     if (s_locGfxDebugView >= 0) {
-        int dv = (int)GfxDebug_GetView();
         SetShaderValue(s_taaShader, s_locGfxDebugView, &dv, SHADER_UNIFORM_INT);
     }
 
@@ -467,6 +508,8 @@ Texture2D TAA_Resolve(Texture2D currHdr)
     rlEnableColorBlend();
     EndShaderMode();
     EndTextureMode();
+    s_historyDebugView = debugOutput;
+    s_prevJitterUV = (Vector2){jitterUV[0], jitterUV[1]};
     s_historyValid = true;
     if (s_historySamples < TAA_MAX_HISTORY) ++s_historySamples;
     s_writeIdx = readIdx;

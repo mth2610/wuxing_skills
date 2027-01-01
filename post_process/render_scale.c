@@ -45,7 +45,7 @@ static int s_emergencySteps = 0;
 static bool s_noMoreUp = false;
 static double s_lastUpTime = -1000.0;
 
-static int ClampToDisplay(float scale, int displayW, int displayH, int *outW, int *outH)
+static void ClampToDisplay(float scale, int displayW, int displayH, int *outW, int *outH)
 {
   if (displayW < 16)
     displayW = 16;
@@ -56,7 +56,7 @@ static int ClampToDisplay(float scale, int displayW, int displayH, int *outW, in
   {
     *outW = displayW;
     *outH = displayH;
-    return displayW * displayH;
+    return;
   }
 
   // Làm tròn về bội số của 4 để tương thích tốt nhất với tháp Bloom (1/4) và alignment GPU
@@ -72,7 +72,6 @@ static int ClampToDisplay(float scale, int displayW, int displayH, int *outW, in
     h = 16;
   *outW = w;
   *outH = h;
-  return w * h;
 }
 
 static void Publish(int displayW, int displayH)
@@ -108,7 +107,7 @@ void RenderScale_Init(int displayWidth, int displayHeight)
   s_displayH = displayHeight;
 
   const char *fixed = getenv("WUXING_RENDER_SCALE");
-  s_hasFixedOverride = (fixed != NULL);
+  s_hasFixedOverride = false;
   const char *startEnv = getenv("WUXING_RENDER_SCALE_START");
   const char *floorEnv = getenv("WUXING_RENDER_SCALE_MIN");
 
@@ -169,6 +168,7 @@ void RenderScale_Init(int displayWidth, int displayHeight)
         if (fabsf(kLadder[i] - v) < fabsf(kLadder[best] - v))
           best = i;
       s_level = best;
+      s_hasFixedOverride = true;
       s_adaptive = false;
     }
   }
@@ -204,7 +204,9 @@ void RenderScale_Frame(float submitMs, float intervalMs, int displayW, int displ
     Publish(s_displayW, s_displayH);
   }
 
-  if (!s_adaptive || submitMs <= 0.0f)
+  // Fixed native floor leaves no possible transition. Still handle window
+  // resizes above, and never let NaN poison a measurement window.
+  if (!s_adaptive || (s_floorLevel == 0 && s_level == 0) || !isfinite(submitMs) || submitMs <= 0.0f)
     return;
 
   // Kết hợp intervalMs khi bị stall GPU thực sự (vượt chu kỳ VSync 60Hz > 18.0ms)
@@ -234,12 +236,12 @@ void RenderScale_Frame(float submitMs, float intervalMs, int displayW, int displ
   if (avgMs > EMERGENCY_MS)
   {
     // Nếu frame quá nặng (> 22 ms ~ dưới 45 FPS), tăng tốc độ hạ bậc thêm 1 đơn vị
-    s_overWindows += (avgMs > 22.0f) ? 2 : 1;
+    if (s_overWindows < EMERGENCY_WINDOWS) s_overWindows += (avgMs > 22.0f) ? 2 : 1;
     s_underWindows = 0;
   }
   else if (!settling && avgMs < UP_MS)
   {
-    s_underWindows++;
+    if (s_underWindows < UP_WINDOWS) s_underWindows++;
     s_overWindows = 0;
   }
   else
@@ -303,7 +305,7 @@ bool RenderScale_IsAdaptive(void) { return s_adaptive; }
 
 void RenderScale_SetScale(float scale)
 {
-  if (s_hasFixedOverride || scale <= 0.0f)
+  if (s_hasFixedOverride || !isfinite(scale) || scale <= 0.0f)
     return;
   int best = 0;
   for (int i = 0; i < LADDER_COUNT; i++)
@@ -314,6 +316,7 @@ void RenderScale_SetScale(float scale)
   if (best != s_level)
   {
     s_level = best;
+    ResetCounters();
     Publish(s_displayW, s_displayH);
   }
 }

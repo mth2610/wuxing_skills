@@ -11,6 +11,8 @@ static RenderTexture2D s_outRT = {0};
 static int s_locDepth = -1, s_locTexel = -1, s_locParams = -1;
 static int s_w = 0, s_h = 0;
 static bool s_ready = false;
+static bool s_allocFailed;
+static int s_targetFormat;
 
 static void DoF_DrawFSQuad(Texture2D tex, int w, int h)
 {
@@ -22,13 +24,29 @@ static void DoF_DrawFSQuad(Texture2D tex, int w, int h)
 
 static bool DoF_AllocTarget(int w, int h)
 {
-    if (s_outRT.id) { UnloadRenderTexture(s_outRT); s_outRT = (RenderTexture2D){0}; }
     if (w < 8 || h < 8) return false;
-    s_outRT = SceneTargets_CreatePostColorTarget(w, h, true);
-    if (!s_outRT.id) return false;
-    SetTextureFilter(s_outRT.texture, TEXTURE_FILTER_BILINEAR);
+    int fmt = SceneTargets_GetColorFormat();
+    if (w == s_w && h == s_h && fmt == s_targetFormat) {
+        if (s_outRT.id) return true;
+        if (s_allocFailed) return false;
+    }
+    if (s_outRT.id) {
+        rlDrawRenderBatchActive();
+        UnloadRenderTexture(s_outRT);
+    }
     s_w = w;
     s_h = h;
+    s_targetFormat = fmt;
+    s_outRT = SceneTargets_CreatePostColorTarget(w, h, true);
+    // An RGBA8 fallback would clamp HDR highlights before bloom and tonemapping.
+    if (s_outRT.id && fmt != RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 &&
+        s_outRT.texture.format == RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) {
+        UnloadRenderTexture(s_outRT);
+        s_outRT = (RenderTexture2D){0};
+    }
+    s_allocFailed = !s_outRT.id;
+    if (s_allocFailed) return false;
+    SetTextureFilter(s_outRT.texture, TEXTURE_FILTER_BILINEAR);
     return true;
 }
 
@@ -36,7 +54,8 @@ void DoF_Init(int width, int height)
 {
     DoF_Shutdown();
     s_dofShader = LoadShader(0, "post_process/shaders/dof_gather.fs");
-    if (!s_dofShader.id || s_dofShader.id == rlGetShaderIdDefault()) {
+    if (!s_dofShader.id || !s_dofShader.locs || s_dofShader.id == rlGetShaderIdDefault()) {
+        if (s_dofShader.id && s_dofShader.id != rlGetShaderIdDefault()) UnloadShader(s_dofShader);
         s_dofShader = (Shader){0};
         return;
     }
@@ -50,33 +69,43 @@ void DoF_Init(int width, int height)
 
 void DoF_Resize(int width, int height)
 {
-    if (!s_ready) return;
-    if (width == s_w && height == s_h) return;
-    s_w = width;
-    s_h = height;
-    if (s_outRT.id) DoF_AllocTarget(width, height);
+    if (!s_ready || width < 8 || height < 8) return;
+    // The actual input may be a larger TAA result. Delay allocation until Apply.
+    s_allocFailed = false;
+    if (s_outRT.id && (width != s_w || height != s_h) && !s_cfg.enabled) {
+        rlDrawRenderBatchActive();
+        UnloadRenderTexture(s_outRT);
+        s_outRT = (RenderTexture2D){0};
+    }
 }
 
 void DoF_Shutdown(void)
 {
     if (s_outRT.id)     { UnloadRenderTexture(s_outRT); s_outRT = (RenderTexture2D){0}; }
     if (s_dofShader.id) { UnloadShader(s_dofShader);    s_dofShader = (Shader){0}; }
-    s_w = s_h = 0;
+    s_w = s_h = s_targetFormat = 0;
+    s_allocFailed = false;
     s_ready = false;
 }
 
-void      DoF_SetConfig(DoFConfig config) { s_cfg = config; }
+void DoF_SetConfig(DoFConfig config)
+{
+    if (config.enabled != s_cfg.enabled) s_allocFailed = false;
+    if (!isfinite(config.focusDistance)) config.focusDistance = 4.5f;
+    if (!isfinite(config.focalLengthMm)) config.focalLengthMm = 50.0f;
+    if (!isfinite(config.apertureFStop)) config.apertureFStop = 2.8f;
+    if (!isfinite(config.maxBlurPx)) config.maxBlurPx = 10.0f;
+    s_cfg = config;
+}
 DoFConfig DoF_GetConfig(void)             { return s_cfg; }
-bool      DoF_IsEnabled(void)             { return s_ready && s_cfg.enabled && GfxQuality_Get() >= GFX_LOW; }
+bool      DoF_IsEnabled(void)             { return s_ready && s_cfg.enabled && s_cfg.maxBlurPx > 0.0f && GfxQuality_Get() >= GFX_LOW; }
 
 Texture2D DoF_Apply(Texture2D sceneTex, Texture2D linearDepthTex)
 {
     if (!DoF_IsEnabled() || !sceneTex.id || !linearDepthTex.id) return sceneTex;
-    if (sceneTex.id == s_outRT.texture.id) return sceneTex;
-    if (!s_outRT.id && !DoF_AllocTarget(sceneTex.width, sceneTex.height)) return sceneTex;
-    if (s_outRT.texture.width != sceneTex.width || s_outRT.texture.height != sceneTex.height) {
-        if (!DoF_AllocTarget(sceneTex.width, sceneTex.height)) return sceneTex;
-    }
+    if (sceneTex.id == s_outRT.texture.id || linearDepthTex.id == s_outRT.texture.id ||
+        linearDepthTex.width < 1 || linearDepthTex.height < 1) return sceneTex;
+    if (!DoF_AllocTarget(sceneTex.width, sceneTex.height)) return sceneTex;
 
     float focusDist = fmaxf(s_cfg.focusDistance, 0.35f);
     float fMeters   = fmaxf(s_cfg.focalLengthMm, 12.0f) * 0.001f;

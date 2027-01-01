@@ -102,6 +102,9 @@ static Vector3 PostFX_Tint(Vector3 v, Vector3 fallback)
 // 16-bit half-float color format so additive VFX / emissive can exceed 1.0 and
 // survive until the composite pass tone-maps HDR→LDR.
 static bool s_hdrActive = false;
+static int s_sceneFormat;
+static int s_ldrWidth, s_ldrHeight;
+static int s_envTonemap = -1;
 
 /* Set for ONE frame by PostFX_UseDirectSource, and consumed by PostFX_Draw. */
 static Texture2D s_directSource = {0};
@@ -224,6 +227,7 @@ static int brightHighlightProtectionLoc;
 static int brightMaxEnergyLoc;
 static int brightKneeLoc;
 static int brightSourceTexelSizeLoc;
+static int brightTargetTexelSizeLoc;
 static float s_bloomMaxEnergy = 0.0f;
 static float s_bloomIntensityOverride = 0.0f;
 static float s_bloomThresholdOverride = 0.0f;
@@ -293,7 +297,7 @@ static RenderTexture2D LoadRenderTextureWithFormat(int width, int height, int fo
 
 static int PostFX_ColorFormat(void)
 {
-  return s_hdrActive ? SceneTargets_GetColorFormat()
+  return s_hdrActive ? s_sceneFormat
                      : RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
 }
 
@@ -308,14 +312,21 @@ static void PostFX_EnsureMainTarget(void)
     TraceLog(LOG_WARNING, "PostFX: distortion copy unavailable; using scene source");
 }
 
-static void PostFX_EnsureLdrTarget(void)
+static void PostFX_EnsureLdrTarget(int width, int height)
 {
-  if (s_ldrAttempted || s_targetWidth <= 0 || s_targetHeight <= 0) return;
+  if (width < 8 || height < 8) return;
+  if (s_ldrAttempted && s_ldrWidth == width && s_ldrHeight == height) return;
+  if (ldrTex.id) {
+    rlDrawRenderBatchActive();
+    UnloadRenderTexture(ldrTex);
+  }
   s_ldrAttempted = true;
-  ldrTex = LoadRenderTextureWithFormat(s_targetWidth, s_targetHeight,
+  s_ldrWidth = width;
+  s_ldrHeight = height;
+  ldrTex = LoadRenderTextureWithFormat(width, height,
                                       RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
   if (!PostFX_ValidTarget(ldrTex))
-    TraceLog(LOG_WARNING, "PostFX: FXAA target unavailable; using direct composite");
+    TraceLog(LOG_WARNING, "PostFX: spatial AA target unavailable; using direct composite");
 }
 
 static int PostFX_CeilDiv(int value, int divisor)
@@ -371,6 +382,7 @@ static void PostFX_CreateSizedTargets(int width, int height)
   // Targets are lazy: neither TAA-only frames nor bloom-off frames allocate
   // unused full-screen copies or bloom images.
   s_hdrActive = SceneTargets_IsHDR();
+  s_sceneFormat = SceneTargets_GetColorFormat();
   s_targetWidth = width;
   s_targetHeight = height;
 }
@@ -382,14 +394,14 @@ void PostFX_Resize(int width, int height)
 {
   if (!s_initialized || s_mainInProgress || width < 8 || height < 8)
     return;
-  if (width == s_targetWidth && height == s_targetHeight && s_hdrActive == SceneTargets_IsHDR())
+  if (width == s_targetWidth && height == s_targetHeight && s_sceneFormat == SceneTargets_GetColorFormat())
     return;
   PostFX_DestroySizedTargets();
   PostFX_CreateSizedTargets(width, height);
+  // TAA_NextFrame may already have committed this resize and applied jitter.
   TAA_Resize(width, height);
   SMAA_Resize(width, height);
   GTAO_Resize(width, height);
-  TAA_InvalidateHistory();
   TraceLog(LOG_INFO, "PostFX: chain resized to %dx%d", width, height);
 }
 
@@ -405,8 +417,14 @@ void PostFX_Init(int width, int height)
   TAA_Init(width, height);
   SMAA_Init(width, height);
   GTAO_Init(width, height);
-  TraceLog(LOG_INFO, "PostFX: %s pipeline (%s)", s_hdrActive ? "HDR float" : "LDR",
-           s_hdrActive ? "R16G16B16A16" : "R8G8B8A8");
+  TraceLog(LOG_INFO, "PostFX: %s pipeline (format %d)", s_hdrActive ? "HDR float" : "LDR", s_sceneFormat);
+  const char *tmEnv = getenv("WUXING_TONEMAP_MODE");
+  s_envTonemap = -1;
+  if (tmEnv && *tmEnv) {
+    char *end = NULL;
+    long mode = strtol(tmEnv, &end, 10);
+    s_envTonemap = (*end == 0 && mode >= 0 && mode <= 2) ? (int)mode : 0;
+  }
 
   brightShader = LoadShader(0, "post_process/shaders/bloom_bright.fs");
   dsShader = LoadShader(0, "post_process/shaders/bloom_downsample.fs");
@@ -421,6 +439,7 @@ void PostFX_Init(int width, int height)
   brightMaxEnergyLoc = PostFX_UniformLocation(brightShader, "u_maxEnergy");
   brightKneeLoc = PostFX_UniformLocation(brightShader, "u_knee");
   brightSourceTexelSizeLoc = PostFX_UniformLocation(brightShader, "u_sourceTexelSize");
+  brightTargetTexelSizeLoc = PostFX_UniformLocation(brightShader, "u_brightTexelSize");
   dsTexSizeLoc = PostFX_UniformLocation(dsShader, "u_texelSize");
   dsKarisLoc = PostFX_UniformLocation(dsShader, "u_karis");
   usTexSizeLoc = PostFX_UniformLocation(usShader, "u_texelSize");
@@ -518,7 +537,7 @@ void PostFX_Unload(void)
 void PostFX_Begin(void)
 {
   if (!s_initialized || s_mainInProgress) return;
-  if (s_hdrActive != SceneTargets_IsHDR())
+  if (s_sceneFormat != SceneTargets_GetColorFormat())
     PostFX_Resize(s_targetWidth, s_targetHeight);
   s_mainReady = false;
   s_directSource = (Texture2D){0};
@@ -750,9 +769,8 @@ static void PostFX_ApplyQualityTier(PostFXConfig *c)
 
 static int PostFX_GetRequestedBloomLevels(void)
 {
-  // 1 dual-filter level (1/4 bright -> 1/8 13-tap Karis ds -> 1/4 9-tap tent us)
+  // 1 dual-filter level (1/4 bright -> 1/8 13-tap Karis ds -> 1/4 4-tap bilinear tent us)
   // saves 2 render passes + 2 Vulkan barriers while preserving wide glow + firefly suppression.
-  (void)GfxQuality_Get();
   return 1;
 }
 
@@ -946,7 +964,7 @@ void PostFX_Draw(const PostFXConfig *config)
 
   int width = srcTex.width, height = srcTex.height;
   // Never destroy a texture that is about to be sampled by this frame.
-  if (width != s_targetWidth || height != s_targetHeight || s_hdrActive != SceneTargets_IsHDR()) {
+  if (width != s_targetWidth || height != s_targetHeight || s_sceneFormat != SceneTargets_GetColorFormat()) {
     if (srcTex.id != mainRenderTex.texture.id && srcTex.id != ldrTex.texture.id &&
         srcTex.id != bloomTex.texture.id) {
       bool owned = false;
@@ -966,12 +984,19 @@ void PostFX_Draw(const PostFXConfig *config)
     return;
   }
 
+  // Scene depth, velocity, GTAO and the bloom pyramid stay on the render grid.
+  // Color texels and any spatial AA must instead follow the TAA output grid.
+  const int sceneW = width, sceneH = height;
   Texture2D resolved = TAA_Resolve(srcTex);
   bool taaActive = PostFX_ValidTexture(resolved) && resolved.id != srcTex.id &&
-                   resolved.width == width && resolved.height == height;
-  if (taaActive) srcTex = resolved;
-  else if (!PostFX_ValidTexture(resolved) || resolved.width != width || resolved.height != height)
+                   resolved.width >= sceneW && resolved.height >= sceneH;
+  if (taaActive) {
+    srcTex = resolved;
+    width = resolved.width;
+    height = resolved.height;
+  } else if (!PostFX_ValidTexture(resolved) || resolved.id != srcTex.id) {
     TAA_InvalidateHistory();
+  }
   /* Only suppress FXAA and enable RCAS once >= 2 consecutive frames have blended,
      eliminating the 1st-frame settle pop on a raw jittered seed frame. */
   bool taaSettled = taaActive && TAA_HasValidHistory();
@@ -982,12 +1007,14 @@ void PostFX_Draw(const PostFXConfig *config)
   // skip the legacy post-process HDR multiply so direct sunlight & emissives stay un-darkened!
   SceneDepthCamera snapshot;
   Camera3D aoCamera = SceneTargets_GetCurrentDepthCamera(&snapshot) ? snapshot.camera : s_taaCamera;
-  if (!GTAO_IsAmbientOnlyMode() && PostFX_UsesGTAO(aoCamera)) {
+  if (dbgRawGtao && GTAO_IsAmbientOnlyMode() && !dbg->noGtao) {
+    gtaoTex = GTAO_GetCurrentTexture();
+  } else if (!GTAO_IsAmbientOnlyMode() && PostFX_UsesGTAO(aoCamera)) {
     Texture2D depth = SceneTargets_GetCurrentDepthTexture();
     /* SceneTargets stores linear view-Z at ceil(scene resolution / 2) or full-res. */
     bool validDepthSize = PostFX_ValidTexture(depth) &&
-                          ((depth.width == width / 2 + width % 2 && depth.height == height / 2 + height % 2) ||
-                           (depth.width == width && depth.height == height));
+                          ((depth.width == sceneW / 2 + sceneW % 2 && depth.height == sceneH / 2 + sceneH % 2) ||
+                           (depth.width == sceneW && depth.height == sceneH));
     if (validDepthSize) {
       Texture2D gbNorm = SceneTargets_GetGBufferNormalRM();
       gtaoTex = GTAO_RenderEx(depth, gbNorm, aoCamera, s_mapProfile.gtaoRadius);
@@ -1001,17 +1028,17 @@ void PostFX_Draw(const PostFXConfig *config)
   // RCAS restore crispness with zero double-AA blur.
   const bool wantSmaa = SMAA_IsEnabled() && !taaSettled && !dbgBypass && !dbgRawGtao;
   const bool wantFxaa = !wantSmaa && s_fxaaUserEnabled && s_fxaa > 0.5f && !taaSettled && !dbgBypass && !dbgRawGtao && PostFX_ValidShader(fxaaShader);
-  if (wantSmaa || wantFxaa) PostFX_EnsureLdrTarget();
+  if (wantSmaa || wantFxaa) PostFX_EnsureLdrTarget(width, height);
   const bool useSmaa = wantSmaa && PostFX_ValidTarget(ldrTex) && srcTex.id != ldrTex.texture.id;
   const bool useFxaa = wantFxaa && PostFX_ValidTarget(ldrTex) && srcTex.id != ldrTex.texture.id;
   const bool useLdrPass = useSmaa || useFxaa;
   const float bloomI = fmaxf(0.0f, PostFX_Finite(s_bloomIntensityOverride > 0.0f ?
                                               s_bloomIntensityOverride : local.bloomIntensity, 0.0f));
-  const bool wantBloom = local.bloomEnabled && bloomI > 0.0f &&
+  const bool wantBloom = !dbgRawGtao && local.bloomEnabled && bloomI > 0.0001f &&
                          PostFX_ValidShader(brightShader) && bloomTexLoc >= 0 && bloomEnabledLoc >= 0;
   float scatter = PostFX_Clamp(s_bloomScatterOverride > 0.0f ? s_bloomScatterOverride :
                      (local.bloomScatter > 0.0f ? local.bloomScatter : BLOOM_SCATTER_DEFAULT), 0.0f, 1.0f);
-  int requestedLevels = (scatter > 0.0f && PostFX_ValidShader(dsShader) &&
+  int requestedLevels = (wantBloom && scatter > 0.0f && PostFX_ValidShader(dsShader) &&
                          PostFX_ValidShader(usShader) && usScatterLoc >= 0) ?
                          PostFX_GetRequestedBloomLevels() : 0;
   if (wantBloom) PostFX_EnsureBloomTargets(requestedLevels);
@@ -1023,12 +1050,15 @@ void PostFX_Draw(const PostFXConfig *config)
   bool inTextureMode = false;
 
   // AAA Phase 7 — Optional Bokeh DoF & Depth-Aware Motion Blur (before bloom & tone mapping)
-  {
+  const bool allowLens = !dbgBypass && !dbgRawGtao;
+  const bool useDof = allowLens && DoF_IsEnabled();
+  const bool useMotion = allowLens && MotionBlur_IsEnabled();
+  if (useDof || useMotion) {
     Texture2D curDepth = SceneTargets_GetCurrentDepthTexture();
-    if (DoF_IsEnabled() && PostFX_ValidTexture(curDepth)) {
+    if (useDof && PostFX_ValidTexture(curDepth)) {
       srcTex = DoF_Apply(srcTex, curDepth);
     }
-    if (MotionBlur_IsEnabled() && PostFX_ValidTexture(curDepth)) {
+    if (useMotion && PostFX_ValidTexture(curDepth)) {
       Texture2D velTex = SceneTargets_GetGBufferVelocity();
       if (PostFX_ValidTexture(velTex)) {
         srcTex = MotionBlur_Apply(srcTex, velTex, curDepth);
@@ -1038,10 +1068,10 @@ void PostFX_Draw(const PostFXConfig *config)
 
   // Keep sampler bindings valid in both GL's batch-local slots and Vulkan's
   // descriptors, even when optional passes are disabled or assets are missing.
-  Texture2D exposureTex = (s_autoExposure > 0.001f) ? SceneTargets_GetExposureTexture() : (Texture2D){0};
-  if (s_autoExposure > 0.001f && ExposureHistogram_IsReady() &&
-      PostFX_ValidTexture(ExposureHistogram_GetExposureTexture())) {
-    exposureTex = ExposureHistogram_GetExposureTexture();
+  Texture2D exposureTex = {0};
+  if (s_autoExposure > 0.001f) {
+    if (ExposureHistogram_IsReady()) exposureTex = ExposureHistogram_GetExposureTexture();
+    if (!PostFX_ValidTexture(exposureTex)) exposureTex = SceneTargets_GetExposureTexture();
   }
   float effectiveAuto = PostFX_ValidTexture(exposureTex) ? PostFX_Clamp(s_autoExposure, 0.0f, 1.0f) : 0.0f;
   if (!PostFX_ValidTexture(exposureTex)) exposureTex = srcTex;
@@ -1070,6 +1100,8 @@ void PostFX_Draw(const PostFXConfig *config)
     kneeVal = fmaxf(0.0f, PostFX_Finite(kneeVal, 0.0f));
     PostFX_SetUniform(brightShader, brightKneeLoc, &kneeVal, SHADER_UNIFORM_FLOAT);
 
+    Vector2 brightTexelSize = {1.0f / (float)bloomTex.texture.width, 1.0f / (float)bloomTex.texture.height};
+    PostFX_SetUniform(brightShader, brightTargetTexelSizeLoc, &brightTexelSize, SHADER_UNIFORM_VEC2);
     Vector2 sourceTexelSize = {1.0f / (float)width, 1.0f / (float)height};
     PostFX_SetUniform(brightShader, brightSourceTexelSizeLoc, &sourceTexelSize,
                    SHADER_UNIFORM_VEC2);
@@ -1162,7 +1194,7 @@ void PostFX_Draw(const PostFXConfig *config)
     PostFX_SetUniform(compositeShader, vignetteSoftnessLoc, &config->vignetteSoftness, SHADER_UNIFORM_FLOAT);
   }
 
-  float colorGradeEnabledVal = (float)(config->colorGradeEnabled || s_monochrome > 0.0f);
+  float colorGradeEnabledVal = (float)(config->colorGradeEnabled || (!dbgBypass && !dbg->noGrade && s_monochrome > 0.0f));
   PostFX_SetUniform(compositeShader, colorGradeEnabledLoc, &colorGradeEnabledVal, SHADER_UNIFORM_FLOAT);
   if (colorGradeEnabledVal > 0.5f)
   {
@@ -1196,12 +1228,10 @@ void PostFX_Draw(const PostFXConfig *config)
   float tonemapEnabledVal = (float)config->tonemapEnabled;
   PostFX_SetUniform(compositeShader, tonemapEnabledLoc, &tonemapEnabledVal, SHADER_UNIFORM_FLOAT);
   if (tonemapModeLoc >= 0) {
-    int tmMode = (s_tonemapModeTuning >= 0.0f && isfinite(s_tonemapModeTuning))
+    int tmMode = (s_tonemapModeTuning >= 0.0f && s_tonemapModeTuning < 2.5f)
                      ? (int)(s_tonemapModeTuning + 0.5f)
                      : (int)s_tonemapMode;
-    const char *tmEnv = getenv("WUXING_TONEMAP_MODE");
-    if (tmEnv && tmEnv[0] != '\0') tmMode = atoi(tmEnv);
-    if (tmMode < 0 || tmMode > 2) tmMode = 0;
+    if (s_envTonemap >= 0) tmMode = s_envTonemap;
     PostFX_SetUniform(compositeShader, tonemapModeLoc, &tmMode, SHADER_UNIFORM_INT);
   }
   PostFX_SetUniform(compositeShader, exposureLoc, &exposureVal, SHADER_UNIFORM_FLOAT);
@@ -1293,10 +1323,8 @@ void PostFX_Draw(const PostFXConfig *config)
     }
   }
 
-  const float outW = useSmaa ? (float)ldrTex.texture.width
-                             : (useFxaa ? (float)ldrTex.texture.width : (float)GetRenderWidth());
-  const float outH = useSmaa ? (float)ldrTex.texture.height
-                             : (useFxaa ? (float)ldrTex.texture.height : (float)GetRenderHeight());
+  const float outW = (float)(useLdrPass ? width : GetRenderWidth());
+  const float outH = (float)(useLdrPass ? height : GetRenderHeight());
   rlDisableColorBlend();
   DrawTexturePro(srcTex,
                  (Rectangle){0, 0, (float)width, -(float)height},
@@ -1307,16 +1335,19 @@ void PostFX_Draw(const PostFXConfig *config)
 
   EndShaderMode();
 
-  if (useSmaa)
-  {
-    EndTextureMode();
-    float sharpen = PostFX_Finite(s_sharpen, -1.0f);
-    if (sharpen < 0.0f)
-    {
-      const float scale = RenderScale_GetScale();
+  if (useLdrPass) EndTextureMode();
+  float sharpen = 0.0f;
+  if (useLdrPass && !dbg->noSharpen) {
+    sharpen = PostFX_Finite(s_sharpen, -1.0f);
+    if (sharpen < 0.0f) {
+      const float scale = taaActive && width > sceneW ? 1.0f : RenderScale_GetScale();
       sharpen = (scale > 0.01f && scale < 0.999f) ? fminf(0.45f, 0.45f * (1.0f / scale - 1.0f)) : 0.0f;
     }
-    if (!SMAA_Resolve(ldrTex.texture, GetRenderWidth(), GetRenderHeight(), PostFX_Clamp(sharpen, 0.0f, 1.0f)))
+    sharpen = PostFX_Clamp(sharpen, 0.0f, 1.0f);
+  }
+  if (useSmaa)
+  {
+    if (!SMAA_Resolve(ldrTex.texture, GetRenderWidth(), GetRenderHeight(), sharpen))
     {
       rlDisableColorBlend();
       DrawTexturePro(ldrTex.texture,
@@ -1330,7 +1361,6 @@ void PostFX_Draw(const PostFXConfig *config)
   }
   else if (useFxaa)
   {
-    EndTextureMode();
     BeginShaderMode(fxaaShader);
     if (fxaaTexelLoc >= 0)
     {
@@ -1340,15 +1370,6 @@ void PostFX_Draw(const PostFXConfig *config)
     }
     if (fxaaSharpenLoc >= 0)
     {
-      float sharpen = PostFX_Finite(s_sharpen, -1.0f);
-      if (sharpen < 0.0f)
-      {
-        const float scale = RenderScale_GetScale();
-        // Keep native 1.0x untouched on early-exit pixels (no over-sharpen crunch);
-        // apply gentle perceptual RCAS when upscaling sub-native render scales.
-        sharpen = (scale > 0.01f && scale < 0.999f) ? fminf(0.45f, 0.45f * (1.0f / scale - 1.0f)) : 0.0f;
-      }
-      sharpen = PostFX_Clamp(sharpen, 0.0f, 1.0f);
       PostFX_SetUniform(fxaaShader, fxaaSharpenLoc, &sharpen, SHADER_UNIFORM_FLOAT);
     }
     rlDisableColorBlend();
@@ -1376,6 +1397,10 @@ void PostFX_SetCamera(Camera3D camera)
   if (PostFX_UsesGTAO(camera)) {
     if (s_mapProfile.gtaoRadius > 0.0f) SceneTargets_RequestFullResolutionDepth();
     else SceneTargets_RequestDepth();
+  } else if (s_initialized && !GfxDebug_BypassPostGrading() &&
+             (DoF_IsEnabled() || MotionBlur_IsEnabled())) {
+    // Cinematic effects still need linear depth with AO and TAA switched off.
+    SceneTargets_RequestDepth();
   }
 }
 

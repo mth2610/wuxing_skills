@@ -16,6 +16,11 @@ static int s_dbgDrawSite = -1;
 // Initialize rlgl: OpenGL extensions, default buffers/shaders/textures, OpenGL states
 void rlglInit(int width, int height)
 {
+    if (isGpuReady) return;
+    if (!RLVK.msaaSamples) RLVK.msaaSamples = 1;
+    RLVK.State.currentMatrixMode = RL_MODELVIEW;
+    RLVK.State.colorr = RLVK.State.colorg = RLVK.State.colorb = RLVK.State.colora = 255;
+    RLVK.State.normalz = 1.0f;
     RLVK.State.framebufferWidth = width;
     RLVK.State.framebufferHeight = height;
     RLVK.State.viewportW = width;
@@ -45,22 +50,25 @@ void rlglInit(int width, int height)
     }
     if (!rlvkPickPhysicalDevice())
     {
+        rlglClose();
         TRACELOG(RL_LOG_FATAL, "RLVK: no suitable physical device");
         return;
     }
     if (!rlvkInitLogicalDevice())
     {
+        rlglClose();
         TRACELOG(RL_LOG_FATAL, "RLVK: logical device creation failed");
         return;
     }
-    rlvkLoadEntrypoints();
-    if (!rlvkInitSet0Layout())
+    if (!rlvkLoadEntrypoints() || !rlvkInitSet0Layout())
     {
+        rlglClose();
         TRACELOG(RL_LOG_FATAL, "RLVK: descriptor set layout creation failed");
         return;
     }
     if (!rlvkInitFrameRing())
     {
+        rlglClose();
         TRACELOG(RL_LOG_FATAL, "RLVK: frame ring creation failed");
         return;
     }
@@ -72,6 +80,7 @@ void rlglInit(int width, int height)
     // Default shader (embedded SPIR-V modules) + pipeline layout for push constants / descriptors
     if (!rlvkInitDefaultShader())
     {
+        rlglClose();
         TRACELOG(RL_LOG_FATAL, "RLVK: default shader creation failed");
         isGpuReady = false;
         return;
@@ -90,6 +99,7 @@ void rlglInit(int width, int height)
     // and allocate a large enough buffer (1M vertices = ~44MB) to prevent out-of-bounds reads.
     int dummyCopies = 1048576;
     rlvkDummyData *dummyArray = (rlvkDummyData *)RL_MALLOC(dummyCopies * sizeof(rlvkDummyData));
+    if (!dummyArray) { rlglClose(); return; }
     for (int i = 0; i < dummyCopies; i++)
         dummyArray[i] = dummyData;
     RLVK.dummyAttribSlot = rlvkCreateVBO(dummyArray, dummyCopies * sizeof(rlvkDummyData), false, false);
@@ -110,6 +120,12 @@ void rlglInit(int width, int height)
 
     // Default render batch (one backing buffer per frame-in-flight)
     RLVK.defaultBatch = rlLoadRenderBatch(RLVK_FRAME_INDEX_COUNT, RL_DEFAULT_BATCH_BUFFER_ELEMENTS);
+    if (!RLVK.defaultBatch.vertexBuffer || !RLVK.defaultTextureSlot || !RLVK.dummyAttribSlot)
+    {
+        rlglClose();
+        TRACELOG(RL_LOG_FATAL, "RLVK: default resources unavailable");
+        return;
+    }
     RLVK.currentBatch = &RLVK.defaultBatch;
 
     TRACELOG(RL_LOG_INFO, "RLVK: Vulkan backend initialized (device API %u.%u, %dx%d)",
@@ -119,25 +135,24 @@ void rlglInit(int width, int height)
 // Vertex Buffer Object deinitialization (memory free)
 void rlglClose(void)
 {
-    if (!isGpuReady)
+    if (!RLVK.device)
+    {
+        if (RLVK.instance) vkDestroyInstance(RLVK.instance, RLVK_ALLOC);
+        memset(&RLVK, 0, sizeof(RLVK));
+        isGpuReady = false;
         return;
+    }
     /* A batch left open at shutdown owns a command pool that teardown would
      * destroy while it still holds unsubmitted work. */
     rlvkComputeBatchFlush();
     if (RLVK.device)
         vkDeviceWaitIdle(RLVK.device); // shutdown teardown: the one place a full device drain is the right tool
-
-    // Free CPU allocations of the default render batch before destroying its backing buffers
-    RL_FREE(RLVK.defaultBatch.vertexBuffer);
-    RL_FREE(RLVK.defaultBatch.draws);
+    RLVK.currentBatch = NULL;
+    rlUnloadRenderBatch(RLVK.defaultBatch);
     memset(&RLVK.defaultBatch, 0, sizeof(RLVK.defaultBatch));
-
-    // Release the persistent-mapped batch backing buffers and the per-frame bump arenas
+    rlvkDestroyBatchBacking(&RLVK.quadIndices);
     for (int i = 0; i < RLVK_FRAME_INDEX_COUNT; i++)
-    {
-        rlvkDestroyBatchBacking(&RLVK.batchBacking[i]);
         rlvkDestroyBatchBacking(&RLVK.arena[i]);
-    }
 
     // Persist the driver pipeline cache for the next run, then release the cached pipelines
     rlvkSavePipelineCache();
@@ -156,6 +171,7 @@ void rlglClose(void)
         RL_FREE(RLVK.deadResources[i].items);
     for (int i = 0; i < RLVK.renderPassCount; i++)
         vkDestroyRenderPass(RLVK.device, RLVK.renderPasses[i].pass, RLVK_ALLOC);
+    RL_FREE(RLVK.renderPasses);
     RLVK.renderPassCount = 0;
 
     if (rlvkDebugFlag("RLVK_MEM_REPORT", &s_dbgMem))
@@ -267,6 +283,13 @@ void rlglClose(void)
             vkDestroyFence(RLVK.device, RLVK.frameFences[i], RLVK_ALLOC);
         if (RLVK.cmdPools[i])
             vkDestroyCommandPool(RLVK.device, RLVK.cmdPools[i], RLVK_ALLOC);
+        while (RLVK.extraPools[i])
+        {
+            struct rlvkPoolPage *page = RLVK.extraPools[i];
+            RLVK.extraPools[i] = page->next;
+            vkDestroyDescriptorPool(RLVK.device, page->pool, RLVK_ALLOC);
+            RL_FREE(page);
+        }
         if (RLVK.descPools[i])
             vkDestroyDescriptorPool(RLVK.device, RLVK.descPools[i], RLVK_ALLOC);
         if (RLVK.computeDescPools[i])
@@ -276,8 +299,6 @@ void rlglClose(void)
     }
     for (int i = 0; i < RLVK_MAX_SWAPCHAIN_IMAGES; i++)
     {
-        if (RLVK.swapchainViews[i])
-            vkDestroyImageView(RLVK.device, RLVK.swapchainViews[i], RLVK_ALLOC);
         if (RLVK.renderSemaphores[i])
             vkDestroySemaphore(RLVK.device, RLVK.renderSemaphores[i], RLVK_ALLOC);
     }
@@ -342,119 +363,77 @@ int *rlGetShaderLocsDefault(void) { return RLVK.defaultShaderLocs; }
 rlRenderBatch rlLoadRenderBatch(int numBuffers, int bufferElements)
 {
     rlRenderBatch batch = {0};
-    if (!isGpuReady || numBuffers <= 0 || bufferElements <= 0)
-    {
-        if (!isGpuReady)
-            TRACELOG(RL_LOG_WARNING, "RLVK: rlLoadRenderBatch called before rlglInit");
+    if (!isGpuReady || numBuffers <= 0 || bufferElements <= 0 ||
+        (u64)bufferElements * 168u > UINT32_MAX ||
+        (size_t)numBuffers > SIZE_MAX / sizeof(rlVertexBuffer))
         return batch;
-    }
 
-    rlvkWaitInFlightFrames();
-    batch.vertexBuffer = (rlVertexBuffer *)RL_CALLOC(numBuffers, sizeof(rlVertexBuffer));
-
-    size_t posBytes = (size_t)bufferElements * 3 * 4 * sizeof(f32);
-    size_t uvBytes = (size_t)bufferElements * 2 * 4 * sizeof(f32);
-    size_t nrmBytes = (size_t)bufferElements * 3 * 4 * sizeof(f32);
-    size_t colBytes = (size_t)bufferElements * 4 * 4 * sizeof(unsigned char);
-    size_t idxBytes = (size_t)bufferElements * 6 * sizeof(unsigned int);
-
+    // Vertex writes target private CPU scratch. Only the immutable slices in the
+    // frame arena are consumed by Vulkan, so other batches never need to wait.
+    batch.vertexBuffer = RL_CALLOC((size_t)numBuffers, sizeof(rlVertexBuffer));
+    batch.draws = RL_CALLOC(RL_DEFAULT_BATCH_DRAWCALLS, sizeof(rlDrawCall));
+    if (!batch.vertexBuffer || !batch.draws) goto failed;
+    const size_t n = (size_t)bufferElements * 4;
     for (int i = 0; i < numBuffers; i++)
     {
-        int slot = i % RLVK_FRAME_INDEX_COUNT;
-        rlvkBatchBackingBuffer *backing = &RLVK.batchBacking[slot];
-
-        // Only recreate the backing slot on the first pass over the frame ring (avoid unmapping
-        // a slot that an earlier vertexBuffer[i - RLVK_FRAME_INDEX_COUNT] already aliases)
-        if (i < RLVK_FRAME_INDEX_COUNT)
+        rlVertexBuffer *v = &batch.vertexBuffer[i];
+        v->vertices = RL_MALLOC((size_t)bufferElements * 168u);
+        if (!v->vertices) goto failed;
+        batch.bufferCount++;
+        v->elementCount = bufferElements;
+        v->texcoords = v->vertices + 3*n;
+        v->normals = v->texcoords + 2*n;
+        v->colors = (unsigned char *)(v->normals + 3*n);
+        v->indices = (unsigned int *)(v->colors + 4*n);
+        for (u32 j = 0; j < (u32)bufferElements; j++)
         {
-            rlvkDestroyBatchBacking(backing);
-            if (!rlvkCreateBatchBacking(bufferElements, backing))
-            {
-                TRACELOG(RL_LOG_ERROR, "RLVK: failed to create batch backing buffer #%d", i);
-                return batch;
-            }
+            unsigned int *idx = v->indices + j*6;
+            idx[0] = 4*j; idx[1] = 4*j+1; idx[2] = 4*j+2;
+            idx[3] = 4*j; idx[4] = 4*j+2; idx[5] = 4*j+3;
         }
-
-        char *base = (char *)backing->mapped;
-        size_t off = 0;
-
-        batch.vertexBuffer[i].elementCount = bufferElements;
-        batch.vertexBuffer[i].vertices = (f32 *)(base + off);
-        off += posBytes;
-        batch.vertexBuffer[i].texcoords = (f32 *)(base + off);
-        off += uvBytes;
-        batch.vertexBuffer[i].normals = (f32 *)(base + off);
-        off += nrmBytes;
-        batch.vertexBuffer[i].colors = (unsigned char *)(base + off);
-        off += colBytes;
-        batch.vertexBuffer[i].indices = (unsigned int *)(base + off);
-        off += idxBytes;
-
-        if (i < RLVK_FRAME_INDEX_COUNT)
-        {
-            unsigned int *idx = batch.vertexBuffer[i].indices;
-            for (int j = 0, k = 0; j < bufferElements * 6; j += 6, k++)
-            {
-                idx[j + 0] = 4 * k + 0;
-                idx[j + 1] = 4 * k + 1;
-                idx[j + 2] = 4 * k + 2;
-                idx[j + 3] = 4 * k + 0;
-                idx[j + 4] = 4 * k + 2;
-                idx[j + 5] = 4 * k + 3;
-            }
-        }
-
-        batch.vertexBuffer[i].vaoId = 0;
-        batch.vertexBuffer[i].vboId[0] = 0;
-        batch.vertexBuffer[i].vboId[1] = 0;
-        batch.vertexBuffer[i].vboId[2] = 0;
-        batch.vertexBuffer[i].vboId[3] = 0;
-        batch.vertexBuffer[i].vboId[4] = 0;
     }
 
-    batch.draws = (rlDrawCall *)RL_CALLOC(RL_DEFAULT_BATCH_DRAWCALLS, sizeof(rlDrawCall));
+    // The quad pattern is identical for all batches. Upload once per capacity
+    // increase instead of copying six indices on every four vertices.
+    VkDeviceSize idxBytes = (VkDeviceSize)bufferElements * 6u * sizeof(unsigned int);
+    if (idxBytes > RLVK.quadIndices.sizeBytes)
+    {
+        rlvkBatchBackingBuffer next = {0};
+        if (!rlvkCreateMappedBuffer(idxBytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, &next)) goto failed;
+        memcpy(next.mapped, batch.vertexBuffer[0].indices, (size_t)idxBytes);
+        rlvkDeferDestroy(RLVK.quadIndices.buffer, VK_NULL_HANDLE, VK_NULL_HANDLE,
+                         VK_NULL_HANDLE, RLVK.quadIndices.memory, VK_NULL_HANDLE);
+        RLVK.quadIndices = next;
+    }
+    for (int i = 0; i < RLVK_FRAME_INDEX_COUNT; i++)
+        if (!RLVK.arena[i].buffer && ((u64)bufferElements * RLVK_ARENA_SLOTS > UINT32_MAX / 168u ||
+            !rlvkCreateBatchBacking(bufferElements * RLVK_ARENA_SLOTS, &RLVK.arena[i])))
+            goto failed;
+
     for (int i = 0; i < RL_DEFAULT_BATCH_DRAWCALLS; i++)
     {
         batch.draws[i].mode = RL_QUADS;
         batch.draws[i].textureId = RLVK.defaultTextureSlot;
     }
-    batch.bufferCount = numBuffers;
     batch.drawCounter = 1;
     batch.currentDepth = -1.0f;
-
-    for (int i = 0; i < RLVK_FRAME_INDEX_COUNT; i++)
-    {
-        if (RLVK.arena[i].buffer == VK_NULL_HANDLE)
-        {
-            if (!rlvkCreateBatchBacking(bufferElements * RLVK_ARENA_SLOTS, &RLVK.arena[i]))
-            {
-                TRACELOG(RL_LOG_ERROR, "RLVK: failed to create flush arena #%d", i);
-                return batch;
-            }
-            RLVK.arenaOffset[i] = 0;
-        }
-    }
-
-    RLVK.State.vertexCounter = 0;
     return batch;
+
+failed:
+    rlUnloadRenderBatch(batch);
+    return (rlRenderBatch){0};
 }
 
 // Unload default internal buffers vertex data from CPU and GPU
 void rlUnloadRenderBatch(rlRenderBatch batch)
 {
-    if (!isGpuReady)
-        return;
-    rlvkWaitInFlightFrames();
-
-    for (int i = 0; i < batch.bufferCount; i++)
+    if (RLVK.currentBatch && RLVK.currentBatch->vertexBuffer == batch.vertexBuffer)
     {
-        // CPU pointers belong to backing buffer; freeing them individually would be wrong.
-        batch.vertexBuffer[i].vertices = NULL;
-        batch.vertexBuffer[i].texcoords = NULL;
-        batch.vertexBuffer[i].normals = NULL;
-        batch.vertexBuffer[i].colors = NULL;
-        batch.vertexBuffer[i].indices = NULL;
+        if (RLVK.State.vertexCounter) rlDrawRenderBatchActive();
+        RLVK.currentBatch = &RLVK.defaultBatch;
     }
+    for (int i = 0; i < batch.bufferCount; i++)
+        RL_FREE(batch.vertexBuffer[i].vertices);
     RL_FREE(batch.vertexBuffer);
     RL_FREE(batch.draws);
 }
@@ -463,21 +442,12 @@ void rlUnloadRenderBatch(rlRenderBatch batch)
 // NOTE: Batch is reseted and current buffer is updated (for multi-buffer config)
 void rlDrawRenderBatch(rlRenderBatch *batch)
 {
-    if (!batch || RLVK.State.vertexCounter == 0)
-    {
-        if (batch)
-        {
-            batch->currentDepth = -1.0f;
-            batch->draws[0].mode = RL_QUADS;
-            batch->draws[0].vertexCount = 0;
-            batch->draws[0].vertexAlignment = 0;
-            batch->draws[0].textureId = RLVK.defaultTextureSlot;
-            batch->drawCounter = 1;
-        }
-        RLVK.State.vertexCounter = 0;
+    if (!batch || !batch->vertexBuffer || !batch->draws || batch->bufferCount <= 0 ||
+        batch->currentBuffer < 0 || batch->currentBuffer >= batch->bufferCount ||
+        batch->drawCounter < 1 || batch->drawCounter > RL_DEFAULT_BATCH_DRAWCALLS ||
+        RLVK.State.vertexCounter > batch->vertexBuffer[batch->currentBuffer].elementCount * 4)
         return;
-    }
-
+    if (!RLVK.State.vertexCounter) goto resetBatch;
     rlvkBeginFrame();
     if (RLVK.frameActive)
     {
@@ -492,18 +462,6 @@ void rlDrawRenderBatch(rlRenderBatch *batch)
         rlvkBatchBackingBuffer *arena = &RLVK.arena[frameIndex];
         u32 vcount = (u32)RLVK.State.vertexCounter; // vertices written this flush
 
-        // Only copy the quad index stream if at least one active draw call uses RL_QUADS
-        bool hasQuads = false;
-        for (int i = 0; i < batch->drawCounter; i++)
-        {
-            if (batch->draws[i].vertexCount > 0 && batch->draws[i].mode == RL_QUADS)
-            {
-                hasQuads = true;
-                break;
-            }
-        }
-        u32 icount = hasQuads ? ((vcount / 4) * 6) : 0;
-
         // The default shader consumes no normals: skip copying the normal stream entirely
         // (a third of the batch vertex bytes) and satisfy binding 2 with the dummy buffer
         rlvkShaderSlot *shader = &RLVK.shaderSlots[RLVK.State.currentShaderSlot];
@@ -513,13 +471,7 @@ void rlDrawRenderBatch(rlRenderBatch *batch)
         VkDeviceSize uvBytes = (VkDeviceSize)vcount * 2 * sizeof(f32);
         VkDeviceSize nrmBytes = wantNormals ? (VkDeviceSize)vcount * 3 * sizeof(f32) : 0;
         VkDeviceSize colBytes = (VkDeviceSize)vcount * 4 * sizeof(unsigned char);
-        VkDeviceSize idxBytes = (VkDeviceSize)icount * sizeof(unsigned int);
-
-        // The UBO snapshot this flush is about to push (rlvkAppendUboWrites, inside the draw loop
-        // below) comes out of the SAME arena, but that call cannot drain — it silently skips the
-        // push, and the draw then executes with the previous push still bound (stale mvp + stale
-        // uniforms = quads drawn with another draw's transform). Reserve its worst case HERE, where
-        // draining is still legal, so the skip path is never reached from the batch site.
+        // Reserve both stereo eyes before recording any bindings.
         VkDeviceSize uboBytes = 0;
         if (shader->usesUbo)
         {
@@ -531,41 +483,17 @@ void rlDrawRenderBatch(rlRenderBatch *batch)
                 uboBytes = (uboBytes + 256) * (RLVK.State.stereoRender ? 2u : 1u);
         }
 
-        // Arena exhaustion is handled, never dropped: drain the recording mid-frame (the wait
-        // consumes all arena data, so the arena restarts from offset 0) and record the demanded
-        // size so the arena grows at the next frame boundary and steady state stops draining
-        VkDeviceSize posOff, uvOff, nrmOff, colOff, idxOff;
-        for (int attempt = 0;; attempt++)
+        const VkDeviceSize bytes = posBytes + uvBytes + nrmBytes + colBytes;
+        if (!rlvkReserveArena(frameIndex, bytes + 15 + uboBytes))
         {
-            posOff = (RLVK.arenaOffset[frameIndex] + 15) & ~(VkDeviceSize)15; // 16-byte align
-            uvOff = posOff + posBytes;
-            nrmOff = uvOff + uvBytes;
-            colOff = nrmOff + nrmBytes;
-            idxOff = colOff + colBytes;
-            if (idxOff + idxBytes + uboBytes <= arena->sizeBytes)
-                break;
-            if (attempt > 0)
-            {
-                // A single flush larger than the whole arena: drop it, the growth request stands
-                RLVK.arenaWanted[frameIndex] += (idxOff + idxBytes) - posOff + 16 + uboBytes;
-                batch->currentDepth = -1.0f;
-                RLVK.State.vertexCounter = 0;
-                int used = (batch->drawCounter <= RL_DEFAULT_BATCH_DRAWCALLS) ? batch->drawCounter : RL_DEFAULT_BATCH_DRAWCALLS;
-                for (int i = 0; i < used; i++)
-                {
-                    batch->draws[i].mode = RL_QUADS;
-                    batch->draws[i].vertexCount = 0;
-                    batch->draws[i].vertexAlignment = 0;
-                    batch->draws[i].textureId = RLVK.defaultTextureSlot;
-                }
-                batch->drawCounter = 1;
-                return;
-            }
-            rlvkFlushFrame();
-            cmdBuffer = RLVK.cmdBuffers[frameIndex];
+            TRACELOG(RL_LOG_ERROR, "RLVK: could not reserve space for batch");
+            goto resetBatch;
         }
-        RLVK.arenaOffset[frameIndex] = idxOff + idxBytes;
-        RLVK.arenaWanted[frameIndex] += (idxOff + idxBytes) - posOff + 16 + uboBytes; // this flush's arena demand (vertex streams + its UBO snapshot)
+        VkDeviceSize posOff = (RLVK.arenaOffset[frameIndex] + 15) & ~(VkDeviceSize)15;
+        VkDeviceSize uvOff = posOff + posBytes;
+        VkDeviceSize nrmOff = uvOff + uvBytes;
+        VkDeviceSize colOff = nrmOff + nrmBytes;
+        RLVK.arenaOffset[frameIndex] = posOff + bytes;
 
         char *dst = (char *)arena->mapped;
         memcpy(dst + posOff, srcvb->vertices, (size_t)posBytes);
@@ -573,18 +501,17 @@ void rlDrawRenderBatch(rlRenderBatch *batch)
         if (nrmBytes)
             memcpy(dst + nrmOff, srcvb->normals, (size_t)nrmBytes);
         memcpy(dst + colOff, srcvb->colors, (size_t)colBytes);
-        if (idxBytes)
-            memcpy(dst + idxOff, srcvb->indices, (size_t)idxBytes);
 
         s_bindingValid = false; // batch flush rebinds vertex buffers outside the mesh-draw dedup cache
 
-        if (rlvkDebugFlag("RLVK_DEBUG_VTX", &s_dbgVtx))
+        if (vcount >= 2 && srcvb->elementCount >= 2 && rlvkDebugFlag("RLVK_DEBUG_VTX", &s_dbgVtx))
         {
             const f32 *vp = (const f32 *)(dst + posOff);
             const unsigned char *cp = (const unsigned char *)(dst + colOff);
-            const unsigned int *ip = idxBytes ? (const unsigned int *)(dst + idxOff) : srcvb->indices;
-            TRACELOG(RL_LOG_WARNING, "VKDBG idx: [%u %u %u %u %u %u] [%u %u %u %u %u %u] idxOff=%u posOff=%u",
-                     ip[0], ip[1], ip[2], ip[3], ip[4], ip[5], ip[6], ip[7], ip[8], ip[9], ip[10], ip[11], (u32)idxOff, (u32)posOff);
+            const unsigned int *ip = srcvb->indices;
+            (void)vp; (void)cp; (void)ip;
+            TRACELOG(RL_LOG_WARNING, "VKDBG idx: [%u %u %u %u %u %u] [%u %u %u %u %u %u] posOff=%u",
+                     ip[0], ip[1], ip[2], ip[3], ip[4], ip[5], ip[6], ip[7], ip[8], ip[9], ip[10], ip[11], (u32)posOff);
             TRACELOG(RL_LOG_WARNING, "VKDBG vtx: n=%u v0=(%.1f,%.1f,%.2f) v1=(%.1f,%.1f,%.2f) col0=(%u,%u,%u,%u) vpState=(%d,%d,%dx%d) scopeWH=%ux%u mvp[0]=%f mvp[5]=%f mvp[12]=%f mvp[13]=%f",
                      vcount, vp[0], vp[1], vp[2], vp[3], vp[4], vp[5], cp[0], cp[1], cp[2], cp[3],
                      RLVK.State.viewportX, RLVK.State.viewportY, RLVK.State.viewportW, RLVK.State.viewportH,
@@ -650,28 +577,28 @@ void rlDrawRenderBatch(rlRenderBatch *batch)
                 {
                     // Mirrors rlgl's rlDrawRenderBatch uniform uploads: MVP, projection, view,
                     // model (= State.transform), normal (= transpose(invert(transform))), colDiffuse
-                    if (L[SHADER_LOC_MATRIX_MVP] >= 0)
-                        rlvkShaderWriteUniform(shader, L[SHADER_LOC_MATRIX_MVP], pc.mvp, 64);
-                    if (L[SHADER_LOC_MATRIX_PROJECTION] >= 0)
-                        rlvkShaderWriteMatrixUniform(shader, L[SHADER_LOC_MATRIX_PROJECTION], RLVK.State.projection);
-                    if (L[SHADER_LOC_MATRIX_VIEW] >= 0)
-                        rlvkShaderWriteMatrixUniform(shader, L[SHADER_LOC_MATRIX_VIEW], RLVK.State.modelview);
-                    if (L[SHADER_LOC_MATRIX_MODEL] >= 0)
-                        rlvkShaderWriteMatrixUniform(shader, L[SHADER_LOC_MATRIX_MODEL], RLVK.State.transform);
-                    if (L[SHADER_LOC_MATRIX_NORMAL] >= 0)
-                        rlvkShaderWriteMatrixUniform(shader, L[SHADER_LOC_MATRIX_NORMAL], rlvkMatrixTranspose(rlvkMatrixInvert(RLVK.State.transform)));
-                    if (L[SHADER_LOC_COLOR_DIFFUSE] >= 0)
-                        rlvkShaderWriteUniform(shader, L[SHADER_LOC_COLOR_DIFFUSE], pc.colDiffuse, 16);
+                    if (L[RL_SHADER_LOC_MATRIX_MVP] >= 0)
+                        rlvkShaderWriteUniform(shader, L[RL_SHADER_LOC_MATRIX_MVP], pc.mvp, 64);
+                    if (L[RL_SHADER_LOC_MATRIX_PROJECTION] >= 0)
+                        rlvkShaderWriteMatrixUniform(shader, L[RL_SHADER_LOC_MATRIX_PROJECTION], RLVK.State.projection);
+                    if (L[RL_SHADER_LOC_MATRIX_VIEW] >= 0)
+                        rlvkShaderWriteMatrixUniform(shader, L[RL_SHADER_LOC_MATRIX_VIEW], RLVK.State.modelview);
+                    if (L[RL_SHADER_LOC_MATRIX_MODEL] >= 0)
+                        rlvkShaderWriteMatrixUniform(shader, L[RL_SHADER_LOC_MATRIX_MODEL], RLVK.State.transform);
+                    if (L[RL_SHADER_LOC_MATRIX_NORMAL] >= 0)
+                        rlvkShaderWriteMatrixUniform(shader, L[RL_SHADER_LOC_MATRIX_NORMAL], rlvkMatrixTranspose(rlvkMatrixInvert(RLVK.State.transform)));
+                    if (L[RL_SHADER_LOC_COLOR_DIFFUSE] >= 0)
+                        rlvkShaderWriteUniform(shader, L[RL_SHADER_LOC_COLOR_DIFFUSE], pc.colDiffuse, 16);
                 }
             }
             else
-                vk.CmdPushConstants(cmdBuffer, RLVK.pipelineLayout,
-                                    VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
+                rlvkPushDefaultConstants(cmdBuffer, &pc);
 
             // Same per-draw structure as the GL backend: LINES/TRIANGLES non-indexed, QUADS indexed.
             // The draw's texture is pushed at unit 0 (rlgl texture-unit semantics).
             // Within one batch flush, UBOs, extra samplers, and SSBOs are invariant: skip redundant
             // set-0 pushes when consecutive draws share the same textureId (e.g. QUADS -> TRIANGLES).
+            bool quadBound = false;
             bool set0Pushed = false;
             u32 lastTexId = 0;
             for (int i = 0, vertexOffset = 0; i < batch->drawCounter; i++)
@@ -700,7 +627,7 @@ void rlDrawRenderBatch(rlRenderBatch *batch)
                         }
                         else
                             rlvkPushTexture(cmdBuffer, 0, drawCall->textureId);
-                        rlvkFlushSet0(cmdBuffer);
+                        if (!rlvkFlushSet0(cmdBuffer)) break;
                         set0Pushed = true;
                         lastTexId = drawCall->textureId;
                     }
@@ -709,8 +636,6 @@ void rlDrawRenderBatch(rlRenderBatch *batch)
                         vkCmdBindVertexBuffers(cmdBuffer, 0, 4,
                                                (VkBuffer[]){arena->buffer, arena->buffer, wantNormals ? arena->buffer : RLVK.bufferSlots[RLVK.dummyAttribSlot].buffer, arena->buffer},
                                                (VkDeviceSize[]){posOff, uvOff, wantNormals ? nrmOff : 12, colOff});
-                        if (idxBytes)
-                            vkCmdBindIndexBuffer(cmdBuffer, arena->buffer, idxOff, VK_INDEX_TYPE_UINT32);
                         rlvkBindDummyAttribBuffers(cmdBuffer, RLVK_VLAYOUT_BATCH, shader);
                         batchBuffersBound = true;
                     }
@@ -727,6 +652,11 @@ void rlDrawRenderBatch(rlRenderBatch *batch)
                     }
                     else // RL_QUADS -> 2 triangles per quad via the index buffer
                     {
+                        if (!quadBound)
+                        {
+                            vkCmdBindIndexBuffer(cmdBuffer, RLVK.quadIndices.buffer, 0, VK_INDEX_TYPE_UINT32);
+                            quadBound = true;
+                        }
                         u32 indices = drawCall->vertexCount / 4 * 6;
                         vk.CmdDrawIndexed(cmdBuffer, indices, 1, vertexOffset / 4 * 6, 0, 0);
                         rlvkPassDraw(indices, indices / 3, 1, false);
@@ -753,6 +683,7 @@ void rlDrawRenderBatch(rlRenderBatch *batch)
             batch->currentBuffer = 0;
     }
 
+resetBatch:
     // Reset only the drawCall slots that were touched during this batch (typically 1..2 instead of 512)
     RLVK.State.vertexCounter = 0;
     batch->currentDepth = -1.0f;
@@ -768,7 +699,13 @@ void rlDrawRenderBatch(rlRenderBatch *batch)
 }
 
 // Set the active render batch for rlgl
-void rlSetRenderBatchActive(rlRenderBatch *batch) { RLVK.currentBatch = (batch != NULL) ? batch : &RLVK.defaultBatch; }
+void rlSetRenderBatchActive(rlRenderBatch *batch)
+{
+    if (!batch) batch = &RLVK.defaultBatch;
+    if (batch == RLVK.currentBatch || !batch->vertexBuffer || !batch->draws) return;
+    if (RLVK.currentBatch && RLVK.State.vertexCounter) rlDrawRenderBatchActive();
+    RLVK.currentBatch = batch;
+}
 // Update and draw internal render batch
 void rlDrawRenderBatchActive(void) { rlDrawRenderBatch(RLVK.currentBatch); }
 
@@ -779,7 +716,7 @@ bool rlCheckRenderBatchLimit(int vCount)
     if (!RLVK.currentBatch)
         return false;
     rlVertexBuffer *vb = &RLVK.currentBatch->vertexBuffer[RLVK.currentBatch->currentBuffer];
-    if ((RLVK.State.vertexCounter + vCount) >= (vb->elementCount * 4))
+    if (vCount >= vb->elementCount * 4 - RLVK.State.vertexCounter)
     {
         int currentMode = RLVK.currentBatch->draws[RLVK.currentBatch->drawCounter - 1].mode;
         unsigned int curTx = RLVK.currentBatch->draws[RLVK.currentBatch->drawCounter - 1].textureId;
@@ -813,22 +750,21 @@ void rlSetTexture(unsigned int id)
     {
         if (cur->vertexCount > 0)
         {
-            if (cur->mode == RL_LINES)
-                cur->vertexAlignment = (cur->vertexCount < 4) ? cur->vertexCount : (cur->vertexCount % 4);
-            else if (cur->mode == RL_TRIANGLES)
-                cur->vertexAlignment = (cur->vertexCount < 4) ? 1 : (4 - (cur->vertexCount % 4));
-            else
-                cur->vertexAlignment = 0;
+            cur->vertexAlignment = (4 - (cur->vertexCount & 3)) & 3;
 
-            if (!rlCheckRenderBatchLimit(cur->vertexAlignment))
+            const int mode = cur->mode;
+            if (batch->drawCounter >= RL_DEFAULT_BATCH_DRAWCALLS)
+            {
+                rlDrawRenderBatch(batch);
+                batch->draws[0].mode = mode;
+            }
+            else if (!rlCheckRenderBatchLimit(cur->vertexAlignment))
             {
                 RLVK.State.vertexCounter += cur->vertexAlignment;
                 batch->drawCounter++;
                 batch->draws[batch->drawCounter - 1].mode = batch->draws[batch->drawCounter - 2].mode;
             }
         }
-        if (batch->drawCounter >= RL_DEFAULT_BATCH_DRAWCALLS)
-            rlDrawRenderBatch(batch);
 
         batch->draws[batch->drawCounter - 1].textureId = id;
         batch->draws[batch->drawCounter - 1].vertexCount = 0;
@@ -875,7 +811,7 @@ static void rlvkInitializeBuffer(VkBuffer buffer, VkDeviceMemory memory, VkMemor
 // fenced submission through a transient staging buffer
 static void rlvkUploadBuffer(VkBuffer dst, u32 dstOffset, const void *data, u32 size, bool update)
 {
-    if (!isGpuReady || dst == VK_NULL_HANDLE || data == NULL || size == 0)
+    if (!isGpuReady || RLVK.frameFailed || dst == VK_NULL_HANDLE || data == NULL || size == 0)
         return;
 
     // Use the fence-retired frame arena for between-frame updates after the first
@@ -890,17 +826,17 @@ static void rlvkUploadBuffer(VkBuffer dst, u32 dstOffset, const void *data, u32 
         u32 frameIndex = (u32)(RLVK.frameCounter % RLVK_FRAME_INDEX_COUNT);
         rlvkBatchBackingBuffer *arena = &RLVK.arena[frameIndex];
         VkCommandBuffer cmdBuffer = RLVK.cmdBuffers[frameIndex];
-        VkDeviceSize off = (RLVK.arenaOffset[frameIndex] + 15) & ~(VkDeviceSize)15;
+        // Include the padding in the reservation. An unaligned tail may fit the
+        // bytes alone while the aligned range would overwrite an earlier upload.
+        VkDeviceSize cursor = RLVK.arenaOffset[frameIndex];
+        VkDeviceSize off = (cursor + 15) & ~(VkDeviceSize)15;
         if (off + size > arena->sizeBytes)
         {
-            RLVK.arenaWanted[frameIndex] += size + 16;
-            rlvkFlushFrame();
-            cmdBuffer = RLVK.cmdBuffers[frameIndex];
-            off = 0;
+            if (!rlvkReserveArena(frameIndex, size + (off - cursor))) return;
+            off = (RLVK.arenaOffset[frameIndex] + 15) & ~(VkDeviceSize)15;
         }
         memcpy((char *)arena->mapped + off, data, size);
         RLVK.arenaOffset[frameIndex] = off + size;
-        RLVK.arenaWanted[frameIndex] += size + 16;
 
         u32 openFb = RLVK.scope.fbSlot;
         if (openFb)
@@ -960,69 +896,30 @@ static void rlvkUploadBuffer(VkBuffer dst, u32 dstOffset, const void *data, u32 
 
     if (RLVK.frameActive)
         rlvkFlushFrame();
+    if (RLVK.frameFailed) return;
     if (rlvkDebugFlag("RLVK_PROFILE", &s_dbgProfile))
         s_profileOps.stagedSync++;
     // Flush any pending out-of-frame compute batch so command submission order stays sequential
-    rlvkComputeBatchFlush();
-
-    VkBuffer staging = VK_NULL_HANDLE;
-    VkDeviceMemory stagingMem = VK_NULL_HANDLE;
-    void *map = NULL;
-    RLVK_CHECK(vkCreateBuffer(RLVK.device,
-                              &(VkBufferCreateInfo){VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-                                                    .size = size, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE},
-                              RLVK_ALLOC, &staging));
-    VkMemoryRequirements memReq;
-    vkGetBufferMemoryRequirements(RLVK.device, staging, &memReq);
-    stagingMem = rlvkAllocMemory(memReq, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    if (stagingMem == VK_NULL_HANDLE)
+    rlvkBatchBackingBuffer staging = {0};
+    if (!rlvkCreateMappedBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &staging)) return;
+    memcpy(staging.mapped, data, size);
+    VkCommandPool pool = VK_NULL_HANDLE;
+    VkCommandBuffer cmd = rlvkOneShotBegin(&pool);
+    if (cmd)
     {
-        vkDestroyBuffer(RLVK.device, staging, RLVK_ALLOC);
-        return;
+        if (update)
+        {
+            VkMemoryBarrier wait = {VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                 0, 1, &wait, 0, NULL, 0, NULL);
+        }
+        vkCmdCopyBuffer(cmd, staging.buffer, dst, 1, &(VkBufferCopy){.dstOffset = dstOffset, .size = size});
+        VkMemoryBarrier ready = {VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT};
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                             0, 1, &ready, 0, NULL, 0, NULL);
+        rlvkOneShotEnd(pool, cmd);
     }
-    vkBindBufferMemory(RLVK.device, staging, stagingMem, 0);
-    vkMapMemory(RLVK.device, stagingMem, 0, size, 0, &map);
-    memcpy(map, data, size);
-    vkUnmapMemory(RLVK.device, stagingMem);
-
-    VkCommandPool tempPool = VK_NULL_HANDLE;
-    vkCreateCommandPool(RLVK.device, &(VkCommandPoolCreateInfo){
-                                         VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-                                         .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
-                                         .queueFamilyIndex = RLVK.graphicsFamily,
-                                     },
-                        RLVK_ALLOC, &tempPool);
-
-    VkCommandBuffer tempCmd = VK_NULL_HANDLE;
-    vkAllocateCommandBuffers(RLVK.device, &(VkCommandBufferAllocateInfo){
-                                              VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-                                              .commandPool = tempPool,
-                                              .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-                                              .commandBufferCount = 1,
-                                          },
-                             &tempCmd);
-
-    vk.BeginCommandBuffer(tempCmd, &(VkCommandBufferBeginInfo){
-                                       VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT});
-
-    vkCmdCopyBuffer(tempCmd, staging, dst, 1, &(VkBufferCopy){.dstOffset = dstOffset, .size = size});
-    vk.EndCommandBuffer(tempCmd);
-
-    vk.QueueSubmit2(RLVK.graphicsQueue, 1, &(VkSubmitInfo2){
-                                               VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
-                                               .commandBufferInfoCount = 1,
-                                               .pCommandBufferInfos = &(VkCommandBufferSubmitInfo){VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = tempCmd},
-                                           },
-                    VK_NULL_HANDLE);
-
-    bool profile = rlvkDebugFlag("RLVK_PROFILE", &s_dbgProfile);
-    f64 profileTime = profile ? rlvkProfileNow() : 0;
-    vkQueueWaitIdle(RLVK.graphicsQueue);
-    if (profile)
-        s_profileIdleMs += rlvkProfileNow() - profileTime;
-
-    vkDestroyCommandPool(RLVK.device, tempPool, RLVK_ALLOC);
-    vkDestroyBuffer(RLVK.device, staging, RLVK_ALLOC);
-    vkFreeMemory(RLVK.device, stagingMem, RLVK_ALLOC);
-    s_memHostBytes -= (ill)memReq.size;
+    rlvkDestroyBatchBacking(&staging);
 }

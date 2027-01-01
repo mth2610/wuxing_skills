@@ -20,7 +20,7 @@ static void rlvkComputeBatchFlush(void);                            // Submit an
 static VkFormatFeatureFlags rlvkQueryFormatFeatures(int rlFormat);  // optimalTilingFeatures of the selected device for a raylib pixel format
 
 static VkCommandBuffer rlvkOneShotBegin(VkCommandPool *outPool);           // Open a transient one-shot command buffer
-static void rlvkOneShotEnd(VkCommandPool pool, VkCommandBuffer cmdBuffer); // Submit and wait a transient one-shot command buffer
+static bool rlvkOneShotEnd(VkCommandPool pool, VkCommandBuffer cmdBuffer); // Submit and wait a transient one-shot command buffer
 
 static bool rlvkInitInstance(void);                                                                                                            // Initialize Vulkan instance
 static bool rlvkPickPhysicalDevice(void);                                                                                                      // Pick a Vulkan 1.1+ capable physical device
@@ -36,7 +36,14 @@ static void rlvkEnsureScopeOpen(void);                                          
 static void rlvkCloseScopeIfOpen(VkCommandBuffer cmdBuffer);                                                                  // Close the active render pass if one is currently open
 static void rlvkSetSwapchainScopeMeta(void);                                                                                  // Populate swapchain scope dimensions/formats without opening a pass
 static bool rlvkRefreshDepthTwin(u32 textureSlot, u32 profileSlot);                                                           // Refresh a closed FBO depth twin
-static void rlvkResumeSwapchainScope(VkCommandBuffer cmdBuffer);                                                              // Re-open the swapchain scope preserving content
+static bool rlvkMeshBufferReady(u32 slot);
+static unsigned short rlvkGetMeshVertexLayout(const rlvkVertexArray *vao, const rlvkShaderSlot *shader, int instances);
+static void rlvkReindexPipelines(void);
+static bool rlvkCreateMappedBuffer(VkDeviceSize size, VkBufferUsageFlags usage, rlvkBatchBackingBuffer *out);
+static bool rlvkReserveArena(u32 frame, VkDeviceSize bytes);
+static bool rlvkCreateGraphicsPool(VkDescriptorPool *pool);
+static void rlvkResetGraphicsPool(u32 frame);
+static bool rlvkFramebufferValid(const rlvkFramebufferSlot *f);
 static void rlvkFlushFrame(void);                                                                                             // Submit current recording, wait, resume (GL-ordered readbacks)
 static void rlvkWaitInFlightFrames(void);                                                                                     // Fence-wait all submitted frames (no vkDeviceWaitIdle)
 static void rlvkInitPipelineCache(void);                                                                                      // Create the driver pipeline cache, seed from disk
@@ -51,14 +58,15 @@ static void rlvkUploadBuffer(VkBuffer dst, u32 dstOffset, const void *data, u32 
 static void rlvkShaderWriteUniform(rlvkShaderSlot *shader, int loc, const void *data, u32 bytes);                             // Write a uniform into the shader staging blocks
 static void rlvkBindShaderUbos(VkCommandBuffer cmdBuffer, rlvkShaderSlot *shader);                                            // Snapshot uniform staging and push UBO descriptors
 static void rlvkBindShaderSsbos(VkCommandBuffer cmdBuffer, rlvkShaderSlot *shader);                                           // Push graphics-SSBO descriptors from the shared bind table (native push path)
-static void rlvkRebaseStorageBuffers(u32 **pSpv, size_t *pWordCount, bool injectNonWritable, u32 *outMask);                   // Rewrite SSBO bindings 0..3 -> set0 18..21 (+NonWritable)
+static bool rlvkRebaseStorageBuffers(u32 **pSpv, size_t *pWordCount, bool injectNonWritable, u32 *outMask);                   // Rewrite SSBO bindings 0..3 -> set0 18..21 (+NonWritable)
 static void rlvkBindShaderSamplers(VkCommandBuffer cmdBuffer, rlvkShaderSlot *shader, bool includeBinding0);                  // Push the shader sampler bindings
-static void rlvkFlushSet0(VkCommandBuffer cmdBuffer);                                                                         // Pool-ring fallback: bind a snapshot set before a draw (no-op with native push descriptors)
+static bool rlvkFlushSet0(VkCommandBuffer cmdBuffer);                                                                         // Pool-ring fallback: bind a snapshot set before a draw (no-op with native push descriptors)
 static VKAPI_ATTR void VKAPI_CALL rlvkPushDescriptorSetCompat(VkCommandBuffer cmdBuffer, VkPipelineBindPoint bindPoint,
                                                               VkPipelineLayout layout, uint32_t set, uint32_t writeCount, const VkWriteDescriptorSet *writes); // Shadow-updating shim installed when VK_KHR_push_descriptor is absent
-static void rlvkLoadEntrypoints(void);                                                                                                                         // Load device-level entry points into the vk dispatch table
+static bool rlvkLoadEntrypoints(void);                                                                                                                         // Load device-level entry points into the vk dispatch table
 static bool rlvkInitSet0Layout(void);                                                                                                                          // Initialize the push-descriptor set layout
 static u32 rlvkFindMemoryType(u32 typeBits, VkMemoryPropertyFlags wanted);                                                                                     // Find a device memory type index
+static int rlvkStorageFormat(int format);
 static VkImageView rlvkGetTextureLayerView(rlvkTextureSlot *t, int mip, int layer);                                                                            // Lazily create a 2D view for one (mip, layer)
 static VkImageView rlvkGetTextureMipView(rlvkTextureSlot *t, int mip, bool layered);                                                                           // Lazily create a storage-image view for one mip
 static void rlvkDestroyTextureExtraViews(rlvkTextureSlot *t, bool defer);                                                                                      // Release layerViews, mipViews, compareSampler

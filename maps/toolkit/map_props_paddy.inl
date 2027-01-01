@@ -25,8 +25,8 @@ static float MapPaddy_Smooth(float edge0, float edge1, float value)
 static int MapPaddy_ParcelCount(float span, float pitch)
 {
     if (!(pitch > 0.1f) || !(span > 0.0f)) return 0;
-    const int n = (int)floorf(span / pitch + 0.001f);
-    return n > 0 ? n : 0;
+    const float n = floorf(span / pitch + 0.001f);
+    return n > 0.0f && (double)n < INT_MAX ? (int)n : 0;
 }
 
 int MapPaddyLayout_NsRidgeCount(const MapPaddyLayout *layout)
@@ -105,16 +105,20 @@ void MapPaddyLayout_DikeConfig(const MapPaddyLayout *layout,
 {
     if (!layout || !outCfg) return;
     memset(outCfg, 0, sizeof(*outCfg));
+    const float ew = ceilf((layout->maxX - layout->minX + 0.4f) / 0.5f);
+    const float ns = ceilf(layout->maxZ - layout->minZ + 0.4f);
+    if (!(ew >= 1.0f && (double)ew < INT_MAX && ns >= 1.0f && (double)ns < INT_MAX))
+        return;
     outCfg->ewRidgeZ = ewRidgeZ;
     outCfg->ewRidgeCount = MapPaddyLayout_EwRidgeCount(layout);
     outCfg->ewMinX = layout->minX - 0.20f;
     outCfg->ewStepX = 0.5f;
-    outCfg->ewSlices = (int)ceilf((layout->maxX - layout->minX + 0.4f) / 0.5f) + 1;
+    outCfg->ewSlices = (int)ew + 1;
     outCfg->nsRidgeX = nsRidgeX;
     outCfg->nsRidgeCount = MapPaddyLayout_NsRidgeCount(layout);
     outCfg->nsMinZ = layout->minZ - 0.20f;
     outCfg->nsStepZ = 1.0f;
-    outCfg->nsSlices = (int)ceilf(layout->maxZ - layout->minZ + 0.4f) + 1;
+    outCfg->nsSlices = (int)ns + 1;
     outCfg->minFloorY = layout->floorY;
     outCfg->texMeters = texMeters;
     outCfg->diffuseTex = diffuseTex;
@@ -156,6 +160,14 @@ int MapPaddyLayout_GenerateRice(const MapPaddyLayout *layout,
     const float colSpacing = layout->colSpacing > 0.05f ? layout->colSpacing : 0.575f;
     const float marginX = 0.90f;
     const float marginZ = 1.25f;
+    const float spanX = layout->fieldWidth - 2.0f * marginX;
+    const float spanZ = layout->fieldDepth - 2.0f * marginZ;
+    if (!rows || !cols || !(spanX > 0.2f && spanZ > 0.2f)) return 0;
+    const float stepsX = roundf(spanX / colSpacing);
+    const float stepsZ = roundf(spanZ / rowSpacing);
+    if (!(stepsX >= 0 && (double)stepsX < INT_MAX &&
+          stepsZ >= 0 && (double)stepsZ < INT_MAX)) return 0;
+    const int nx = (int)stepsX + 1, nz = (int)stepsZ + 1;
     const unsigned int seed = layout->seed ? layout->seed : 1u;
     int count = 0;
 
@@ -163,12 +175,7 @@ int MapPaddyLayout_GenerateRice(const MapPaddyLayout *layout,
         const float parcelZ0 = layout->minZ + layout->fieldDepth * (float)ew;
         for (int ns = 0; ns < cols; ++ns) {
             const float parcelX0 = layout->minX + layout->fieldWidth * (float)ns;
-            const float maturity = MapPaddy_Hash01(seed + (unsigned int)(ew * 131 + ns * 17 + 7201));
-            const float spanX = layout->fieldWidth - 2.0f * marginX;
-            const float spanZ = layout->fieldDepth - 2.0f * marginZ;
-            if (spanX <= 0.2f || spanZ <= 0.2f) continue;
-            const int nx = (int)roundf(spanX / colSpacing) + 1;
-            const int nz = (int)roundf(spanZ / rowSpacing) + 1;
+            const float maturity = MapPaddy_Hash01(seed + (unsigned int)ew * 131u + (unsigned int)ns * 17u + 7201u);
             const float x0 = parcelX0 + marginX;
             const float zEdge0 = parcelZ0 + marginZ;
             const float zEdge1 = parcelZ0 + layout->fieldDepth - marginZ;
@@ -178,13 +185,16 @@ int MapPaddyLayout_GenerateRice(const MapPaddyLayout *layout,
                 const float first = MapPaddy_FitBoundary(cx, zEdge0, 8.0f, clearance, clearanceCtx);
                 const float last = MapPaddy_FitBoundary(cx, zEdge1, -8.0f, clearance, clearanceCtx);
                 if (last <= first) continue;
+                const float bend = 0.06f * (1.0f + sinf(0.34f * cx + (float)ew + (float)ns * 1.7f));
                 for (int r = 0; r < nz; ++r) {
                     if (count >= capacity) return count;
-                    const unsigned int h = seed + (unsigned int)(ew * 76931 + ns * 4099 + r * 131 + c * 7 + 85104);
-                    if (MapPaddy_Hash01(h) < 0.04f) continue;
+                    const unsigned int h = seed + (unsigned int)ew * 76931u + (unsigned int)ns * 4099u +
+                                           (unsigned int)r * 131u + (unsigned int)c * 7u + 85104u;
+                    const float rotation = MapPaddy_Hash01(h);
+                    if (rotation < 0.04f) continue;
                     const float x = cx + 0.12f * MapPaddy_Hash01(h + 315u);
                     const float row = Lerp(first, last, (float)r / (float)(nz > 1 ? nz - 1 : 1));
-                    const float z = row + 0.12f * MapPaddy_Hash01(h + 189u) + 0.06f * (1.0f + sinf(0.34f * cx + (float)ew + (float)ns * 1.7f));
+                    const float z = row + 0.12f * MapPaddy_Hash01(h + 189u) + bend;
                     if (clearance && clearance(x, z, clearanceCtx) < 0.545f) continue;
                     const float gy = sampleGroundY ? sampleGroundY(x, z, groundCtx) : layout->floorY;
                     if (gy != gy || gy < -1e4f || gy > 1e4f) continue; // NAN miss
@@ -193,7 +203,7 @@ int MapPaddyLayout_GenerateRice(const MapPaddyLayout *layout,
                         .position = {x, gy, z},
                         .radius = 0.28f,
                         .height = 0.80f + 0.24f * growth,
-                        .rotationDeg = 360.0f * MapPaddy_Hash01(h),
+                        .rotationDeg = 360.0f * rotation,
                         .phase = MapPaddy_Hash01(h + 137u)};
                 }
             }

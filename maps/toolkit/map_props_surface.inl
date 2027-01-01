@@ -2,6 +2,7 @@
 // Included into map_props.c — not a standalone compilation unit.
 
 #include <stdint.h>
+#include <limits.h>
 
 enum { MAP_SURFACE_MATERIAL_SLOTS = 12 };
 
@@ -26,6 +27,8 @@ MapSurfaceShader MapSurface_LoadShader(const char *defines, bool batch)
     const Shader shader = ResourceManager_LoadShaderVariant(
         "maps/toolkit/shaders/map_surface.vs",
         "maps/toolkit/shaders/map_surface.fs", defines);
+    if (!shader.id || !shader.locs || shader.id == rlGetShaderIdDefault())
+        return (MapSurfaceShader){0};
     const int lightDir = GetShaderLocation(shader, "u_surfaceLightDir");
     if (lightDir < 0) return (MapSurfaceShader){0};
     const int cloud = GetShaderLocation(shader, "u_cloudNoise");
@@ -268,7 +271,8 @@ static void MapSurface_BindMaterialMaps(Material *material)
 {
     MapShadow_AttachMaterial(material);
     const Texture2D noise = Environment_GetCloudShadowFrame().noiseTexture;
-    if (noise.id) material->maps[MATERIAL_MAP_METALNESS].texture = noise;
+    material->maps[MATERIAL_MAP_METALNESS].texture = noise.id ? noise :
+        (Texture2D){rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
 }
 
 void MapSurface_DrawModel(Model model, Color tint, Shader shader, Texture2D diffuseOverride)
@@ -278,7 +282,10 @@ void MapSurface_DrawModel(Model model, Color tint, Shader shader, Texture2D diff
         return;
     }
     for (int i = 0; i < model.meshCount; ++i) {
-        Material material = model.materials[model.meshMaterial[i]];
+        if (!model.materials || !model.meshMaterial || !model.meshes) return;
+        const int slot = model.meshMaterial[i];
+        if (slot < 0 || slot >= model.materialCount || !model.materials[slot].maps) continue;
+        Material material = model.materials[slot];
         MaterialMap maps[MAP_SURFACE_MATERIAL_SLOTS];
         memcpy(maps, material.maps, sizeof(maps));
         material.maps = maps;
@@ -304,7 +311,10 @@ void MapSurface_DrawModelEx(Model model, Matrix worldTransform, Color tint, Shad
         return;
     }
     for (int i = 0; i < model.meshCount; ++i) {
-        Material material = model.materials[model.meshMaterial[i]];
+        if (!model.materials || !model.meshMaterial || !model.meshes) return;
+        const int slot = model.meshMaterial[i];
+        if (slot < 0 || slot >= model.materialCount || !model.materials[slot].maps) continue;
+        Material material = model.materials[slot];
         MaterialMap maps[MAP_SURFACE_MATERIAL_SLOTS];
         memcpy(maps, material.maps, sizeof(maps));
         material.maps = maps;
@@ -315,16 +325,27 @@ void MapSurface_DrawModelEx(Model model, Matrix worldTransform, Color tint, Shad
     }
 }
 
+static inline int MapSurface_MaskIndex(float value, int limit)
+{
+    if (!(value > 0.0f)) return 0;
+    return (double)value >= limit ? limit : (int)value;
+}
+
 Texture2D MapProp_BakeTerrainMaskTexture(const MapTerrainMaskBakeConfig *cfg)
 {
     if (!cfg || cfg->width < 16 || cfg->height < 16 ||
-        cfg->maxX <= cfg->minX || cfg->maxZ <= cfg->minZ)
+        !(cfg->maxX > cfg->minX) || !(cfg->maxZ > cfg->minZ) ||
+        (cfg->pathCount > 0 && !cfg->paths) ||
+        (uint64_t)cfg->width * cfg->height > INT_MAX / sizeof(Color))
         return (Texture2D){0};
 
     const int W = cfg->width;
     const int H = cfg->height;
     const float dx = (cfg->maxX - cfg->minX) / (float)W;
     const float dz = (cfg->maxZ - cfg->minZ) / (float)H;
+
+    if (!isfinite(dx) || !isfinite(dz) || dx <= 0 || dz <= 0)
+        return (Texture2D){0};
 
     Image field = {0};
     if (cfg->grainImagePath && cfg->grainImagePath[0]) {
@@ -346,6 +367,10 @@ Texture2D MapProp_BakeTerrainMaskTexture(const MapTerrainMaskBakeConfig *cfg)
     for (int i = 0; i < W * H; ++i) sum += pixels[i].g;
     const float mean = (float)(sum / (double)(W * H));
 
+    const float spanX = fmaxf(cfg->yardOuterRx - cfg->yardInnerRx, 0.5f);
+    const float spanZ = fmaxf(cfg->yardOuterRz - cfg->yardInnerRz, 0.5f);
+    const float warpScale = fmaxf(fminf(spanX, spanZ), 2.5f);
+    const float yardLimit = 1.05f + 2.6f / warpScale;
     for (int r = 0; r < H; ++r) {
         const float z = cfg->minZ + ((float)r + 0.5f) * dz;
         for (int c = 0; c < W; ++c) {
@@ -354,14 +379,17 @@ Texture2D MapProp_BakeTerrainMaskTexture(const MapTerrainMaskBakeConfig *cfg)
             const float grain = Clamp(195.0f + 1.75f * ((float)pixels[i].g - mean), 98.0f, 255.0f);
             unsigned char yardR = 0;
             if (cfg->yardIntensity > 0.0f) {
-                const float warp = 2.6f * MapFlora_EdgeNoise(x, z);
                 const float ox = fmaxf(fabsf(x - cfg->yardCenter.x) - cfg->yardInnerRx, 0.0f);
                 const float oz = fmaxf(fabsf(z - cfg->yardCenter.y) - cfg->yardInnerRz, 0.0f);
-                const float spanX = fmaxf(cfg->yardOuterRx - cfg->yardInnerRx, 0.5f);
-                const float spanZ = fmaxf(cfg->yardOuterRz - cfg->yardInnerRz, 0.5f);
-                const float d = hypotf(ox / spanX, oz / spanZ);
-                const float yardMask = 1.0f - MapSurface_Smooth(0.0f, 1.05f, d + warp / fmaxf(fminf(spanX, spanZ), 2.5f));
-                yardR = (unsigned char)(cfg->yardIntensity * yardMask);
+                // EdgeNoise is clamped to [-1,1]. Outside this box the mask is zero.
+                if (ox <= spanX * yardLimit && oz <= spanZ * yardLimit) {
+                    const float d = hypotf(ox / spanX, oz / spanZ);
+                    if (d <= yardLimit) {
+                        const float warp = 2.6f * MapFlora_EdgeNoise(x, z);
+                        const float yardMask = 1.0f - MapSurface_Smooth(0.0f, 1.05f, d + warp / warpScale);
+                        yardR = (unsigned char)fminf(255.0f, cfg->yardIntensity * yardMask);
+                    }
+                }
             }
             pixels[i] = (Color){yardR, 0, 0, (unsigned char)grain};
         }
@@ -369,15 +397,20 @@ Texture2D MapProp_BakeTerrainMaskTexture(const MapTerrainMaskBakeConfig *cfg)
 
     for (int k = 0; k < cfg->pathCount; ++k) {
         const MapSurfacePathSegment path = cfg->paths[k];
+        if (!isfinite(path.halfWidth) || path.halfWidth < 0.0f ||
+            !isfinite(path.a.x) || !isfinite(path.a.y) ||
+            !isfinite(path.b.x) || !isfinite(path.b.y)) continue;
         const float margin = path.halfWidth + 2.0f;
-        const int x0 = (int)fmaxf(0.0f, (fminf(path.a.x, path.b.x) - margin - cfg->minX) / dx);
-        const int x1 = (int)fminf((float)W, (fmaxf(path.a.x, path.b.x) + margin - cfg->minX) / dx + 1.0f);
-        const int z0 = (int)fmaxf(0.0f, (fminf(path.a.y, path.b.y) - margin - cfg->minZ) / dz);
-        const int z1 = (int)fminf((float)H, (fmaxf(path.a.y, path.b.y) + margin - cfg->minZ) / dz + 1.0f);
+        const int x0 = MapSurface_MaskIndex((fminf(path.a.x, path.b.x) - margin - cfg->minX) / dx, W);
+        const int x1 = MapSurface_MaskIndex((fmaxf(path.a.x, path.b.x) + margin - cfg->minX) / dx + 1.0f, W);
+        const int z0 = MapSurface_MaskIndex((fminf(path.a.y, path.b.y) - margin - cfg->minZ) / dz, H);
+        const int z1 = MapSurface_MaskIndex((fmaxf(path.a.y, path.b.y) + margin - cfg->minZ) / dz + 1.0f, H);
         for (int r = z0; r < z1; ++r) {
             for (int c = x0; c < x1; ++c) {
                 const Vector2 at = {cfg->minX + ((float)c + 0.5f) * dx, cfg->minZ + ((float)r + 0.5f) * dz};
                 const float d = MapSurface_PointSegmentDist(at, path.a, path.b);
+                // Includes maximum noise displacement and the wheel-track falloff.
+                if (!isfinite(d) || d > margin) continue;
                 const float widthWarp = 0.48f * MapFlora_EdgeNoise(at.x * 1.15f, at.y * 1.15f);
                 const float road = 1.0f - MapSurface_Smooth(path.halfWidth - 0.85f, path.halfWidth + 1.35f, d + widthWarp);
                 const float rut = 1.0f - MapSurface_Smooth(0.13f, 0.55f, fabsf(d - 0.30f * path.halfWidth));
@@ -436,13 +469,22 @@ Model MapProp_CreateRoadRibbon(const MapSurfacePathSegment *paths, int pathCount
     static const unsigned char opacity[BANDS] = {0, 148, 230, 250, 238, 250, 230, 148, 0};
     const float step = (stepMeters > 0.25f) ? stepMeters : 2.45f;
 
+    if (pathCount >= UINT16_MAX / BANDS || !isfinite(step) || !isfinite(liftY))
+        return (Model){0};
     int *steps = (int *)MemAlloc((unsigned int)pathCount * sizeof(int));
     if (!steps) return (Model){0};
     int rows = 0, spans = 0;
     for (int i = 0; i < pathCount; ++i) {
-        steps[i] = (int)fmaxf(1.0f, ceilf(Vector2Distance(paths[i].a, paths[i].b) / step));
+        const float required = ceilf(Vector2Distance(paths[i].a, paths[i].b) / step);
+        const int startRow = !MapSurface_ContinuesPath(paths, i);
+        if (!isfinite(required) || !isfinite(paths[i].halfWidth) ||
+            fmaxf(1.0f, required) > UINT16_MAX / BANDS - rows - startRow) {
+            MemFree(steps);
+            return (Model){0};
+        }
+        steps[i] = (int)fmaxf(1.0f, required);
         spans += steps[i];
-        rows += steps[i] + !MapSurface_ContinuesPath(paths, i);
+        rows += steps[i] + startRow;
     }
 
     Mesh mesh = {0};
@@ -482,6 +524,7 @@ Model MapProp_CreateRoadRibbon(const MapSurfacePathSegment *paths, int pathCount
                                              : Vector2Lerp(mid, to, MapSurface_Smooth(0.80f, 1.0f, t));
             const float along = distance + length * t;
             const float edgeWander = 0.090f * sinf(along * 0.37f) + 0.055f * sinf(along * 0.91f) + 0.030f * sinf(along * 2.13f);
+            const float fade = (edgeFadeMeters > 0.0f) ? MapSurface_Smooth(0.0f, edgeFadeMeters, along) : 1.0f;
             for (int band = 0; band < BANDS; ++band) {
                 const float u = offsets[band];
                 const float wanderScale = fabsf(u) > 0.50f ? 1.0f : 0.30f;
@@ -500,7 +543,6 @@ Model MapProp_CreateRoadRibbon(const MapSurfacePathSegment *paths, int pathCount
                 mesh.colors[i * 4 + 0] = stain.r;
                 mesh.colors[i * 4 + 1] = stain.g;
                 mesh.colors[i * 4 + 2] = stain.b;
-                const float fade = (edgeFadeMeters > 0.0f) ? MapSurface_Smooth(0.0f, edgeFadeMeters, along) : 1.0f;
                 mesh.colors[i * 4 + 3] = (unsigned char)((float)opacity[band] * fade);
             }
             // A new run has its own start row. Never span a bridge or a ford with road triangles.
@@ -551,6 +593,8 @@ Model MapProp_CreateRiverRibbon(const Vector2 *points, int pointCount, float hal
 {
     if (!points || pointCount < 2 || halfWidth <= 0.0f || !sampleHeight) return (Model){0};
     const int cols = (crossCols >= 2 && crossCols <= 32) ? crossCols : 9;
+    if (pointCount > UINT16_MAX / cols || !isfinite(halfWidth) || !isfinite(surfaceY))
+        return (Model){0};
     const float depthSpan = fmaxf(maxDepth, 0.25f);
 
     // Smooth Catmull-Rom subdivision eliminates straight-segment miter kinks on regional rivers
@@ -611,6 +655,7 @@ Model MapProp_CreateRiverRibbon(const Vector2 *points, int pointCount, float hal
             scale = Clamp(1.0f / fmaxf(denom, 0.55f), 1.0f, 1.8f);
         }
         const Vector2 offset = Vector2Scale(miter, halfWidth * scale);
+        const float flowAngle = atan2f(-miter.x, miter.y);
         for (int j = 0; j < cols; ++j) {
             const float u = -1.0f + 2.0f * (float)j / (float)(cols - 1);
             const int idx = i * cols + j;
@@ -622,7 +667,7 @@ Model MapProp_CreateRiverRibbon(const Vector2 *points, int pointCount, float hal
             const float bed = sampleHeight(wx, wz, ctx);
             const float depth = fmaxf(0.0f, surfaceY - bed);
             mesh.texcoords[idx * 2 + 0] = depth;
-            mesh.texcoords[idx * 2 + 1] = atan2f(-miter.x, miter.y);
+            mesh.texcoords[idx * 2 + 1] = flowAngle;
             const Color base = ColorLerp(shallowColor, deepColor, MapSurface_Smooth(0.02f, depthSpan, depth));
             mesh.colors[idx * 4 + 0] = base.r;
             mesh.colors[idx * 4 + 1] = base.g;
@@ -648,100 +693,112 @@ Model MapProp_CreateRiverRibbon(const Vector2 *points, int pointCount, float hal
     return LoadModelFromMesh(mesh);
 }
 
+static inline bool MapSurface_GridCellWet(const float *depth, int i, int stride, float pad)
+{
+    return depth[i] > -pad || depth[i + 1] > -pad ||
+           depth[i + stride] > -pad || depth[i + stride + 1] > -pad;
+}
+
 Model MapProp_CreateDepthWaterGrid(float minX, float maxX, float minZ, float maxZ,
                                    float stepMeters, float surfaceY, float shoreMargin,
                                    Color shallowColor, Color deepColor, float maxDepth,
                                    Vector2 flowDir,
                                    float (*sampleBed)(float x, float z, void *ctx), void *ctx)
 {
-    if (!sampleBed || maxX <= minX || maxZ <= minZ || stepMeters <= 0.25f) return (Model){0};
-    const int cols = (int)ceilf((maxX - minX) / stepMeters);
-    const int rows = (int)ceilf((maxZ - minZ) / stepMeters);
-    if (cols < 1 || rows < 1 || cols > 512 || rows > 512) return (Model){0};
-
+    if (!sampleBed || !(maxX > minX) || !(maxZ > minZ) || !(stepMeters > 0.25f) ||
+        !isfinite(surfaceY) || !isfinite(flowDir.x) || !isfinite(flowDir.y))
+        return (Model){0};
+    const float nx = ceilf((maxX - minX) / stepMeters);
+    const float nz = ceilf((maxZ - minZ) / stepMeters);
+    if (!(nx >= 1 && nx <= 512 && nz >= 1 && nz <= 512)) return (Model){0};
+    const int cols = (int)nx, rows = (int)nz, stride = cols + 1;
+    const int points = stride * (rows + 1);
     const float depthSpan = fmaxf(maxDepth, 0.25f);
     const float flowAngle = atan2f(-flowDir.x, flowDir.y);
-
-    // Pass 1: count submerged quads (avoiding dry land completely).
-    int wetQuads = 0;
     const float pad = fmaxf(shoreMargin, 0.15f);
-    for (int r = 0; r < rows; ++r) {
-        const float z0 = minZ + (float)r * stepMeters;
-        const float z1 = fminf(z0 + stepMeters, maxZ);
-        for (int c = 0; c < cols; ++c) {
-            const float x0 = minX + (float)c * stepMeters;
-            const float x1 = fminf(x0 + stepMeters, maxX);
-            const float d00 = surfaceY - sampleBed(x0, z0, ctx);
-            const float d10 = surfaceY - sampleBed(x1, z0, ctx);
-            const float d01 = surfaceY - sampleBed(x0, z1, ctx);
-            const float d11 = surfaceY - sampleBed(x1, z1, ctx);
-            const float mx = fmaxf(fmaxf(d00, d10), fmaxf(d01, d11));
-            if (mx > -pad) wetQuads++;
-        }
-    }
-    if (wetQuads <= 0 || wetQuads * 4 > UINT16_MAX) return (Model){0};
-
     Mesh mesh = {0};
-    mesh.vertexCount = wetQuads * 4;
-    mesh.triangleCount = wetQuads * 2;
-    mesh.vertices = (float *)MemAlloc((unsigned int)mesh.vertexCount * 3u * sizeof(float));
-    mesh.texcoords = (float *)MemAlloc((unsigned int)mesh.vertexCount * 2u * sizeof(float));
-    mesh.colors = (unsigned char *)MemAlloc((unsigned int)mesh.vertexCount * 4u);
-    mesh.indices = (unsigned short *)MemAlloc((unsigned int)mesh.triangleCount * 3u * sizeof(unsigned short));
-    if (!mesh.vertices || !mesh.texcoords || !mesh.colors || !mesh.indices) {
-        MemFree(mesh.vertices); MemFree(mesh.texcoords);
-        MemFree(mesh.colors); MemFree(mesh.indices);
-        return (Model){0};
-    }
+    float *depth = MemAlloc((unsigned int)points * sizeof(*depth));
+    unsigned short *ids = MemAlloc((unsigned int)points * sizeof(*ids));
+    if (!depth || !ids) goto grid_failed;
 
-    int vCursor = 0;
-    int iCursor = 0;
-    for (int r = 0; r < rows; ++r) {
-        const float z0 = minZ + (float)r * stepMeters;
-        const float z1 = fminf(z0 + stepMeters, maxZ);
-        for (int c = 0; c < cols; ++c) {
-            const float x0 = minX + (float)c * stepMeters;
-            const float x1 = fminf(x0 + stepMeters, maxX);
-            const float d00 = surfaceY - sampleBed(x0, z0, ctx);
-            const float d10 = surfaceY - sampleBed(x1, z0, ctx);
-            const float d01 = surfaceY - sampleBed(x0, z1, ctx);
-            const float d11 = surfaceY - sampleBed(x1, z1, ctx);
-            if (fmaxf(fmaxf(d00, d10), fmaxf(d01, d11)) <= -pad) continue;
-
-            const float xs[4] = {x0, x1, x0, x1};
-            const float zs[4] = {z0, z0, z1, z1};
-            const float ds[4] = {d00, d10, d01, d11};
-            const unsigned short base = (unsigned short)vCursor;
-            for (int k = 0; k < 4; ++k) {
-                const float d = fmaxf(0.0f, ds[k]);
-                const Color col = ColorLerp(shallowColor, deepColor, MapSurface_Smooth(0.02f, depthSpan, d));
-                mesh.vertices[vCursor * 3 + 0] = xs[k];
-                mesh.vertices[vCursor * 3 + 1] = surfaceY;
-                mesh.vertices[vCursor * 3 + 2] = zs[k];
-                mesh.texcoords[vCursor * 2 + 0] = d;
-                mesh.texcoords[vCursor * 2 + 1] = flowAngle;
-                mesh.colors[vCursor * 4 + 0] = col.r;
-                mesh.colors[vCursor * 4 + 1] = col.g;
-                mesh.colors[vCursor * 4 + 2] = col.b;
-                mesh.colors[vCursor * 4 + 3] = 255;
-                vCursor++;
-            }
-            // CCW upward-facing winding (+Y normal: cross(+Z, +X) = +Y)
-            mesh.indices[iCursor++] = base;
-            mesh.indices[iCursor++] = (unsigned short)(base + 2);
-            mesh.indices[iCursor++] = (unsigned short)(base + 1);
-            mesh.indices[iCursor++] = (unsigned short)(base + 1);
-            mesh.indices[iCursor++] = (unsigned short)(base + 2);
-            mesh.indices[iCursor++] = (unsigned short)(base + 3);
+    // One sample per grid point. Both passes use this snapshot, including
+    // holes in the height field. Invalid samples cannot activate a dry cell.
+    memset(ids, 0, (size_t)points * sizeof(*ids));
+    for (int r = 0; r <= rows; ++r) {
+        const float z = r == rows ? maxZ : minZ + (float)r * stepMeters;
+        for (int c = 0; c <= cols; ++c) {
+            const float x = c == cols ? maxX : minX + (float)c * stepMeters;
+            const float d = surfaceY - sampleBed(x, z, ctx);
+            depth[r * stride + c] = isfinite(d) ? d : -INFINITY;
         }
     }
+
+    int wetQuads = 0;
+    for (int r = 0; r < rows; ++r) {
+        for (int c = 0; c < cols; ++c) {
+            const int i = r * stride + c;
+            if (!MapSurface_GridCellWet(depth, i, stride, pad)) continue;
+            ++wetQuads;
+            ids[i] = ids[i + 1] = ids[i + stride] = ids[i + stride + 1] = 1;
+        }
+    }
+    if (!wetQuads) goto grid_failed;
+    for (int i = 0; i < points; ++i) mesh.vertexCount += ids[i];
+    if (mesh.vertexCount > UINT16_MAX) goto grid_failed;
+    mesh.triangleCount = wetQuads * 2;
+    mesh.vertices = MemAlloc((unsigned int)mesh.vertexCount * 3u * sizeof(float));
+    mesh.texcoords = MemAlloc((unsigned int)mesh.vertexCount * 2u * sizeof(float));
+    mesh.colors = MemAlloc((unsigned int)mesh.vertexCount * 4u);
+    mesh.indices = MemAlloc((unsigned int)mesh.triangleCount * 3u * sizeof(unsigned short));
+    if (!mesh.vertices || !mesh.texcoords || !mesh.colors || !mesh.indices) goto grid_failed;
+
+    int vertex = 0;
+    for (int r = 0; r <= rows; ++r) {
+        const float z = r == rows ? maxZ : minZ + (float)r * stepMeters;
+        for (int c = 0; c <= cols; ++c) {
+            const int i = r * stride + c;
+            if (!ids[i]) continue;
+            const float d = fmaxf(0.0f, depth[i]);
+            Color color = ColorLerp(shallowColor, deepColor, MapSurface_Smooth(0.02f, depthSpan, d));
+            color.a = 255;
+            mesh.vertices[3 * vertex] = c == cols ? maxX : minX + (float)c * stepMeters;
+            mesh.vertices[3 * vertex + 1] = surfaceY;
+            mesh.vertices[3 * vertex + 2] = z;
+            mesh.texcoords[2 * vertex] = d;
+            mesh.texcoords[2 * vertex + 1] = flowAngle;
+            memcpy(mesh.colors + 4 * vertex, &color, sizeof(color));
+            ids[i] = (unsigned short)vertex++;
+        }
+    }
+    unsigned short *index = mesh.indices;
+    for (int r = 0; r < rows; ++r) {
+        for (int c = 0; c < cols; ++c) {
+            const int i = r * stride + c;
+            if (!MapSurface_GridCellWet(depth, i, stride, pad)) continue;
+            // Preserve the original diagonal and upward (+Y) winding.
+            *index++ = ids[i];     *index++ = ids[i + stride]; *index++ = ids[i + 1];
+            *index++ = ids[i + 1]; *index++ = ids[i + stride]; *index++ = ids[i + stride + 1];
+        }
+    }
+    MemFree(depth);
+    MemFree(ids);
     UploadMesh(&mesh, false);
     return LoadModelFromMesh(mesh);
+
+grid_failed:
+    MemFree(depth);
+    MemFree(ids);
+    MemFree(mesh.vertices);
+    MemFree(mesh.texcoords);
+    MemFree(mesh.colors);
+    MemFree(mesh.indices);
+    return (Model){0};
 }
 
 Model MapProp_CreateBankRiver(const MapBankRiverConfig *cfg)
 {
-    if (!cfg || !cfg->bankX || !cfg->groundHeight || cfg->strips < 1 || cfg->rows < 2)
+    if (!cfg || !cfg->bankX || !cfg->groundHeight || cfg->strips < 1 || cfg->rows < 2 ||
+        (uint64_t)cfg->rows * ((uint64_t)cfg->strips + 1u) > UINT16_MAX)
         return (Model){0};
     Mesh mesh = {0};
     mesh.vertexCount = cfg->rows * (cfg->strips + 1);
@@ -826,10 +883,14 @@ Model MapProp_CreatePaddyDikes(const MapPaddyDikeConfig *cfg)
     const int nsCount = (cfg->nsRidgeX && cfg->nsRidgeCount > 0 && cfg->nsSlices >= 2) ? cfg->nsRidgeCount : 0;
     if (ewCount == 0 && nsCount == 0) return (Model){0};
 
-    const int ewVerts = ewCount * cfg->ewSlices * BANDS;
-    const int nsVerts = nsCount * cfg->nsSlices * BANDS;
-    const int ewMaxIdx = ewCount * (cfg->ewSlices - 1) * (BANDS - 1) * 6;
-    const int nsMaxIdx = nsCount * (cfg->nsSlices - 1) * (BANDS - 1) * 6;
+    const int ewSlices = ewCount ? cfg->ewSlices : 0;
+    const int nsSlices = nsCount ? cfg->nsSlices : 0;
+    const uint64_t slices = (uint64_t)ewCount * ewSlices + (uint64_t)nsCount * nsSlices;
+    if (slices > UINT16_MAX / BANDS) return (Model){0};
+    const int ewVerts = ewCount * ewSlices * BANDS;
+    const int nsVerts = nsCount * nsSlices * BANDS;
+    const int ewMaxIdx = ewCount * (ewSlices - 1) * (BANDS - 1) * 6;
+    const int nsMaxIdx = nsCount * (nsSlices - 1) * (BANDS - 1) * 6;
     Mesh mesh = {0};
     mesh.vertexCount = ewVerts + nsVerts;
     mesh.vertices = (float *)MemAlloc((unsigned int)mesh.vertexCount * 3u * sizeof(float));
@@ -931,6 +992,11 @@ Model MapProp_CreatePaddyDikes(const MapPaddyDikeConfig *cfg)
     }
 
     mesh.triangleCount = (int)(index - mesh.indices) / 3;
+    if (!mesh.triangleCount) {
+        MemFree(mesh.vertices); MemFree(mesh.texcoords);
+        MemFree(mesh.colors); MemFree(mesh.indices);
+        return (Model){0};
+    }
     UploadMesh(&mesh, false);
     Model model = LoadModelFromMesh(mesh);
     if (model.materialCount > 0 && cfg->diffuseTex.id)

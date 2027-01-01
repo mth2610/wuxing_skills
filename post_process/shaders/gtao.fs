@@ -109,7 +109,7 @@ float SearchHorizon(vec2 uv, vec2 offset, vec3 p, vec3 n, vec3 v,
     float invD = inversesqrt(d2);
     if (dot(delta, n) * invD <= bias) return horizon;
     float falloff = 1.0 - d2 * invR2;
-    if (u_contactRadius > 0.0) {
+    if (u_contactRadius > u_radius) {
         float contact = max(1.0 - d2 / (u_contactRadius * u_contactRadius), 0.0);
         falloff = max(falloff, contact * 0.88);
     }
@@ -117,7 +117,7 @@ float SearchHorizon(vec2 uv, vec2 offset, vec3 p, vec3 n, vec3 v,
     return max(horizon, mix(baseCos, candidate, falloff));
 }
 
-float ArcIntegralExact(float h, float n, float cosN, float sinN, float cos2hMinusN)
+float ArcIntegralExact(float h, float cosN, float sinN, float cos2hMinusN)
 {
     return 0.25 * (cosN + 2.0 * h * sinN - cos2hMinusN);
 }
@@ -146,8 +146,7 @@ void main()
     // 2 IGN-rotated slices x 4 steps/dir = 16 taps on Ultra (SIGGRAPH 2016 GTAO shipping preset)
     // paired with bilateral denoise preserves contact grounding at ~3.5x lower bandwidth.
     int slices = maxSteps >= 6 ? 3 : 2;
-    float angle = PI / float(slices);
-    vec2 rotation = vec2(cos(angle), sin(angle));
+    vec2 rotation = slices == 2 ? vec2(0.0, 1.0) : vec2(0.5, 0.866025404);
     vec3 p = ReconstructViewPos(uv, z);
     vec3 v = normalize(-p);
 
@@ -218,39 +217,48 @@ void main()
                 hp = SearchHorizon(uv, offset, p, normal, v, invR2, bias, basePos, hp);
                 hn = SearchHorizon(uv, -offset, p, normal, v, invR2, bias, baseNeg, hn);
             }
-            float hRawPos = acos(clamp(hp, -1.0, 1.0));
-            float hLimitPos = n + HALF_PI;
-            float hPos, cos2Pos;
-            if (hRawPos < hLimitPos) {
-                hPos = hRawPos;
-                float cp = clamp(hp, -1.0, 1.0);
-                float sp = sqrt(max(1.0 - cp * cp, 0.0));
-                cos2Pos = (2.0 * cp * cp - 1.0) * cosN + (2.0 * cp * sp) * sinN;
+            // If neither horizon moved, the two clamped arc integrals sum to
+            // cos(n) + n*sin(n) and their midpoint is n. Reuse the basis.
+            if (hp == basePos && hn == baseNeg) {
+                float clearVis = cosN + n * sinN;
+                visible += projectedLength * clearVis;
+                unoccluded += projectedLength;
+                bentViewAcc += (v * cosN + t * sinN) * (projectedLength * max(clearVis, 0.05));
             } else {
-                hPos = hLimitPos;
-                cos2Pos = -cosN;
-            }
-            float hRawNeg = -acos(clamp(hn, -1.0, 1.0));
-            float hLimitNeg = n - HALF_PI;
-            float hNeg, cos2Neg;
-            if (hRawNeg > hLimitNeg) {
-                hNeg = hRawNeg;
-                float cn = clamp(hn, -1.0, 1.0);
-                float sn = sqrt(max(1.0 - cn * cn, 0.0));
-                cos2Neg = (2.0 * cn * cn - 1.0) * cosN - (2.0 * cn * sn) * sinN;
-            } else {
-                hNeg = hLimitNeg;
-                cos2Neg = -cosN;
-            }
-            float sliceVis = ArcIntegralExact(hPos, n, cosN, sinN, cos2Pos)
-                           + ArcIntegralExact(-hNeg, -n, cosN, -sinN, cos2Neg);
-            visible += projectedLength * max(sliceVis, 0.0);
-            unoccluded += projectedLength;
+                float hRawPos = acos(clamp(hp, -1.0, 1.0));
+                float hLimitPos = n + HALF_PI;
+                float hPos, cos2Pos;
+                if (hRawPos < hLimitPos) {
+                    hPos = hRawPos;
+                    float cp = clamp(hp, -1.0, 1.0);
+                    float sp = sqrt(max(1.0 - cp * cp, 0.0));
+                    cos2Pos = (2.0 * cp * cp - 1.0) * cosN + (2.0 * cp * sp) * sinN;
+                } else {
+                    hPos = hLimitPos;
+                    cos2Pos = -cosN;
+                }
+                float hRawNeg = -acos(clamp(hn, -1.0, 1.0));
+                float hLimitNeg = n - HALF_PI;
+                float hNeg, cos2Neg;
+                if (hRawNeg > hLimitNeg) {
+                    hNeg = hRawNeg;
+                    float cn = clamp(hn, -1.0, 1.0);
+                    float sn = sqrt(max(1.0 - cn * cn, 0.0));
+                    cos2Neg = (2.0 * cn * cn - 1.0) * cosN - (2.0 * cn * sn) * sinN;
+                } else {
+                    hNeg = hLimitNeg;
+                    cos2Neg = -cosN;
+                }
+                float sliceVis = ArcIntegralExact(hPos, cosN, sinN, cos2Pos)
+                               + ArcIntegralExact(-hNeg, cosN, -sinN, cos2Neg);
+                visible += projectedLength * max(sliceVis, 0.0);
+                unoccluded += projectedLength;
 
-            // Jiménez (SIGGRAPH 2016) bent normal midpoint direction within unoccluded cone
-            float bentAngle = 0.5 * (hPos + hNeg);
-            vec3 sliceBent = v * cos(bentAngle) + t * sin(bentAngle);
-            bentViewAcc += sliceBent * (projectedLength * max(sliceVis, 0.05));
+                // Jiménez (SIGGRAPH 2016) bent normal midpoint direction within unoccluded cone
+                float bentAngle = 0.5 * (hPos + hNeg);
+                vec3 sliceBent = v * cos(bentAngle) + t * sin(bentAngle);
+                bentViewAcc += sliceBent * (projectedLength * max(sliceVis, 0.05));
+            }
         }
         direction = vec2(direction.x * rotation.x - direction.y * rotation.y,
                          direction.x * rotation.y + direction.y * rotation.x);

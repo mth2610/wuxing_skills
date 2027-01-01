@@ -6,8 +6,11 @@
 #include "raymath.h"
 #include "rlgl.h"
 #include <stddef.h>
+#include <stdint.h>
 
 static unsigned int s_cachedShaderId = 0;
+static uintptr_t s_cachedLocsKey = 0;
+static int s_cachedModelLocation = -1;
 static int s_locBaseTileSize = -1;
 static int s_locDetailTileSize = -1;
 static int s_locMaskNoiseScale = -1;
@@ -24,8 +27,14 @@ Shader GrassMaterial_GetShader(void)
   // Same shader.locs[] gotcha as PropLit_GetShader (CORE_ISSUES.md Item 36):
   // Track by shader.id so hot-reloads re-bind cleanly and VFXLight registration
   // only runs once per shader lifetime instead of every frame.
-  if (shader.id != 0 && shader.locs != NULL &&
-      (s_cachedShaderId != shader.id || shader.locs[SHADER_LOC_MATRIX_MODEL] < 0))
+  if (!shader.id || !shader.locs || shader.id == rlGetShaderIdDefault())
+  {
+    s_cachedShaderId = 0;
+    return (Shader){0};
+  }
+  // An optimized-out matModel (-1) is a valid lookup result.
+  if (s_cachedShaderId != shader.id || s_cachedLocsKey != (uintptr_t)shader.locs ||
+      shader.locs[SHADER_LOC_MATRIX_MODEL] != s_cachedModelLocation)
   {
     shader.locs[SHADER_LOC_VERTEX_POSITION] =
         GetShaderLocationAttrib(shader, "vertexPosition");
@@ -55,6 +64,8 @@ Shader GrassMaterial_GetShader(void)
 
     VFXLight_RegisterShader(shader);
     s_cachedShaderId = shader.id;
+    s_cachedLocsKey = (uintptr_t)shader.locs;
+    s_cachedModelLocation = shader.locs[SHADER_LOC_MATRIX_MODEL];
   }
   return shader;
 }
@@ -62,7 +73,9 @@ Shader GrassMaterial_GetShader(void)
 Material GrassMaterial_Make(GrassMaterialConfig config)
 {
   Material mat = LoadMaterialDefault();
-  mat.shader = GrassMaterial_GetShader();
+  if (!mat.maps) return mat;
+  const Shader custom = GrassMaterial_GetShader();
+  if (custom.id) mat.shader = custom;
 
   if (config.grassBase.id != 0)
     mat.maps[MATERIAL_MAP_DIFFUSE].texture = config.grassBase;
@@ -73,7 +86,7 @@ Material GrassMaterial_Make(GrassMaterialConfig config)
   if (config.dirt.id != 0)
     mat.maps[MATERIAL_MAP_ROUGHNESS].texture = config.dirt;
 
-  if (mat.shader.id != 0)
+  if (custom.id != 0)
   {
     BeginShaderMode(mat.shader);
     if (s_locBaseTileSize >= 0)

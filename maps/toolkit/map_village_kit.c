@@ -194,6 +194,7 @@ typedef struct {
     VkBakeBucketBuf *buckets;
     int              bucketCount;
     int              bucketCapacity;
+    int              lastBucket;
 } VkBakeState;
 
 static VkBakeState s_bake = {0};
@@ -209,6 +210,7 @@ static void VkBakeFreeBuffers(void)
     s_bake.buckets = NULL;
     s_bake.bucketCount = 0;
     s_bake.bucketCapacity = 0;
+    s_bake.lastBucket = -1;
 }
 
 static VkBakeBucketBuf *VkBakeGetBucket(Texture2D tex, bool alphaBlended)
@@ -218,13 +220,24 @@ static VkBakeBucketBuf *VkBakeGetBucket(Texture2D tex, bool alphaBlended)
         tex = (Texture2D){0};
         alphaBlended = false;
     }
+    // Most successive triangles share a material. Keep an index because
+    // growing the bucket array may invalidate its old address.
+    if (s_bake.lastBucket >= 0 && s_bake.lastBucket < s_bake.bucketCount) {
+        VkBakeBucketBuf *last = &s_bake.buckets[s_bake.lastBucket];
+        if (last->texture.id == tex.id && last->alphaBlended == alphaBlended) return last;
+    }
     for (int i = 0; i < s_bake.bucketCount; ++i) {
         if (s_bake.buckets[i].texture.id == tex.id &&
             s_bake.buckets[i].alphaBlended == alphaBlended) {
+            s_bake.lastBucket = i;
             return &s_bake.buckets[i];
         }
     }
     if (s_bake.bucketCount >= s_bake.bucketCapacity) {
+        if ((size_t)s_bake.bucketCapacity > UINT_MAX / (2u * sizeof(VkBakeBucketBuf))) {
+            s_bake.failed = true;
+            return NULL;
+        }
         int newCap = s_bake.bucketCapacity ? s_bake.bucketCapacity * 2 : 12;
         VkBakeBucketBuf *grown = (VkBakeBucketBuf *)MemRealloc(
             s_bake.buckets, (unsigned int)newCap * sizeof(VkBakeBucketBuf));
@@ -232,6 +245,7 @@ static VkBakeBucketBuf *VkBakeGetBucket(Texture2D tex, bool alphaBlended)
         s_bake.buckets = grown;
         s_bake.bucketCapacity = newCap;
     }
+    s_bake.lastBucket = s_bake.bucketCount;
     VkBakeBucketBuf *b = &s_bake.buckets[s_bake.bucketCount++];
     memset(b, 0, sizeof(*b));
     b->texture = tex;
@@ -337,6 +351,7 @@ static bool VkBakeEndChecked(VillageBakedGroup *outGroup)
         int count = 0;
         for (int i = 0; i < s_bake.bucketCount; ++i)
             if (s_bake.buckets[i].vertexCount >= 3) ++count;
+        if ((size_t)count > UINT_MAX / sizeof(VillageBakedBucket)) { VkBakeFreeBuffers(); return false; }
         VillageBakedBucket *next = count ? MemAlloc((unsigned int)count * sizeof(*next)) : NULL;
         if (count && !next) { VkBakeFreeBuffers(); return false; }
         int out = 0;
@@ -3654,7 +3669,9 @@ static bool VkSceneKeyEquals(const VillageSceneBakeKey *a, const VillageSceneBak
 
 bool VillageScene_Init(VillageScene *scene, const VillageSceneGroup *groups, int groupCount)
 {
-    if (!scene || !groups || groupCount <= 0 || (unsigned int)groupCount > UINT_MAX / sizeof(VillageBakedGroup)) return false;
+    if (!scene || !groups || groupCount <= 0 ||
+        (size_t)groupCount > UINT_MAX / sizeof(VillageBakedGroup) ||
+        (size_t)groupCount > UINT_MAX / sizeof(VillageSceneBakeKey)) return false;
     VillageScene_Unload(scene);
     scene->groups = groups;
     scene->groupCount = groupCount;
@@ -3678,32 +3695,42 @@ bool VillageScene_Init(VillageScene *scene, const VillageSceneGroup *groups, int
 static void VkReflectMesh(Color *pixels, int size, Vector4 uv, float waterY, const Mesh *mesh,
                           const Vector2 *projection)
 {
-    if (!mesh->vertices) return;
+    if (!mesh || !mesh->vertices || mesh->vertexCount <= 0 || mesh->triangleCount <= 0 ||
+        mesh->triangleCount > INT_MAX / 3 || (!mesh->indices && mesh->triangleCount > mesh->vertexCount / 3))
+        return;
     for (int tri = 0; tri < mesh->triangleCount; ++tri) {
         Vector3 p[3];
         int index = 0;
         for (int k = 0; k < 3; ++k) {
             index = mesh->indices ? mesh->indices[3*tri+k] : 3*tri+k;
-            const float *v = mesh->vertices + 3*index;
+            if (index >= mesh->vertexCount) break;
+            const float *v = mesh->vertices + 3u * (size_t)index;
             const float h = v[1] - waterY;
             const float x = v[0] + (projection ? h * projection->x : 0.0f);
             const float z = v[2] + (projection ? h * projection->y : 0.0f);
             p[k] = (Vector3){(x-uv.x)*uv.z*size - 0.5f, h, (z-uv.y)*uv.w*size - 0.5f};
         }
+        if (index >= mesh->vertexCount) continue;
         const Vector3 a = p[0], b = Vector3Subtract(p[1],a), c = Vector3Subtract(p[2],a);
         const float det = b.x*c.z - c.x*b.z;
-        if (fabsf(det) < 1e-6f) continue;
-        const int x0 = (int)ceilf(fmaxf(0,fminf(a.x,fminf(p[1].x,p[2].x))));
-        const int x1 = (int)floorf(fminf(size-1,fmaxf(a.x,fmaxf(p[1].x,p[2].x))));
-        const int z0 = (int)ceilf(fmaxf(0,fminf(a.z,fminf(p[1].z,p[2].z))));
-        const int z1 = (int)floorf(fminf(size-1,fmaxf(a.z,fmaxf(p[1].z,p[2].z))));
-        const unsigned char *col = mesh->colors ? mesh->colors + 4*index : NULL;
+        if (!isfinite(det) || fabsf(det) < 1e-6f ||
+            !isfinite(a.y) || !isfinite(b.y) || !isfinite(c.y)) continue;
+        const float xmin = fminf(a.x, fminf(p[1].x, p[2].x));
+        const float xmax = fmaxf(a.x, fmaxf(p[1].x, p[2].x));
+        const float zmin = fminf(a.z, fminf(p[1].z, p[2].z));
+        const float zmax = fmaxf(a.z, fmaxf(p[1].z, p[2].z));
+        if (xmin > size - 1 || xmax < 0 || zmin > size - 1 || zmax < 0) continue;
+        const int x0 = (int)ceilf(fmaxf(0, xmin));
+        const int x1 = (int)floorf(fminf(size - 1, xmax));
+        const int z0 = (int)ceilf(fmaxf(0, zmin));
+        const int z1 = (int)floorf(fminf(size - 1, zmax));
+        const unsigned char *col = mesh->colors ? mesh->colors + 4u * (size_t)index : NULL;
         for (int z = z0; z <= z1; ++z) {
             for (int x = x0; x <= x1; ++x) {
                 const float u = ((x-a.x)*c.z - (z-a.z)*c.x) / det;
                 const float v = ((z-a.z)*b.x - (x-a.x)*b.z) / det;
-                if (u < -1e-5f || v < -1e-5f || u+v > 1.00001f) continue;
-                const int h = (int)Clamp((a.y + u*b.y + v*c.y) * 12.0f, 0.0f, 255.0f);
+                if (!(u >= -1e-5f && v >= -1e-5f && u+v <= 1.00001f)) continue;
+                const int h = (int)fminf(255.0f, fmaxf(0.0f, (a.y + u*b.y + v*c.y) * 12.0f));
                 Color *px = pixels + z*size + x;
                 if (projection) {
                     if (h > 0) px->a = 255;
@@ -3724,9 +3751,12 @@ bool VillageScene_BakeWaterReflections(const VillageScene *scene, MapWaterSurfac
 {
     if (!scene || !scene->baked || !water || !water->ready || water->hydrologyReady ||
         water->config.shape != WATER_SHAPE_TERRAIN || water->config.shoreFieldIsSdf > 0.0f ||
+        !isfinite(boundsXZ.x) || !isfinite(boundsXZ.y) || !isfinite(waterY) ||
+        !isfinite(boundsXZ.width) || !isfinite(boundsXZ.height) ||
         !(boundsXZ.width > 0 && boundsXZ.height > 0) || resolution < 16 || resolution > 4096)
         return false;
     const Vector4 uv = {boundsXZ.x,boundsXZ.y,1.0f/boundsXZ.width,1.0f/boundsXZ.height};
+    if (!isfinite(uv.z) || !isfinite(uv.w)) return false;
     Image field = GenImageColor(resolution,resolution,(Color){255,0,0,0});
     if (!field.data) return false;
     const Vector3 sun = Environment_GetSunDirection();
@@ -3819,6 +3849,54 @@ void VillageScene_Sync(VillageScene *scene, const MapLightingController *lightin
     scene->rebakeCursor=touched?next:(start+1)%count;
 }
 
+// Sort an existing pair of arrays without allocating per frame. Break equal
+// distances by ascending group index to preserve the original draw order.
+static inline bool VkSceneAfter(float lhs, int a, float rhs, int b)
+{
+    return lhs > rhs || (lhs == rhs && a > b);
+}
+
+static void VkSceneSortVisible(int *order, float *dist, int count)
+{
+    if (count < 2) return;
+    if (count <= 32) {
+        for (int i = 1; i < count; ++i) {
+            const float d = dist[i];
+            const int value = order[i];
+            int j = i;
+            while (j > 0 && dist[j - 1] > d) {
+                dist[j] = dist[j - 1]; order[j] = order[j - 1];
+                --j;
+            }
+            dist[j] = d; order[j] = value;
+        }
+        return;
+    }
+    // Build a max heap and then pop the farthest group into each tail slot.
+    int start = count / 2;
+    while (count > 1) {
+        int root = start ? --start : 0;
+        const int value = order[root];
+        const float d = dist[root];
+        while (root < count / 2) {
+            int child = root * 2 + 1;
+            if (child + 1 < count && VkSceneAfter(dist[child+1], order[child+1], dist[child], order[child]))
+                ++child;
+            if (!VkSceneAfter(dist[child], order[child], d, value)) break;
+            order[root] = order[child]; dist[root] = dist[child];
+            root = child;
+        }
+        order[root] = value; dist[root] = d;
+        if (!start) {
+            --count;
+            const int id = order[count];
+            const float depth = dist[count];
+            order[count] = order[0]; dist[count] = dist[0];
+            order[0] = id; dist[0] = depth;
+        }
+    }
+}
+
 void VillageScene_DrawOpaque(VillageScene *scene, Vector3 eye, MapSurfaceShader staticShader,
                              const MapSurfaceLightingState *surfaceState, int debugView, bool useBaked)
 {
@@ -3832,23 +3910,18 @@ void VillageScene_DrawOpaque(VillageScene *scene, Vector3 eye, MapSurfaceShader 
         if (!MapProp_IsBoxVisible(scene->groups[i].bounds)) continue;
         const Vector3 c = Vector3Scale(Vector3Add(scene->groups[i].bounds.min, scene->groups[i].bounds.max), 0.5f);
         const float d2 = Vector3DistanceSqr(eye, c);
-        int pos = scene->visCount++;
-        while (pos > 0 && scene->visDist[pos - 1] > d2) {
-            scene->visDist[pos] = scene->visDist[pos - 1];
-            scene->visOrder[pos] = scene->visOrder[pos - 1];
-            pos--;
-        }
+        const int pos = scene->visCount++;
         scene->visDist[pos] = d2;
         scene->visOrder[pos] = i;
         if (scene->groups[i].drawDynamic) scene->anyDynamic = true;
-        if (scene->baked[i].opaqueReady) {
-            for (int b = 0; b < scene->baked[i].bucketCount; ++b) {
-                if (scene->baked[i].buckets[b].alphaBlended) scene->anyAlphaApron = true;
-            }
-        }
+        // VkBakeEndChecked writes alpha buckets first.
+        const VillageBakedGroup *bg = &scene->baked[i];
+        if (bg->opaqueReady && bg->bucketCount > 0 && bg->buckets[0].alphaBlended)
+            scene->anyAlphaApron = true;
     }
 
     if (scene->visCount <= 0) return;
+    VkSceneSortVisible(scene->visOrder, scene->visDist, scene->visCount);
     const bool useLamp = (surfaceState->night > 0.0f);
     MapSurface_Begin(staticShader, surfaceState, debugView, false);
     if (!useLamp) MapSurface_SetLamp(staticShader, (Vector4){0, 0, 0, 0});
@@ -3907,7 +3980,8 @@ void VillageScene_DrawOverlayAndDynamic(VillageScene *scene, MapSurfaceShader st
                 const VillageBakedGroup *bg = &scene->baked[i];
                 bool lampSet=false;
                 for (int b = 0; b < bg->bucketCount; ++b) {
-                    if (!bg->buckets[b].alphaBlended || !MapProp_IsBoxVisible(bg->buckets[b].bounds)) continue;
+                    if (!bg->buckets[b].alphaBlended) break;
+                    if (!MapProp_IsBoxVisible(bg->buckets[b].bounds)) continue;
                     if (useLamp && !lampSet) {
                         lampSet=true;
                         rlEnableShader(staticShader.shader.id);
@@ -3967,7 +4041,7 @@ void VillageScene_DrawShadowCasters(VillageScene *scene, Shader depthShader,
     if (useBaked && scene->baked) {
         MaterialMap depthMaps[12] = {0};
         Material depthMat = {.shader = depthShader, .maps = depthMaps};
-        bool anyDyn = false;
+        bool anyDyn = false, missing = false;
         for (int i = 0; i < scene->groupCount; ++i) {
             const bool inLight = staticPass || MapProp_IsBoxInLight(scene->groups[i].bounds, lightVP);
             if (!inLight) continue;
@@ -3975,9 +4049,8 @@ void VillageScene_DrawShadowCasters(VillageScene *scene, Shader depthShader,
                 MapProp_IsBoxInLight(scene->baked[i].shadowBounds, lightVP))
                 DrawMesh(scene->baked[i].shadowMesh, depthMat, MatrixIdentity());
             if (scene->groups[i].drawDynamic) anyDyn = true;
+            if (!scene->baked[i].shadowReady && scene->groups[i].drawStatic) missing = true;
         }
-        bool missing=false;
-        for(int i=0;i<scene->groupCount;++i) if(!scene->baked[i].shadowReady && scene->groups[i].drawStatic && (staticPass || MapProp_IsBoxInLight(scene->groups[i].bounds,lightVP))) { missing=true; break; }
         if (anyDyn || missing) {
             BeginShaderMode(depthShader);
             for (int i = 0; i < scene->groupCount; ++i) {

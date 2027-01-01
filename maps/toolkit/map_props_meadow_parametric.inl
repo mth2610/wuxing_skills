@@ -65,8 +65,6 @@ typedef struct
     bool macroScaleValid;
     unsigned char *visibleLods;
     unsigned int visibleFrames;
-    uint64_t lastUploadedHash;
-    int lastUploadedCount;
     bool prepared;
     Camera3D preparedCamera;
     Vector3 preparedForward;
@@ -121,7 +119,8 @@ static NatureMeadowView NatureParametric_View(const MapMeadowSurface *meadow)
     const float focalDistanceXZ = sqrtf(dx * dx + dz * dz);
 
     const float fovy = fmaxf(camera.fovy, 15.0f) * DEG2RAD;
-    float zoom = 0.41421356f / tanf(fovy * 0.5f);
+    // Orthographic fovy is a world-space height, not an angle.
+    float zoom = camera.projection == CAMERA_ORTHOGRAPHIC ? 1.0f : 0.41421356f / tanf(fovy * 0.5f);
     zoom = fminf(fmaxf(zoom, 0.8f), 2.5f);
 
     const float lodZoom = (zoom > 1.0f) ? sqrtf(zoom) : zoom;
@@ -368,8 +367,9 @@ static bool NatureParametric_LodIntersectsSphere(int lod, float nearest, float f
 
 static void NatureParametric_PopulatePassLocs(int pass, Shader *shader)
 {
+    static uintptr_t locsKey[2] = {0};
     if (!shader || shader->id == 0 || !shader->locs || shader->id == rlGetShaderIdDefault() ||
-        s_natureParametricShaderId[pass] == shader->id)
+        (s_natureParametricShaderId[pass] == shader->id && locsKey[pass] == (uintptr_t)shader->locs))
         return;
 
     const bool shadow = (pass == 1);
@@ -410,6 +410,7 @@ static void NatureParametric_PopulatePassLocs(int pass, Shader *shader)
     }
     (void)Nature_GetCachedLocs(*shader);
     s_natureParametricShaderId[pass] = shader->id;
+    locsKey[pass] = (uintptr_t)shader->locs;
 }
 
 static Shader NatureParametric_Shader(bool shadow)
@@ -424,6 +425,12 @@ static Shader NatureParametric_Shader(bool shadow)
         const char *fragmentPath = shadow ? "maps/toolkit/shaders/nature_shadow.fs"
                                           : "maps/toolkit/shaders/nature_opaque.fs";
         *shader = ResourceManager_LoadShader(vertexPath, fragmentPath);
+    }
+    if (!shader->id || !shader->locs || shader->id == rlGetShaderIdDefault())
+    {
+        *shader = (Shader){0};
+        s_natureParametricShaderId[pass] = 0;
+        return *shader;
     }
     NatureParametric_PopulatePassLocs(pass, shader);
     return *shader;
@@ -447,6 +454,8 @@ static Shader NatureParametric_VisibleShader(bool noState, bool noDebug)
         *shader = ResourceManager_LoadShaderVariant(
             vertexPath, "maps/toolkit/shaders/nature_opaque.fs", defines);
     }
+    if (!shader->id || !shader->locs || shader->id == rlGetShaderIdDefault())
+        return NatureParametric_Shader(false);
     NatureParametric_PopulatePassLocs(0, shader);
     return *shader;
 }
@@ -501,6 +510,11 @@ static bool NatureParametric_BuildTemplate(NatureTuftTemplate *mesh, int blades,
     if (!mesh->vao || !rlEnableVertexArray(mesh->vao))
         return false;
     mesh->vertices = rlLoadVertexBuffer(vertices, vertexCount * (int)sizeof(Vector3), false);
+    if (!mesh->vertices)
+    {
+        rlDisableVertexArray();
+        return false; // NatureParametric_Destroy owns the partially built template.
+    }
     rlSetVertexAttribute(0, 3, RL_FLOAT, false, (int)sizeof(Vector3), 0);
     rlEnableVertexAttribute(0);
     mesh->indices = rlLoadVertexBufferElement(indices, indexCount * (int)sizeof(unsigned short), false);
@@ -915,12 +929,8 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
 
     data->ranges = (NatureTuftRange *)MemAlloc((unsigned int)activeChunks * sizeof(*data->ranges));
     meadow->chunks = (MapMeadowChunk *)MemAlloc((unsigned int)activeChunks * sizeof(*meadow->chunks));
-    data->drawOrder = (int *)MemAlloc((unsigned int)activeChunks * sizeof(*data->drawOrder));
-    data->drawDepth = (float *)MemAlloc((unsigned int)activeChunks * sizeof(*data->drawDepth));
-    data->chunkDistCache = (float *)MemAlloc((unsigned int)activeChunks * sizeof(*data->chunkDistCache));
     chunkWriteCursor = (int *)MemAlloc((unsigned int)activeChunks * sizeof(int));
-    if (!data->ranges || !meadow->chunks || !data->drawOrder || !data->drawDepth ||
-        !data->chunkDistCache || !chunkWriteCursor)
+    if (!data->ranges || !meadow->chunks || !chunkWriteCursor)
         goto failed;
     memset(data->ranges, 0, (size_t)activeChunks * sizeof(*data->ranges));
     memset(meadow->chunks, 0, (size_t)activeChunks * sizeof(*meadow->chunks));
@@ -1176,6 +1186,15 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
         if (data->visibleIdsSsbo) rlUnloadShaderBuffer(data->visibleIdsSsbo);
         if (data->indirectSsbo) rlUnloadShaderBuffer(data->indirectSsbo);
         data->tuftBoundsSsbo = data->visibleIdsSsbo = data->indirectSsbo = 0;
+        // Indirect draws need neither the CPU sort lists nor distances.
+        data->drawOrder = (int *)MemAlloc((unsigned int)activeChunks * sizeof(*data->drawOrder));
+        data->drawDepth = (float *)MemAlloc((unsigned int)activeChunks * sizeof(*data->drawDepth));
+        if (!data->drawOrder || !data->drawDepth) goto failed;
+        if (data->traceEnabled)
+        {
+            data->chunkDistCache = (float *)MemAlloc((unsigned int)activeChunks * sizeof(*data->chunkDistCache));
+            if (!data->chunkDistCache) data->traceEnabled = false;
+        }
         if (data->compact) {
             data->roots = (Vector3 *)MemAlloc((unsigned int)count * sizeof(*data->roots));
             data->ranks = (float *)MemAlloc((unsigned int)count * sizeof(*data->ranks));
@@ -1254,7 +1273,7 @@ static void NatureParametric_BindReceivers(Shader shader, bool shadow)
     const int pass = shadow ? 1 : 0;
     const unsigned int textures[4] = {
         s_natureMacroTexture.id, s_natureInteractionTexture.id,
-        EnvShadow_GetShadowMap().id, EnvShadow_GetStaticShadowMap().id};
+        shadow ? 0u : EnvShadow_GetShadowMap().id, shadow ? 0u : EnvShadow_GetStaticShadowMap().id};
     static const int units[4] = {1, 2, 4, 5};
     const int count = shadow ? 2 : 4;
     const unsigned int defaultTexId = rlGetTextureIdDefault();
@@ -1351,60 +1370,48 @@ static void NatureParametric_SortChunksFrontToBack(int *order, float *depth, int
     }
 }
 
-// Strict-aliasing-safe 64-bit FNV-1a over float ID buffer (compiles to direct 64-bit loads under -O2/-O3)
-static uint64_t NatureParametric_HashFloatBuffer(const float *buf, int count)
+// idPixels mirrors the GPU texture, including rows outside this frame's draw.
+// Mark only changed spans while emitting IDs; no extra full-list hash pass.
+static inline void NatureParametric_WriteIds(float *dst, const float *src,
+                                             int start, int count, int *first, int *last)
 {
-    uint64_t hash = 14695981039346656037ULL;
-    const unsigned char *p = (const unsigned char *)buf;
-    int i = 0;
-    for (; i + 3 < count; i += 4)
-    {
-        uint64_t pair0, pair1;
-        memcpy(&pair0, p + (size_t)i * 4u, sizeof(pair0));
-        memcpy(&pair1, p + (size_t)(i + 2) * 4u, sizeof(pair1));
-        hash = (hash ^ pair0) * 1099511628211ULL;
-        hash = (hash ^ pair1) * 1099511628211ULL;
-    }
-    for (; i < count; i++)
-    {
-        uint32_t w;
-        memcpy(&w, p + (size_t)i * 4u, sizeof(w));
-        hash = (hash ^ (uint64_t)w) * 1099511628211ULL;
-    }
-    return hash;
+    const size_t bytes = (size_t)count * sizeof(float);
+    if (memcmp(dst + start, src, bytes) == 0) return;
+    memcpy(dst + start, src, bytes);
+    if (start < *first) *first = start;
+    if (start + count - 1 > *last) *last = start + count - 1;
 }
 
-static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 worldOffset, Vector4 bands)
+static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 worldOffset,
+                                            NatureMeadowView view, int visibleChunks)
 {
     NatureParametricMeadow *data = meadow->parametric;
-    if (!data->compact && !data->nearFirst)
-        return;
-    if (NatureParametric_IsPrepared(meadow, worldOffset, bands))
-        return;
-
+    // The caller already checked the view cache and refreshed chunk visibility.
+    const Vector4 bands = view.bands;
     const Vector3 forward = NatureParametric_CameraForward();
     const Vector3 localEye = Vector3Subtract(camera.position, worldOffset);
 
-    data->drawCount = 0;
-    for (int chunk = 0; chunk < meadow->chunkCount; chunk++)
+    data->drawCount = data->gpuCullReady ? visibleChunks : 0;
+    if (!data->gpuCullReady)
     {
-        NatureTuftRange *range = &data->ranges[chunk];
-        range->visibleCount[0] = 0;
-        range->visibleCount[1] = 0;
-        range->visibleCount[2] = 0;
+        for (int chunk = 0; chunk < meadow->chunkCount; chunk++)
+        {
+            NatureTuftRange *range = &data->ranges[chunk];
+            range->visibleCount[0] = 0;
+            range->visibleCount[1] = 0;
+            range->visibleCount[2] = 0;
 
-        if (!meadow->chunks[chunk].visibleThisFrame)
-            continue;
+            if (!meadow->chunks[chunk].visibleThisFrame)
+                continue;
 
-        const Vector3 localRel = Vector3Subtract(meadow->chunks[chunk].center, localEye);
-        const float dist = sqrtf(localRel.x * localRel.x + localRel.y * localRel.y + localRel.z * localRel.z);
-        data->chunkDistCache[chunk] = dist;
-
-        const float depth = data->gpuCullReady ? 0.0f :
-            localRel.x * forward.x + localRel.y * forward.y + localRel.z * forward.z;
-        const int slot = data->drawCount++;
-        data->drawOrder[slot] = chunk;
-        data->drawDepth[slot] = depth;
+            const Vector3 localRel = Vector3Subtract(meadow->chunks[chunk].center, localEye);
+            if (data->chunkDistCache)
+                data->chunkDistCache[chunk] = Vector3Length(localRel);
+            const float depth = localRel.x * forward.x + localRel.y * forward.y + localRel.z * forward.z;
+            const int slot = data->drawCount++;
+            data->drawOrder[slot] = chunk;
+            data->drawDepth[slot] = depth;
+        }
     }
 
     if (!data->gpuCullReady && data->nearFirst && data->drawCount > 1)
@@ -1430,7 +1437,6 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
         return;
     }
 
-    const NatureMeadowView view = NatureParametric_View(meadow);
     const float fadeEnd = view.drawDistance;
     const bool hasFade = (fadeEnd > 0.0f);
     const float fadeEndSq = fadeEnd * fadeEnd;
@@ -1686,6 +1692,7 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
     int writeHead[3] = {data->bandBase[0], data->bandBase[1], data->bandBase[2]};
     const float *restrict idFloats = data->idFloats;
     float *restrict idPixels = data->idPixels;
+    int firstDirty = data->idPixelCount, lastDirty = -1;
 
     for (int idx = 0; idx < data->drawCount; idx++)
     {
@@ -1703,22 +1710,12 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
             continue;
 
         const int start = range->tuftOffset;
-        const size_t copyBytes = (size_t)chunkTotal * sizeof(float);
-
-        if (n0 == chunkTotal)
+        if (n0 == chunkTotal || n1 == chunkTotal || n2 == chunkTotal)
         {
-            memcpy(&idPixels[writeHead[0]], &idFloats[start], copyBytes);
-            writeHead[0] += chunkTotal;
-        }
-        else if (n1 == chunkTotal)
-        {
-            memcpy(&idPixels[writeHead[1]], &idFloats[start], copyBytes);
-            writeHead[1] += chunkTotal;
-        }
-        else if (n2 == chunkTotal)
-        {
-            memcpy(&idPixels[writeHead[2]], &idFloats[start], copyBytes);
-            writeHead[2] += chunkTotal;
+            const int lod = n0 == chunkTotal ? 0 : (n1 == chunkTotal ? 1 : 2);
+            NatureParametric_WriteIds(idPixels, idFloats + start, writeHead[lod],
+                                      chunkTotal, &firstDirty, &lastDirty);
+            writeHead[lod] += chunkTotal;
         }
         else
         {
@@ -1727,29 +1724,20 @@ static void NatureParametric_PrepareVisible(MapMeadowSurface *meadow, Vector3 wo
             {
                 const unsigned char lod = visLods[id];
                 if (lod < 3)
-                    idPixels[writeHead[lod]++] = idFloats[id];
+                {
+                    const int slot = writeHead[lod]++;
+                    if (idPixels[slot] == idFloats[id]) continue;
+                    idPixels[slot] = idFloats[id];
+                    if (slot < firstDirty) firstDirty = slot;
+                    if (slot > lastDirty) lastDirty = slot;
+                }
             }
         }
     }
 
     const int totalSubmitted = totalLodCounts[0] + totalLodCounts[1] + totalLodCounts[2];
-    int uploadedBytes = 0;
-    if (totalSubmitted > 0)
-    {
-        const uint64_t newHash = NatureParametric_HashFloatBuffer(idPixels, totalSubmitted);
-        if (newHash != data->lastUploadedHash || totalSubmitted != data->lastUploadedCount)
-        {
-            int activeRows = (totalSubmitted + NATURE_VISIBLE_ID_ROW_TEXELS * 4 - 1) / (NATURE_VISIBLE_ID_ROW_TEXELS * 4);
-            if (activeRows > data->visibleIds.height)
-                activeRows = data->visibleIds.height;
-            const Rectangle updateRec = {0.0f, 0.0f, (float)NATURE_VISIBLE_ID_ROW_TEXELS, (float)activeRows};
-            UpdateTextureRec(data->visibleIds, updateRec, idPixels);
-            uploadedBytes = activeRows * NATURE_VISIBLE_ID_ROW_TEXELS * 4 * (int)sizeof(float);
-            data->lastUploadedHash = newHash;
-            data->lastUploadedCount = totalSubmitted;
-        }
-    }
-    // Empty submissions do not change the texture; retain the uploaded cache key.
+    const int uploadedBytes = Nature_UploadAtlasRange(data->visibleIds, idPixels,
+        NATURE_VISIBLE_ID_ROW_TEXELS * 4, firstDirty, lastDirty);
 
     if (data->traceEnabled && data->visibleFrames++ % 120 == 0)
     {
@@ -2015,7 +2003,10 @@ static Shader NatureParametric_VelShader(void)
             s_natureVelShader = ResourceManager_LoadShader(vs, "maps/toolkit/shaders/nature_velocity.fs");
         }
         if (s_natureVelShader.id == 0 || !s_natureVelShader.locs || s_natureVelShader.id == rlGetShaderIdDefault())
+        {
+            s_natureVelShader = (Shader){0};
             return s_natureVelShader;
+        }
 
         s_natureVelCurrVpLoc = GetShaderLocation(s_natureVelShader, "u_currViewProjNoJitter");
         s_natureVelPrevVpLoc = GetShaderLocation(s_natureVelShader, "u_prevViewProjNoJitter");
@@ -2097,7 +2088,7 @@ static void NatureParametric_DrawVelocity(const NatureVelMeadowEntry *entry,
     {
         int u3 = 3;
         rlActiveTextureSlot(u3);
-        rlEnableTexture(s_naturePrevInteractionTexture.id ? s_naturePrevInteractionTexture.id : defTex);
+        rlEnableTexture(s_naturePrevInteractionReady ? Nature_PreviousInteractionId() : defTex);
         SetShaderValue(shader, s_natureVelPrevInterMapLoc, &u3, SHADER_UNIFORM_INT);
     }
     {

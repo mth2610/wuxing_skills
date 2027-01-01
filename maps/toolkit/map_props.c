@@ -186,12 +186,19 @@ int MapProp_CollectRockMotionObstacles(const MapRockSystem *sys,Vector3 center,f
         }
         if(!MotionObstacle_IsValid(&o)) continue;
         double x=fabs((double)center.x-o.center.x),y=fabs((double)center.y-o.center.y),z=fabs((double)center.z-o.center.z);
+        // Axis rejection precedes the full distance and sorted top-K search.
+        if (x - o.radii.x > radiusM || y - o.radii.y > radiusM || z - o.radii.z > radiusM) continue;
         double dx=fmax(0,x-o.radii.x),dy=fmax(0,y-o.radii.y),dz=fmax(0,z-o.radii.z);
         double d=dx*dx+dy*dy+dz*dz,cd=x*x+y*y+z*z;
         if(d>range2) continue;
-        int k=n;
-        while(k>0 && (d<distances[k-1] || (d==distances[k-1] && cd<centers[k-1]))) k--;
-        if(k>=capacity) continue;
+        if (n == capacity && (d > distances[n-1] || (d == distances[n-1] && cd >= centers[n-1]))) continue;
+        int k=0, hi=n;
+        // Upper bound preserves input order for equal distances.
+        while (k < hi) {
+            const int mid = k + (hi - k) / 2;
+            if (d < distances[mid] || (d == distances[mid] && cd < centers[mid])) hi = mid;
+            else k = mid + 1;
+        }
         int last=n<capacity?n:capacity-1;
         for(int j=last;j>k;j--){out[j]=out[j-1];distances[j]=distances[j-1];centers[j]=centers[j-1];}
         out[k]=o;distances[k]=d;centers[k]=cd;if(n<capacity)n++;

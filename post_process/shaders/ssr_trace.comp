@@ -82,7 +82,7 @@ void main() {
     vec2 invRes = 1.0 / vec2(u_outSize);
     vec2 uv = (vec2(coord) + 0.5) * invRes;
     float z = textureLod(u_linearDepthTex, uv, 0.0).r;
-    if (z <= 0.1 || z >= 450.0) {
+    if (!(z > 0.1 && z < 450.0)) {
         imageStore(u_outHit, coord, vec4(0.0));
         return;
     }
@@ -127,7 +127,7 @@ void main() {
     }
 
     // Rays pointing back toward camera cannot reliably hit front-facing depth
-    float camBackFade = smoothstep(0.65, 0.15, R.z);
+    float camBackFade = 1.0 - smoothstep(0.15, 0.65, R.z);
     if (camBackFade <= 0.01) {
         imageStore(u_outHit, coord, vec4(0.0));
         return;
@@ -135,6 +135,10 @@ void main() {
 
     int maxSteps = clamp(u_paramsI.x, 12, 40);
     int hizLevel = u_paramsI.y;
+    ivec2 fineSize = textureSize(u_linearDepthTex, 0);
+    ivec2 hizLast = max(fineSize / 2, ivec2(1)) - 1;
+    vec4 clipBase = u_proj * vec4(posV, 1.0);
+    vec4 clipRay = u_proj * vec4(R, 0.0);
     float maxDist = clamp(z * 2.6, 18.0, 110.0);
     float minTravel = max(0.18, z * 0.014);
     float ign = SSR_IGN(vec2(coord), float(u_paramsI.w));
@@ -154,7 +158,7 @@ void main() {
 
         vec3 curV = posV + R * travel;
         if (curV.z >= -0.15) break;
-        vec4 clip = u_proj * vec4(curV, 1.0);
+        vec4 clip = clipBase + clipRay * travel;
         if (clip.w <= 1e-4) break;
         vec2 suv = (clip.xy / clip.w) * 0.5 + 0.5;
         if (suv.x <= 0.002 || suv.x >= 0.998 || suv.y <= 0.002 || suv.y >= 0.998) break;
@@ -162,8 +166,12 @@ void main() {
         float rayZ = -curV.z;
         // Exact Hi-Z 2x2 tile early-reject: skip fine depth read when ray is strictly in front
         if (hizLevel >= 0) {
-            float hizMinZ = textureLod(u_hizTex, suv, float(hizLevel)).r;
-            if (hizMinZ > 0.05 && rayZ < hizMinZ - 0.02) {
+            // Odd source dimensions fold the last three texels into one
+            // tile. Sampling by normalized UV can select the wrong neighbor.
+            ivec2 cell = min(ivec2(suv * vec2(fineSize)) / 2, hizLast);
+            float hizMinZ = texelFetch(u_hizTex, cell, hizLevel).r;
+            // Cover upward half-float rounding at long view distances.
+            if (hizMinZ > 0.05 && rayZ < hizMinZ - max(0.02, 0.0005 * hizMinZ)) {
                 prevTravel = travel;
                 continue;
             }
@@ -185,7 +193,7 @@ void main() {
                 for (int b = 0; b < 3; ++b) {
                     float mid = 0.5 * (lo + hi);
                     vec3 mV = posV + R * mid;
-                    vec4 mClip = u_proj * vec4(mV, 1.0);
+                    vec4 mClip = clipBase + clipRay * mid;
                     if (mClip.w <= 1e-4) break;
                     vec2 mUV = (mClip.xy / mClip.w) * 0.5 + 0.5;
                     if (mUV.x <= 0.002 || mUV.x >= 0.998 || mUV.y <= 0.002 || mUV.y >= 0.998) break;

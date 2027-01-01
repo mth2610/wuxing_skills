@@ -16,11 +16,10 @@ uniform sampler2D u_blendTex; // Pass 2 weights (.r=down, .g=up-for-S, .b=left, 
 uniform vec2  u_texel;
 uniform float u_sharpen;      // >0 only when upscaling sub-native render scale
 
-float SmaaLuma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
-
-vec3 ApplySubNativeRCAS(vec3 rgb, vec2 uv, float strength)
+vec3 ApplySubNativeRCAS(vec4 inputColor, vec2 uv, float strength)
 {
-    float lC = SmaaLuma(rgb);
+    vec3 rgb = inputColor.rgb;
+    float lC = inputColor.a; // undithered luma from composite
     float lN = textureLod(texture0, uv + vec2(0.0,  u_texel.y), 0.0).a;
     float lS = textureLod(texture0, uv - vec2(0.0,  u_texel.y), 0.0).a;
     float lE = textureLod(texture0, uv + vec2( u_texel.x, 0.0), 0.0).a;
@@ -49,8 +48,8 @@ void main()
 
     float sumW = wDown + wUp + wLeft + wRight;
     if (sumW < 1e-4) {
-        vec3 rgb = textureLod(texture0, uv, 0.0).rgb;
-        if (u_sharpen > 0.001) rgb = ApplySubNativeRCAS(rgb, uv, u_sharpen);
+        vec4 sampleM = textureLod(texture0, uv, 0.0);
+        vec3 rgb = u_sharpen > 0.001 ? ApplySubNativeRCAS(sampleM, uv, u_sharpen) : sampleM.rgb;
         finalColor = vec4(rgb, 1.0);
         return;
     }

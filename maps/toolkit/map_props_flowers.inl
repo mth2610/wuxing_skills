@@ -108,13 +108,15 @@ static Shader FlowerParametric_GetShader(bool shadow)
 {
     Shader *shader = shadow ? &s_flowerParametricShadowShader : &s_flowerParametricShader;
     const int pass = shadow ? 1 : 0;
+    static uintptr_t locsKey[2] = {0};
     *shader = ResourceManager_LoadShader(
         shadow ? "maps/toolkit/shaders/flower_parametric_shadow.vs"
                : "maps/toolkit/shaders/flower_parametric.vs",
         shadow ? "maps/toolkit/shaders/nature_shadow.fs"
                : "maps/toolkit/shaders/flower_parametric.fs");
     if (shader->id != 0 && shader->id != rlGetShaderIdDefault() &&
-        shader->locs != NULL && s_flowerCachedShaderId[pass] != shader->id)
+        shader->locs != NULL && (s_flowerCachedShaderId[pass] != shader->id ||
+        locsKey[pass] != (uintptr_t)shader->locs))
     {
         shader->locs[SHADER_LOC_VERTEX_POSITION] = GetShaderLocationAttrib(*shader, "vertexPosition");
         shader->locs[SHADER_LOC_MATRIX_MVP] = GetShaderLocation(*shader, "mvp");
@@ -132,6 +134,7 @@ static Shader FlowerParametric_GetShader(bool shadow)
         }
         (void)Nature_GetCachedLocs(*shader);
         s_flowerCachedShaderId[pass] = shader->id;
+        locsKey[pass] = (uintptr_t)shader->locs;
     }
     return *shader;
 }
@@ -252,6 +255,12 @@ static bool FlowerParametric_BuildTemplate(FlowerParametricTemplate *tmpl, int l
         return false;
     }
     tmpl->vertices = rlLoadVertexBuffer(verts, vCount * (int)sizeof(Vector3), false);
+    if (!tmpl->vertices)
+    {
+        rlDisableVertexArray();
+        FlowerParametric_UnloadTemplate(tmpl);
+        return false;
+    }
     rlSetVertexAttribute(0, 3, RL_FLOAT, false, (int)sizeof(Vector3), 0);
     rlEnableVertexAttribute(0);
     tmpl->indices = rlLoadVertexBufferElement(indices, iCount * (int)sizeof(unsigned short), false);
@@ -276,7 +285,7 @@ static bool FlowerParametric_Init(void)
 
     const Shader vis = FlowerParametric_GetShader(false);
     const Shader shd = FlowerParametric_GetShader(true);
-    if (vis.id == 0 || vis.id == rlGetShaderIdDefault() ||
+    if (!vis.locs || !shd.locs || vis.id == 0 || vis.id == rlGetShaderIdDefault() ||
         shd.id == 0 || shd.id == rlGetShaderIdDefault() ||
         s_flowerInstanceTexLoc[0] < 0)
         return false;
@@ -846,6 +855,15 @@ static Texture2D FlowerParametric_CreateSharedAtlas(const MapFlowerPlacement *pl
     return tex;
 }
 
+static float Nature_FlowerExtent(const MapFlowerPlacement *flower)
+{
+    const float scale = isfinite(flower->petalLengthScale) && flower->petalLengthScale > 0.0f
+                      ? flower->petalLengthScale : 1.0f;
+    const float radius = isfinite(flower->bloomRadius) ? fabsf(flower->bloomRadius) : 0.08f;
+    const float h = isfinite(flower->height) ? fabsf(flower->height) : 0.35f;
+    return fmaxf(0.54f * h + 0.016f, 0.22f * h + 1.8f * radius * scale);
+}
+
 static bool FlowerParametric_BuildCasterBounds(const MapFlowerPlacement *placements, int count, BoundingBox *out)
 {
     if (!placements || count <= 0)
@@ -861,7 +879,7 @@ static bool FlowerParametric_BuildCasterBounds(const MapFlowerPlacement *placeme
         // flower_parametric_shadow.vs: stem arch peaks at .34h and the
         // rotated head offsets fit in .20h. Leaf reach is at most .461h
         // plus width, which is bounded by .036h + .016m.
-        const float reach = 0.54f * stem + 0.016f;
+        const float reach = fmaxf(0.54f * stem + 0.016f, Nature_FlowerExtent(flower));
         bounds.min = Vector3Min(bounds.min, (Vector3){root.x - reach, root.y, root.z - reach});
         bounds.max = Vector3Max(bounds.max, (Vector3){root.x + reach, root.y + 1.20f * stem, root.z + reach});
     }
@@ -884,7 +902,7 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
 
     if (atlasColumns > 0 && atlasRows > 0 && atlasColumns > INT_MAX / atlasRows)
         return field;
-    const float extent0 = placements[0].bloomRadius * 1.6f;
+    const float extent0 = Nature_FlowerExtent(&placements[0]);
     Vector3 boundsMin = {
         placements[0].position.x - extent0,
         placements[0].position.y,
@@ -896,7 +914,7 @@ MapFlowerField MapProp_CreateFlowerField(const MapFlowerPlacement *placements, i
     for (int i = 1; i < count; i++)
     {
         const MapFlowerPlacement *flower = &placements[i];
-        const float extent = flower->bloomRadius * 1.6f;
+        const float extent = Nature_FlowerExtent(flower);
         boundsMin.x = fminf(boundsMin.x, flower->position.x - extent);
         boundsMin.y = fminf(boundsMin.y, flower->position.y);
         boundsMin.z = fminf(boundsMin.z, flower->position.z - extent);
@@ -1646,7 +1664,7 @@ void MapProp_DrawFlowerFieldBatch(MapFlowerField *fields, int fieldCount, Vector
     if (anyParametric && s_flowerTemplatesReady)
     {
         Shader shader = FlowerParametric_GetShader(false);
-        if (shader.id != 0 && shader.id != rlGetShaderIdDefault())
+        if (shader.id != 0 && shader.locs && shader.id != rlGetShaderIdDefault())
         {
             Nature_BeginWindReceiverShader(shader);
             Nature_UpdateShader(shader, time, windDirection, windStrength,
@@ -1705,11 +1723,12 @@ void MapProp_DrawFlowerFieldBatch(MapFlowerField *fields, int fieldCount, Vector
                     if (instances <= 0)
                         continue;
 
-                    // Coalesce contiguous stride-1 slices sharing the same instance atlas
+                    // Also merge decimated slices only when the next start
+                    // preserves the exact sampling phase (odd lengths may not).
                     if (runInstances > 0 &&
-                        stride == 1 && runStride == 1 &&
-                        field->instanceTexture.id == runTexId &&
-                        field->instanceOffset == runBaseOffset + runInstances)
+                        stride == runStride && field->instanceTexture.id == runTexId &&
+                        (int64_t)field->instanceOffset == (int64_t)runBaseOffset + (int64_t)runInstances * stride &&
+                        instances <= INT_MAX - runInstances)
                     {
                         runInstances += instances;
                         continue;
@@ -1820,8 +1839,7 @@ void MapProp_DrawFlowerFieldBatch(MapFlowerField *fields, int fieldCount, Vector
                 }
                 const bool useFarModel = (flags[i] & NATURE_FLOWER_BATCH_FAR) != 0;
                 const Model *fm = useFarModel ? &field->farModel : &field->model;
-                for (int sub = 0; sub < fm->meshCount; sub++)
-                    DrawMesh(fm->meshes[sub], fm->materials[fm->meshMaterial[sub]], worldTransform);
+                Nature_DrawReceiverModel(fm, shader, worldTransform);
                 s_natureRenderStats.flowerDraws++;
                 if (useFarModel)
                     s_natureRenderStats.flowerFarDraws++;
@@ -1917,7 +1935,7 @@ void MapProp_DrawFlowerFieldShadowCasterBatch(MapFlowerField *fields, int fieldC
             if (!paramBound)
             {
                 paramShd = FlowerParametric_GetShader(true);
-                if (paramShd.id == 0 || paramShd.id == rlGetShaderIdDefault())
+                if (!paramShd.locs || paramShd.id == 0 || paramShd.id == rlGetShaderIdDefault())
                     break;
                 Nature_BeginWindReceiverShader(paramShd);
                 Nature_UpdateShadowShader(paramShd, time, windDirection, windStrength,

@@ -77,6 +77,7 @@ static Texture2D s_gbFlags = {0};
 static bool s_gbufferAllocFailed = false;
 static bool s_velocityAllocFailed = false;
 static bool s_inPrePass = false;
+static bool s_inVelocityPass = false;
 static bool s_prePassPopulated = false;
 static uint64_t s_prePassFrame = 0;
 static bool s_velocityPopulated = false;
@@ -92,10 +93,23 @@ static Matrix s_prevViewProjNoJitter;
 static bool s_hasCameraMatrices = false;
 static bool s_hasPrevCameraMatrices = false;
 
+// The scene FBO owns depth. GL's rlUnloadFramebuffer may delete an attached
+// depth object, so detach borrowed depth on MRT teardown and rollback.
+static void SceneTargets_UnloadMrt(unsigned int fbo)
+{
+  if (!fbo) return;
+#if !defined(GRAPHICS_API_VULKAN)
+  rlEnableFramebuffer(fbo);
+  rlFramebufferAttach(fbo, 0, RL_ATTACHMENT_DEPTH, RL_ATTACHMENT_TEXTURE2D, 0);
+  rlDisableFramebuffer();
+#endif
+  rlUnloadFramebuffer(fbo);
+}
+
 static void SceneTargets_DestroyGBuffer(void)
 {
-  if (s_velocityFbo) rlUnloadFramebuffer(s_velocityFbo);
-  if (s_gbufferFbo) rlUnloadFramebuffer(s_gbufferFbo);
+  SceneTargets_UnloadMrt(s_velocityFbo);
+  SceneTargets_UnloadMrt(s_gbufferFbo);
   if (s_gbNormalRM.id) rlUnloadTexture(s_gbNormalRM.id);
   if (s_gbVelocity.id) rlUnloadTexture(s_gbVelocity.id);
   if (s_gbFlags.id) rlUnloadTexture(s_gbFlags.id);
@@ -238,7 +252,7 @@ static void ConfigureTarget(RenderTexture2D t, int filter)
 
 RenderTexture2D SceneTargets_CreatePostColorTarget(int width, int height, bool preferHDR)
 {
-  if (s_inScenePass || s_worldRefraction || !s_initialized) return (RenderTexture2D){0};
+  if (s_inScenePass || s_inPrePass || s_worldRefraction || !s_initialized) return (RenderTexture2D){0};
   RenderTexture2D t = {0};
   if (preferHDR && s_hdrActive)
     t = LoadColorOnlyTarget(width,height,RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16);
@@ -374,6 +388,8 @@ static void SceneTargets_DestroySizedTargets(void)
   s_exposureAccumDt = 0.0f;
   s_depthAllocationFailed = s_snapshotAllocationFailed = s_depthResizeFailed = false;
   s_sceneCameraValid = s_snapshotCameraValid = false;
+  s_sceneCamera = s_snapshotCamera = (SceneDepthCamera){0};
+  s_hasCameraMatrices = s_hasPrevCameraMatrices = false;
 }
 
 /* Transactional mandatory scene allocation: retain old scene on resize failure.
@@ -382,9 +398,11 @@ static bool SceneTargets_CreateSizedTargets(int width, int height)
 {
   rlDrawRenderBatchActive();
   const bool forceLdr = getenv("WUXING_NO_HDR") != NULL;
+#if defined(GRAPHICS_API_VULKAN)
   const char *probePrefix = getenv("WUXING_VFX_PROBE_PREFIX");
   const bool forceRgba16f = getenv("WUXING_FORCE_RGBA16F") != NULL ||
                             (probePrefix != NULL && probePrefix[0] != '\0');
+#endif
   int formats[3];
   int fmtCount = 0;
   if (!forceLdr) {
@@ -469,7 +487,7 @@ static void SceneTargets_EnsureExposure(void)
 
 void SceneTargets_Init(int width, int height)
 {
-  if (width < 8 || height < 8 || s_inScenePass || s_worldRefraction) return;
+  if (width < 8 || height < 8 || s_inScenePass || s_inPrePass || s_worldRefraction) return;
   if (s_initialized) SceneTargets_Unload();
   s_initialized = true;
   s_softReprojectionEnabled = getenv("WUXING_NO_SOFT_DEPTH_REPROJECT") == NULL;
@@ -513,7 +531,7 @@ void SceneTargets_Init(int width, int height)
 
 void SceneTargets_Resize(int width, int height)
 {
-  if (!s_initialized || s_inScenePass || s_worldRefraction || width < 8 || height < 8) return;
+  if (!s_initialized || s_inScenePass || s_inPrePass || s_worldRefraction || width < 8 || height < 8) return;
   if (width == s_targetWidth && height == s_targetHeight && TargetValid(renderTex)) return;
   if (SceneTargets_CreateSizedTargets(width, height)) SceneTargets_EnsureExposure();
 }
@@ -523,8 +541,12 @@ int SceneTargets_GetHeight(void) { return s_targetHeight; }
 
 void SceneTargets_SetClipPlanes(float nearPlane, float farPlane)
 {
-  if (!isfinite(nearPlane) || nearPlane < 1.0f) nearPlane = 1.0f;
-  if (!isfinite(farPlane) || farPlane <= nearPlane + 10.0f) farPlane = SOFT_PARTICLE_SCENE_FAR;
+  // Keep valid sub-metre near planes in sync with the scene projection.
+  if (!isfinite(nearPlane) || nearPlane <= 0.0f) nearPlane = SOFT_PARTICLE_SCENE_NEAR;
+  if (!isfinite(farPlane) || farPlane <= nearPlane) {
+    farPlane = SOFT_PARTICLE_SCENE_FAR;
+    if (nearPlane >= farPlane) nearPlane = SOFT_PARTICLE_SCENE_NEAR;
+  }
   if (fabsf(s_clipNear - nearPlane) < 1e-4f && fabsf(s_clipFar - farPlane) < 1e-2f) return;
   s_clipNear = nearPlane;
   s_clipFar = farPlane;
@@ -547,7 +569,7 @@ int SceneTargets_GetColorFormat(void)
 
 void SceneTargets_Unload(void)
 {
-  if (!s_initialized || s_inScenePass || s_worldRefraction) return;
+  if (!s_initialized || s_inScenePass || s_inPrePass || s_worldRefraction) return;
   SceneTargets_DestroySizedTargets();
   for (int i = 0; i < 2; i++) DestroyTarget(&s_exposure[i]);
   if (s_farDepth.id) rlUnloadTexture(s_farDepth.id);
@@ -585,7 +607,7 @@ void SceneTargets_Unload(void)
 
 void SceneTargets_Begin(void)
 {
-  if (!TargetValid(renderTex) || s_inScenePass || s_worldRefraction) return;
+  if (!TargetValid(renderTex) || s_inScenePass || s_inPrePass || s_worldRefraction) return;
   BeginTextureMode(renderTex);
   s_inScenePass = true;
   s_sceneFinished = false;
@@ -639,7 +661,7 @@ void SceneTargets_EndVFXLayer(void)
 
 void SceneTargets_BeginWorldRefraction(void)
 {
-  if (!TargetValid(renderTex) || s_inScenePass || s_worldRefraction) return;
+  if (!TargetValid(renderTex) || s_inScenePass || s_inPrePass || s_worldRefraction) return;
   s_worldRefraction = true;
   rlDrawRenderBatchActive();
   rlEnableFramebuffer(renderTex.id);
@@ -662,12 +684,11 @@ static bool SceneTargets_EnsureGBuffer(bool velocityOnly)
   bool *allocationFailed = velocityOnly ? &s_velocityAllocFailed : &s_gbufferAllocFailed;
   if (s_gbVelocity.id && (s_gbVelocity.width != s_targetWidth || s_gbVelocity.height != s_targetHeight))
     SceneTargets_DestroyGBuffer();
+  if (GfxQuality_Get() < GFX_HIGH && !GfxSettings_NeedsGBuffer())
+    return false;
   if (*target) return true;
   if (*allocationFailed || s_sceneSamples > 1 || !TargetValid(renderTex) || !renderTex.depth.id)
     return false;
-  if (GfxQuality_Get() < GFX_HIGH && !GfxSettings_NeedsGBuffer())
-    return false;
-
   int w = s_targetWidth, h = s_targetHeight;
   int normFmt = s_hdrActive ? RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16 : RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
 #if defined(GRAPHICS_API_VULKAN)
@@ -720,7 +741,7 @@ static bool SceneTargets_EnsureGBuffer(bool velocityOnly)
   return true;
 
 failed:
-  rlUnloadFramebuffer(fbo);
+  SceneTargets_UnloadMrt(fbo);
   if (tNorm) rlUnloadTexture(tNorm);
   if (allocateMotion && tVel) rlUnloadTexture(tVel);
   if (allocateMotion && tFlag) rlUnloadTexture(tFlag);
@@ -765,9 +786,9 @@ bool SceneTargets_PrePassPopulatedThisFrame(void)
 bool SceneTargets_BeginPrePass(Camera3D camera)
 {
   (void)camera;
+  if (s_inScenePass || s_inPrePass || s_worldRefraction) return false;
   s_prePassPopulated = false;
   s_velocityPopulated = false;
-  if (s_inScenePass || s_inPrePass || s_worldRefraction) return false;
   if (!SceneTargets_EnsureGBuffer(false)) return false;
   SceneTargets_EnsurePrePassShaders();
 
@@ -786,7 +807,7 @@ bool SceneTargets_BeginPrePass(Camera3D camera)
 
 void SceneTargets_EndPrePass(void)
 {
-  if (!s_inPrePass) return;
+  if (!s_inPrePass || s_inVelocityPass) return;
   rlDrawRenderBatchActive();
   rlEnableColorBlend();
   rlDisableFramebuffer();
@@ -799,7 +820,6 @@ void SceneTargets_EndPrePass(void)
 
 bool SceneTargets_BeginVelocityPass(void)
 {
-  s_velocityPopulated = false;
   if (s_inScenePass || s_inPrePass || s_worldRefraction || !s_sceneFinished) return false;
   if (!SceneTargets_EnsureGBuffer(true)) return false;
 #if !defined(GRAPHICS_API_VULKAN)
@@ -811,6 +831,7 @@ bool SceneTargets_BeginVelocityPass(void)
   if (!ShaderValid(s_velClearShader)) return false;
 #endif
 
+  s_velocityPopulated = false;
   rlDrawRenderBatchActive();
   rlEnableFramebuffer(s_velocityFbo);
   rlActiveDrawBuffers(2);
@@ -841,19 +862,19 @@ bool SceneTargets_BeginVelocityPass(void)
 #endif
 
   rlEnableDepthTest();
-  s_inPrePass = true;
+  s_inPrePass = s_inVelocityPass = true;
   return true;
 }
 
 void SceneTargets_EndVelocityPass(void)
 {
-  if (!s_inPrePass) return;
+  if (!s_inVelocityPass) return;
   rlDrawRenderBatchActive();
   rlEnableDepthMask();
   rlEnableColorBlend();
   rlDisableFramebuffer();
   rlViewport(0, 0, GetRenderWidth(), GetRenderHeight());
-  s_inPrePass = false;
+  s_inPrePass = s_inVelocityPass = false;
   s_velocityPopulated = true;
 }
 
@@ -938,7 +959,6 @@ VFXRenderScope VFXRender_BeginDraw(VFXRenderPass pass,
   if (!TargetValid(renderTex)) return (VFXRenderScope){0};
   VFXRenderScope scope = {true, depthWrite, pass, surface};
   VFXRender_BeginPass(pass);
-  rlDrawRenderBatchActive();
   if (depthWrite)
     rlEnableDepthMask();
   else
@@ -948,7 +968,6 @@ VFXRenderScope VFXRender_BeginDraw(VFXRenderPass pass,
                      : (surface == VFX_SURFACE_PREMULTIPLIED
                             ? BLEND_ALPHA_PREMULTIPLY
                             : BLEND_ALPHA));
-  rlDrawRenderBatchActive();
   return scope;
 }
 
@@ -974,7 +993,6 @@ void VFXRender_EndDraw(VFXRenderScope *scope)
   rlDrawRenderBatchActive();
   EndBlendMode();
   rlEnableDepthMask();
-  rlDrawRenderBatchActive();
   VFXRender_EndPass();
   scope->active = false;
 }
@@ -1018,7 +1036,7 @@ static RenderTexture2D LoadSceneSnapshotTarget(int width, int height, int format
 
 void SceneTargets_SnapshotScene(void)
 {
-  if (!s_sceneSnapshotRequested || s_inScenePass || s_worldRefraction || !s_sceneFinished)
+  if (!s_sceneSnapshotRequested || s_inScenePass || s_inPrePass || s_worldRefraction || !s_sceneFinished)
     return;
   s_sceneSnapshotRequested = false;
   if (renderTex.id == 0 || renderTex.texture.id == 0)
@@ -1073,7 +1091,7 @@ bool SceneTargets_NeedsMidFrameBackgroundLuma(void)
 
 void SceneTargets_CaptureBackgroundLuma(void)
 {
-  if (!TargetValid(renderTex) || s_worldRefraction || (!s_inScenePass && !s_sceneFinished) ||
+  if (!TargetValid(renderTex) || s_inPrePass || s_worldRefraction || (!s_inScenePass && !s_sceneFinished) ||
       !SceneTargets_NeedsBackgroundLuma()) return;
   const int lw = s_bgLuma.texture.width, lh = s_bgLuma.texture.height;
   const int sw = renderTex.texture.width, sh = renderTex.texture.height;
@@ -1153,7 +1171,7 @@ void SceneTargets_UpdateExposure(float dt, float targetGrey, float minExposure,
                                  float speedDown, float speedUp)
 {
   if (!s_exposureReady || !ShaderValid(s_exposureShader) || !s_bgLumaValid ||
-      !s_sceneFinished || s_inScenePass || s_worldRefraction) return;
+      !s_sceneFinished || s_inScenePass || s_inPrePass || s_worldRefraction) return;
   if (s_exposureUpdated && s_exposureSerial == s_frameSerial) return;
   if (s_frameSerial - s_lumaSerial > 1u) return;
   if (!isfinite(dt) || dt < 0.0f || (dt == 0.0f && !s_primeExposure) ||
@@ -1165,6 +1183,8 @@ void SceneTargets_UpdateExposure(float dt, float targetGrey, float minExposure,
 
   const bool probeActive = RenderTargetProbe_MatchesFrame(s_probeFrame == 0 ? INT_MAX : s_probeFrame - 1);
   if (s_exposureUpdated && !probeActive && s_lumaSerial != s_frameSerial) {
+    // Account for a skipped meter frame once, even if two consumers request it.
+    s_exposureSerial = s_frameSerial;
     s_exposureAccumDt = fminf(s_exposureAccumDt + dt, 0.25f);
     return;
   }
@@ -1220,7 +1240,7 @@ Texture2D SceneTargets_GetExposureTexture(void)
 
 void SceneTargets_SnapshotDepth(void)
 {
-  if (!s_depthRequested || !s_sceneFinished || s_inScenePass || s_worldRefraction) return;
+  if (!s_depthRequested || !s_sceneFinished || s_inScenePass || s_inPrePass || s_worldRefraction) return;
   if (s_depthValid && s_depthSerial == s_frameSerial) return;
   s_depthRequested = false;
   bool nativeDepth = s_fullResolutionDepth || s_nativeDepthRequested;
@@ -1299,7 +1319,9 @@ void SceneTargets_SnapshotDepth(void)
   SceneTargets_EndAuxTarget();
 
   if (s_depthValid && dstIdx != s_depthCur && TargetValid(prevDepthTex[s_depthCur]) &&
-      s_frameSerial - s_depthSerial == 1u) {
+      s_frameSerial - s_depthSerial == 1u &&
+      prevDepthTex[dstIdx].texture.width == prevDepthTex[s_depthCur].texture.width &&
+      prevDepthTex[dstIdx].texture.height == prevDepthTex[s_depthCur].texture.height) {
     s_prevDepthValid = true;
     s_prevDepthSerial = s_depthSerial;
     s_prevSnapshotCameraValid = s_snapshotCameraValid;
@@ -1369,6 +1391,10 @@ bool SceneTargets_SetDepthCamera(const SceneDepthCamera *value)
   if (!isfinite(c->position.x)||!isfinite(c->position.y)||!isfinite(c->position.z)||
       !isfinite(c->target.x)||!isfinite(c->target.y)||!isfinite(c->target.z)||
       !isfinite(c->up.x)||!isfinite(c->up.y)||!isfinite(c->up.z)||!isfinite(c->fovy)||c->fovy<=0) return false;
+  if (c->projection == CAMERA_PERSPECTIVE && c->fovy >= 180.0f) return false;
+  Vector3 forward = Vector3Subtract(c->target, c->position);
+  float basis = Vector3LengthSqr(Vector3CrossProduct(forward, c->up));
+  if (!isfinite(basis) || basis <= 1e-12f) return false;
   // Use consecutive scene cameras even when no depth consumer requested a snapshot.
   if (s_hdrMetering && s_sceneCamera.camera.fovy > 0.0f &&
       SceneTargets_CameraCut(value, &s_sceneCamera))
@@ -1411,14 +1437,14 @@ bool SceneTargets_GetCurrentDepthCamera(SceneDepthCamera *out)
 
 bool SceneTargets_CanRunPostPass(void)
 {
-  return TargetValid(renderTex) && s_sceneFinished && !s_inScenePass && !s_worldRefraction;
+  return TargetValid(renderTex) && s_sceneFinished && !s_inScenePass && !s_inPrePass && !s_worldRefraction;
 }
 
 void SceneTargets_InvalidateDepthHistory(void)
 {
   s_depthValid = false;
   s_prevDepthValid = false;
-  s_prevSnapshotCameraValid = false;
+  s_snapshotCameraValid = s_prevSnapshotCameraValid = false;
   s_depthRequested = true;
   s_softReprojectionMode = 0;
 }
@@ -1426,6 +1452,9 @@ void SceneTargets_InvalidateDepthHistory(void)
 void SceneTargets_InvalidateViewHistory(void)
 {
   SceneTargets_InvalidateDepthHistory();
+  s_hasCameraMatrices = s_hasPrevCameraMatrices = false;
+  s_prePassPopulated = s_velocityPopulated = false;
+  s_sceneSnapshotValid = false;
   if (s_hdrMetering) {
     SceneTargets_PrimeExposure();
     return;
@@ -1481,7 +1510,7 @@ Texture2D SceneTargets_GetSceneTexture(void) { return renderTex.texture; }
 unsigned int SceneTargets_GetFramebufferId(void) { return renderTex.id; }
 bool SceneTargets_PrepareRawDepth(void)
 {
-  if (!s_depthTextureActive || !s_sceneFinished || s_inScenePass || s_worldRefraction)
+  if (!s_depthTextureActive || !s_sceneFinished || s_inScenePass || s_inPrePass || s_worldRefraction)
     return false;
 #if defined(GRAPHICS_API_VULKAN)
   if (s_depthSampleOnDemand)

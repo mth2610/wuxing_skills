@@ -1190,8 +1190,11 @@ MapFloraSystem MapProp_CreateFloraSystem(
 
                     // Meso-cluster (~2.4m cell) correlated palette + subtle per-stem variation
                     // so stems within a tussock harmonize while neighboring stands vary naturally.
-                    const int cx = (int)floorf(mp->position.x * 0.42f);
-                    const int cz = (int)floorf(mp->position.z * 0.42f);
+                    const float fx = floorf(mp->position.x * 0.42f);
+                    const float fz = floorf(mp->position.z * 0.42f);
+                    if (!(fx >= INT_MIN && (double)fx <= INT_MAX &&
+                          fz >= INT_MIN && (double)fz <= INT_MAX && isfinite(mp->position.y))) continue;
+                    const int cx = (int)fx, cz = (int)fz;
                     const float mesoVal = Nature_Hash01((unsigned int)((cx * 73856093u) ^ (cz * 19349663u) ^ 0x91E10DA5u));
                     const float microJitter = (Nature_Random01(&cRng) - 0.5f) * 0.22f;
                     const float palPos = fminf(0.999f, fmaxf(0.0f, mesoVal + microJitter));
@@ -1289,7 +1292,7 @@ MapFloraSystem MapProp_CreateFloraSystem(
                     for (int k = 0; k < count; k++)
                     {
                         const MapFlowerPlacement *fl = &flowerPlacements[placementOffset + k];
-                        float ext = fl->bloomRadius * 1.6f;
+                        const float ext = Nature_FlowerExtent(fl);
                         boundsMin.x = fminf(boundsMin.x, fl->position.x - ext);
                         boundsMin.y = fminf(boundsMin.y, fl->position.y);
                         boundsMin.z = fminf(boundsMin.z, fl->position.z - ext);
@@ -1644,11 +1647,13 @@ int MapProp_GenerateRoadsideGrass(const MapRoadsideGrassConfig *cfg,
     const uint32_t baseSeed = cfg->seed ? cfg->seed : 5701u;
 
     int count = 0;
-    for (int i = 0; i < cfg->pathCount; ++i) {
+    for (int i = 0; i < cfg->pathCount && count < capacity; ++i) {
         const MapSurfacePathSegment *path = &cfg->paths[i];
         const Vector2 d = Vector2Subtract(path->b, path->a);
         const Vector2 normal = Vector2Normalize((Vector2){d.y, -d.x});
-        const int steps = (int)ceilf(Vector2Distance(path->a, path->b) / stepMeters);
+        const float stepCount = ceilf(Vector2Distance(path->a, path->b) / stepMeters);
+        if (!(stepCount > 0.0f && (double)stepCount <= INT_MAX)) continue;
+        const int steps = (int)stepCount;
         for (int j = 0; j < steps && count < capacity; ++j) {
             for (int lane = 0; lane < lanes && count < capacity; ++lane) {
                 const uint32_t seed = baseSeed + (uint32_t)i * 25411u + (uint32_t)j * 101u + (uint32_t)lane * 13u;
@@ -1664,7 +1669,8 @@ int MapProp_GenerateRoadsideGrass(const MapRoadsideGrassConfig *cfg,
                 if (MapFlora_RoadsideUnitHash(seed) > patch) continue;
                 Vector3 ground = {0}, slope = {0, 1, 0};
                 if (!cfg->sampleSurface(at.x, at.y, &ground, &slope, cfg->ctx)) continue;
-                if (slope.y < minSlopeY) continue;
+                if (!(slope.y >= minSlopeY) || !isfinite(ground.x) ||
+                    !isfinite(ground.y) || !isfinite(ground.z)) continue;
                 if (cfg->isWater && cfg->isWater(at.x, at.y, cfg->ctx)) continue;
 
                 const float height = Lerp(minH, maxH, MapFlora_RoadsideUnitHash(seed + 97u));

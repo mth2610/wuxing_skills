@@ -221,6 +221,13 @@ vec3 CompressGrade(vec3 color) {
 
 void main() {
     vec2 uv = fragTexCoord;
+    // Debug view: raw GTAO visibility buffer (mode 9) when GTAO is active
+    if (u_gfxDebugView == 9 && u_gtaoEnabled > 0.5) {
+        float aoDbg = clamp(SafeFloat(textureLod(u_gtaoTex, uv, 0.0).r, 1.0), 0.0, 1.0);
+        finalColor = vec4(vec3(aoDbg), 1.0);
+        return;
+    }
+
     vec2 screenCenter = uv - vec2(0.5);
     float screenDistSq = dot(screenCenter, screenCenter);
     float d0 = Noise(gl_FragCoord.xy);
@@ -268,7 +275,7 @@ void main() {
         // sharpening on every local peak/valley (thatch straw, grass blades, brick seams).
         float mn4 = min(min(pn, ps), min(pe, pw));
         float mx4 = max(max(pn, ps), max(pe, pw));
-        if (mx4 - mn4 > 0.004) {
+        if (mx4 - mn4 > 0.004 && pc > 0.03 && max(mx4, pc) < 0.86) {
             float hitMin = min(mn4, pc) / max(4.0 * mx4, 1e-4);
             float hitMax = (1.0 - max(mx4, pc)) / min(4.0 * mn4 - 4.0, -1e-4);
             float lobe = max(-hitMin, hitMax);
@@ -289,8 +296,7 @@ void main() {
         }
     }
     if (chromaOn) {
-        vec2 toCenter = uv - vec2(0.5);
-        vec2 offset = toCenter * (u_chromaticStrength * dot(toCenter, toCenter) * 0.05);
+        vec2 offset = screenCenter * (u_chromaticStrength * screenDistSq * 0.05);
         sceneCol.r = SceneSample(uv - offset).r;
         sceneCol.b = SceneSample(uv + offset).b;
     }
@@ -310,13 +316,6 @@ void main() {
         sceneCol = mix(sceneCol, acc / float(taps + 1), blurWeight * smoothstep(0.25, 1.0, smearPixels));
     }
     sceneCol = SafeHDR(sceneCol);
-
-    // Debug view: raw GTAO visibility buffer (mode 9) when GTAO is active
-    if (u_gfxDebugView == 9 && u_gtaoEnabled > 0.5) {
-        float aoDbg = clamp(SafeFloat(textureLod(u_gtaoTex, uv, 0.0).r, 1.0), 0.0, 1.0);
-        finalColor = vec4(vec3(aoDbg), 1.0);
-        return;
-    }
 
     // 1c. GTAO: ambient-biased multi-bounce occlusion. Keep grounded contact seams on walls,
     // fences, bamboo bases, and feet while moderating attenuation on peak sunlit surfaces.
@@ -365,10 +364,10 @@ void main() {
     if (toneOn || shoulderOn) {
         float scenePeak = Peak(sceneCol);
         exposedScene = sceneCol * (min(1.0, 64.0 / max(scenePeak, 1e-6)) * exposure);
-        exposedPeak = Peak(exposedScene);
+        if (shoulderOn) exposedPeak = Peak(exposedScene);
     }
     float emissiveProtect = 0.0;
-    if (gradeOn) {
+    if (gradeOn && (u_saturation > 1.0 || any(notEqual(u_highlightTint, vec3(1.0))))) {
         vec3 gradeInput = toneOn ? exposedScene : sceneCol;
         float peak = Peak(gradeInput);
         float low = min(gradeInput.r, min(gradeInput.g, gradeInput.b));

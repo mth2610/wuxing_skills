@@ -10,8 +10,7 @@
 // Module Types and Structures Definition
 //----------------------------------------------------------------------------------
 
-// Persistently-mapped buffer (one per frame-in-flight) backing ALL rlVertexBuffers of a render
-// batch: the public rlVertexBuffer pointers alias mapped slices, so vertex writes land in place
+// Persistently mapped arena or staging buffer. CPU render batches own independent arrays.
 typedef struct rlvkBatchBackingBuffer
 {
     VkBuffer buffer;       // Buffer handle
@@ -182,6 +181,8 @@ typedef struct rlvkBufferSlot
     void *mapped;          // Persistent host mapping
     u64 freedFrame;        // Frame counter at unload (pooled-reuse fence gate)
     u32 sizeBytes;         // Buffer size in bytes
+    u32 vaoOwner;          // 0 if never attached, UINT32_MAX when shared by multiple VAOs
+    u32 capacityBytes;     // Retain allocation size when a smaller VBO reuses this slot
     int usageHint;         // rlgl usage hint (static/dynamic/stream)
     bool isIndex;          // Created as an index buffer
     bool indirect;         // Created with VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT
@@ -195,6 +196,10 @@ typedef struct rlvkPushConstants
     f32 mvp[16];       // 0
     f32 colDiffuse[4]; // 64
 } rlvkPushConstants;   // 80
+_Static_assert(sizeof(rlvkPushConstants) == 80 && offsetof(rlvkPushConstants, colDiffuse) == 64,
+               "Push-constant layout must match rlvk_shaders.h");
+_Static_assert(sizeof(*((rlVertexBuffer *)0)->indices) == sizeof(u32),
+               "Include rlvk.h before rlgl.h to select 32-bit batch indices");
 
 // Pipeline key: every GL-changeable state a pipeline bakes; equal keys share one pipeline.
 // Viewport/scissor stay dynamic; constants that never vary are baked and not part of the key.
@@ -218,7 +223,7 @@ typedef struct rlvkPipelineKey
                                                          //          a different render-pass compatibility class than the swapchain's
                                                          //          colour-only resolve, so it must key its own pipelines
     unsigned char depthCompareOp;                        // [61]     rlvkDepthCompareOp (0=LEQUAL, 1=LESS, 2=EQUAL, 3=ALWAYS)
-    unsigned char _pad[2];                               // [62..63] keep memcmp-comparable: always zero
+    unsigned char colorWriteMask, _pad;                               // [62..63] RGBA mask and zero padding
 } rlvkPipelineKey;
 typedef char rlvkPipelineKeySizeCheck[(sizeof(rlvkPipelineKey) == 64) ? 1 : -1];
 
@@ -240,10 +245,14 @@ typedef struct rlvkPipelineEntry
 // Attachment order convention everywhere: colors [0..colorCount), then the MSAA resolve
 // target (when hasResolve), then depth last.
 //----------------------------------------------------------------------------------
-#define RLVK_MAX_RENDER_PASSES 96
+#ifndef RLVK_MAX_RENDER_PASSES
+#define RLVK_MAX_RENDER_PASSES 96 // initial capacity
+#endif
 #define RLVK_MAX_CACHED_FRAMEBUFFERS 192
 #define RLVK_MAX_SCOPE_ATTACHMENTS 11   // 8 colors + colour resolve + depth + depth resolve
-#define RLVK_DESC_SETS_PER_FRAME 4096   // pool-ring fallback: snapshot sets per frame slot
+#ifndef RLVK_DESC_SETS_PER_FRAME
+#define RLVK_DESC_SETS_PER_FRAME 4096
+#endif   // pool-ring fallback: snapshot sets per frame slot
 #define RLVK_COMPUTE_SETS_PER_FRAME 512 // compute dispatch snapshot sets per frame slot
 #define RLVK_SET0_CACHE_SIZE 256        // pool-ring fallback: distinct set-0 snapshots reused within one frame
 
@@ -321,7 +330,7 @@ typedef struct rlvkSet0CacheEntry
     VkBuffer uboBuf[2];
     VkDeviceSize uboOff[2];
     VkDeviceSize uboRange[2];
-    u32 ssboSlot[RLVK_SET0_SSBO_COUNT];
+    VkBuffer ssboBuffer[RLVK_SET0_SSBO_COUNT];
     VkDescriptorSet set;
 } rlvkSet0CacheEntry;
 
@@ -434,14 +443,19 @@ typedef struct rlvkData
     bool pendingClearColor;    // ClearBackground() recorded before lazy scope open (color)
     bool pendingClearDepth;    // ClearBackground() recorded before lazy scope open (depth)
     f32 pendingClearColorValue[4];
-    bool frameConsumed;        // rlReadScreenPixels already ended+presented this frame
-    bool acquireWaited;        // this frame's acquire semaphore was consumed by an earlier submit (mid-frame flush)
 
     // 8B-aligned smaller arrays
-    rlvkBatchBackingBuffer batchBacking[RLVK_FRAME_INDEX_COUNT];
+    rlvkBatchBackingBuffer quadIndices;
+    u32 quadVbo;
+    u64 pushEpoch;
+    rlvkPushConstants pushedConstants;
+    bool frameFailed;
+    bool havePresented;
+    VkPhysicalDeviceMemoryProperties memoryProperties;
+    VkPhysicalDeviceLimits limits;
+    u32 instanceApi;
     rlvkBatchBackingBuffer arena[RLVK_FRAME_INDEX_COUNT]; // per-frame bump arena for flush data
     VkDeviceSize arenaOffset[RLVK_FRAME_INDEX_COUNT];     // reset each frame in rlvkBeginFrame
-    VkDeviceSize arenaWanted[RLVK_FRAME_INDEX_COUNT];     // total bytes the frame demanded (grow arena when it exceeds capacity)
     VkCommandPool cmdPools[RLVK_FRAME_INDEX_COUNT];
     VkCommandBuffer cmdBuffers[RLVK_FRAME_INDEX_COUNT];
 
@@ -461,7 +475,6 @@ typedef struct rlvkData
     // Swapchain + per-frame present synchronization
     VkSwapchainKHR swapchain;
     VkImage swapchainImages[RLVK_MAX_SWAPCHAIN_IMAGES];
-    VkImageView swapchainViews[RLVK_MAX_SWAPCHAIN_IMAGES];
     VkSemaphore renderSemaphores[RLVK_MAX_SWAPCHAIN_IMAGES]; // signaled by submit, waited by present (per image)
     VkSemaphore acquireSemaphores[RLVK_FRAME_INDEX_COUNT];   // signaled by acquire (per frame-in-flight)
     VkFence frameFences[RLVK_FRAME_INDEX_COUNT];             // CPU wait before reusing a frame's resources
@@ -477,7 +490,16 @@ typedef struct rlvkData
     rlvkDeadResourceQueue deadResources[RLVK_FRAME_INDEX_COUNT];                     // deferred destruction, fence-gated
     rlvkPipelineEntry pipelines[RLVK_MAX_PIPELINES];                                 // cached pipelines by baked-state key
     u64 pipelineHashes[RLVK_MAX_PIPELINES];                                          // 64-bit hash pre-filter for fast cache lookup
-    rlvkRenderPassEntry renderPasses[RLVK_MAX_RENDER_PASSES];                        // cached render passes by scope-shape key
+    u32 pipelineHead[RLVK_MAX_PIPELINES], pipelineNext[RLVK_MAX_PIPELINES], pipelineVictim;
+    u32 setHead[RLVK_FRAME_INDEX_COUNT][RLVK_SET0_CACHE_SIZE];
+    u32 setNext[RLVK_FRAME_INDEX_COUNT][RLVK_SET0_CACHE_SIZE];
+    struct rlvkPoolPage {
+        VkDescriptorPool pool;
+        struct rlvkPoolPage *next;
+    } *extraPools[RLVK_FRAME_INDEX_COUNT], *currentPool[RLVK_FRAME_INDEX_COUNT];
+    u32 setsUsed[RLVK_FRAME_INDEX_COUNT];
+    rlvkRenderPassEntry *renderPasses;
+    size_t renderPassCapacity;
     rlvkFramebufferEntry framebuffers[RLVK_MAX_CACHED_FRAMEBUFFERS];                 // cached framebuffers by pass + view set
     VkPipelineCache pipelineCache;                                                   // driver pipeline cache, persisted to disk across runs
     VkPipeline boundPipeline;                                                        // currently bound pipeline (skip redundant binds)
@@ -538,6 +560,7 @@ typedef struct rlvkData
 
     // 8B scalar and pointer
     u64 frameCounter;
+    u32 computeBufferCount, computeImageCount;
     void *shadercCompiler; // shaderc_compiler_t (shaderc_shared.dll), NULL if unavailable
 
     // 4B-aligned tier - fbSlots (4B inner alignment)
@@ -660,15 +683,35 @@ static void rlvkResetComputeCache(void)
 // pipeline and viewport/scissor are still exactly right and the whole bind path is skipped
 static bool s_pipelineFastValid = false;
 
-// Debug trace flags, resolved once: getenv scans the environment block and is far too slow
-// for per-draw paths
+// All default-shader draws use the same layout and stage mask. A fresh
+// recording epoch requires a new push even if the CPU state is unchanged.
+static inline void rlvkPushDefaultConstants(VkCommandBuffer cmd, const rlvkPushConstants *pc)
+{
+    if (RLVK.pushEpoch == RLVK.State.cbEpoch &&
+        !memcmp(&RLVK.pushedConstants, pc, sizeof(*pc))) return;
+    vk.CmdPushConstants(cmd, RLVK.pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                        0, sizeof(*pc), pc);
+    RLVK.pushedConstants = *pc;
+    RLVK.pushEpoch = RLVK.State.cbEpoch;
+}
+
+static void rlvkStopFrame(const char *operation)
+{
+    (void)operation; // TRACELOG may be compiled out.
+    // A failed submit leaves the fence unsignaled and may have consumed a semaphore.
+    // Do not reuse this recording, its layout state, or its frame ring.
+    RLVK.frameFailed = true;
+    RLVK.frameActive = RLVK.scopeOpen = false;
+    TRACELOG(RL_LOG_ERROR, "RLVK: %s failed, reinitialize renderer", operation);
+}
+
 static int rlvkDebugFlag(const char *name, int *cache)
 {
     if (*cache < 0)
         *cache = (getenv(name) != NULL);
     return *cache;
 }
-static int s_dbgSamplers = -1, s_dbgFbo = -1, s_dbgFlush = -1, s_dbgVao = -1, s_dbgPipe = -1, s_dbgVtx = -1;
+static int s_dbgSamplers = -1, s_dbgFbo = -1, s_dbgFlush = -1, s_dbgVao = -1, s_dbgVtx = -1;
 static ill s_memLocalBytes, s_memHostBytes;
 static int s_memAllocCount, s_vboCreateCount, s_vboReuseCount, s_dbgMem = -1; // RLVK_MEM_REPORT accounting
 
@@ -709,8 +752,12 @@ static f64 rlvkProfileNow(void)
         mach_timebase_info(&tb);
     return (f64)mach_absolute_time() * (f64)tb.numer / (f64)tb.denom * 1e-6;
 #elif !defined(_WIN32)
-    struct timespec ts;
+    struct timespec ts = {0};
+#if defined(CLOCK_MONOTONIC)
     clock_gettime(CLOCK_MONOTONIC, &ts);
+#else
+    timespec_get(&ts, TIME_UTC);
+#endif
     return (f64)ts.tv_sec * 1000.0 + (f64)ts.tv_nsec * 1e-6;
 #else
     static long long freq = 0;

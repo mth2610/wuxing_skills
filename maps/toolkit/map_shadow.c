@@ -7,12 +7,15 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
+#include <math.h>
 
 #define MAP_SHADOW_CACHE_CAPACITY 16
 
 typedef struct MapShadowLocCache
 {
     unsigned int shaderId;
+    uintptr_t locsKey;
     int locShadowMap;
     int locStaticShadowMap;
     int locShadowEnabled;
@@ -29,24 +32,29 @@ typedef struct MapShadowLocCache
 
 static MapShadowLocCache s_shadowLocCache[MAP_SHADOW_CACHE_CAPACITY];
 static int s_shadowLocCacheCount = 0;
+static unsigned int s_shadowNextVictim = 0;
 
 static const MapShadowLocCache *MapShadowGetOrPopulateCache(Shader shader)
 {
-    if (shader.id == 0)
+    if (shader.id == 0 || !shader.locs || shader.id == rlGetShaderIdDefault())
         return NULL;
 
-    for (int i = 0; i < s_shadowLocCacheCount; i++)
+    int slot = -1;
+    for (int i = 0; i < s_shadowLocCacheCount; ++i)
     {
-        if (s_shadowLocCache[i].shaderId == shader.id)
+        if (s_shadowLocCache[i].shaderId != shader.id) continue;
+        if (s_shadowLocCache[i].locsKey == (uintptr_t)shader.locs)
             return &s_shadowLocCache[i];
+        slot = i; // Reused backend ID, new location table.
+        break;
     }
-
-    int slot = (s_shadowLocCacheCount < MAP_SHADOW_CACHE_CAPACITY)
-                   ? s_shadowLocCacheCount++
-                   : (int)(shader.id % MAP_SHADOW_CACHE_CAPACITY);
+    if (slot < 0)
+        slot = s_shadowLocCacheCount < MAP_SHADOW_CACHE_CAPACITY
+             ? s_shadowLocCacheCount++ : (int)(s_shadowNextVictim++ % MAP_SHADOW_CACHE_CAPACITY);
 
     MapShadowLocCache *entry = &s_shadowLocCache[slot];
     entry->shaderId = shader.id;
+    entry->locsKey = (uintptr_t)shader.locs;
     entry->locShadowMap = GetShaderLocation(shader, "shadowMap");
     entry->locStaticShadowMap = GetShaderLocation(shader, "staticShadowMap");
     entry->locShadowEnabled = GetShaderLocation(shader, "u_shadowEnabled");
@@ -99,30 +107,17 @@ void MapShadow_AttachMaterial(Material *material)
 
     Texture2D shadowMap = EnvShadow_GetShadowMap();
     Texture2D staticShadowMap = EnvShadow_GetStaticShadowMap();
-    if (shadowMap.id != 0 &&
-        material->maps[MATERIAL_MAP_OCCLUSION].texture.id == shadowMap.id &&
-        staticShadowMap.id != 0 &&
-        material->maps[MATERIAL_MAP_HEIGHT].texture.id == staticShadowMap.id)
+    // Refresh metadata even when an ID is reused for a resized render target.
+    // A missing target must also overwrite a previously valid borrowed ID.
+    if (!shadowMap.id || !staticShadowMap.id)
     {
-        return;
+        const Texture2D fallback = {rlGetTextureIdDefault(), 1, 1, 1,
+                                    PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+        if (!shadowMap.id) shadowMap = fallback;
+        if (!staticShadowMap.id) staticShadowMap = fallback;
     }
-
-    Texture2D fallbackTex = {
-        .id = rlGetTextureIdDefault(),
-        .width = 1,
-        .height = 1,
-        .mipmaps = 1,
-        .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
-
-    if (shadowMap.id != 0)
-        material->maps[MATERIAL_MAP_OCCLUSION].texture = shadowMap;
-    else if (material->maps[MATERIAL_MAP_OCCLUSION].texture.id == 0)
-        material->maps[MATERIAL_MAP_OCCLUSION].texture = fallbackTex;
-
-    if (staticShadowMap.id != 0)
-        material->maps[MATERIAL_MAP_HEIGHT].texture = staticShadowMap;
-    else if (material->maps[MATERIAL_MAP_HEIGHT].texture.id == 0)
-        material->maps[MATERIAL_MAP_HEIGHT].texture = fallbackTex;
+    material->maps[MATERIAL_MAP_OCCLUSION].texture = shadowMap;
+    material->maps[MATERIAL_MAP_HEIGHT].texture = staticShadowMap;
 }
 
 // Must run inside the shader's active scope (BeginShaderMode ... EndShaderMode), like every
@@ -178,7 +173,14 @@ void MapShadow_UpdateShader(Shader shader)
         SetShaderValue(shader, cache->locMeadowShadowFade, fadeVec, SHADER_UNIFORM_VEC4);
     }
 
-    if (!dynamicEnabled && !staticEnabled)
+    const bool needMetrics = cache->locShadowMetrics >= 0;
+    const bool needDynamicVP = dynamicEnabled && (needMetrics || cache->locLightVP >= 0);
+    const bool needStaticVP = staticEnabled && (needMetrics || cache->locStaticLightVP >= 0);
+    const float dynTexel = shadowMap.width > 0 ? 1.0f / (float)shadowMap.width : 1.0f / 1024.0f;
+    const float statTexel = staticMap.width > 0 ? 1.0f / (float)staticMap.width : 1.0f / 512.0f;
+    if (dynamicEnabled) MapShadowSetFloatLoc(shader, cache->locShadowTexel, dynTexel);
+    if (staticEnabled) MapShadowSetFloatLoc(shader, cache->locStaticShadowTexel, statTexel);
+    if (!needDynamicVP && !needStaticVP)
         return;
 
     // This project's custom MyBeginMode3D stores the view transform in rlgl's
@@ -190,28 +192,30 @@ void MapShadow_UpdateShader(Shader shader)
     const Matrix worldFromShaderSpace = MatrixInvert(rlGetMatrixTransform());
 
     float shadowMetrics[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    if (dynamicEnabled)
+    if (needDynamicVP)
     {
         const Matrix dynVP = MatrixMultiply(worldFromShaderSpace, EnvShadow_GetLightVP());
-        const float dynTexel = shadowMap.width > 0 ? 1.0f / (float)shadowMap.width : 1.0f / 1024.0f;
-        const float r0Sq = fmaxf(dynVP.m0 * dynVP.m0 + dynVP.m4 * dynVP.m4 + dynVP.m8 * dynVP.m8, 1e-12f);
-        const float r2Sq = fmaxf(dynVP.m2 * dynVP.m2 + dynVP.m6 * dynVP.m6 + dynVP.m10 * dynVP.m10, 1e-12f);
-        shadowMetrics[0] = dynTexel * 2.0f / sqrtf(r0Sq);
-        shadowMetrics[1] = 0.5f * sqrtf(r2Sq);
+        if (needMetrics)
+        {
+            const float r0Sq = fmaxf(dynVP.m0 * dynVP.m0 + dynVP.m4 * dynVP.m4 + dynVP.m8 * dynVP.m8, 1e-12f);
+            const float r2Sq = fmaxf(dynVP.m2 * dynVP.m2 + dynVP.m6 * dynVP.m6 + dynVP.m10 * dynVP.m10, 1e-12f);
+            shadowMetrics[0] = dynTexel * 2.0f / sqrtf(r0Sq);
+            shadowMetrics[1] = 0.5f * sqrtf(r2Sq);
+        }
         MapShadowSetMatrixLoc(shader, cache->locLightVP, dynVP);
-        MapShadowSetFloatLoc(shader, cache->locShadowTexel, dynTexel);
     }
 
-    if (staticEnabled)
+    if (needStaticVP)
     {
         const Matrix statVP = MatrixMultiply(worldFromShaderSpace, EnvShadow_GetStaticLightVP());
-        const float statTexel = staticMap.width > 0 ? 1.0f / (float)staticMap.width : 1.0f / 512.0f;
-        const float r0Sq = fmaxf(statVP.m0 * statVP.m0 + statVP.m4 * statVP.m4 + statVP.m8 * statVP.m8, 1e-12f);
-        const float r2Sq = fmaxf(statVP.m2 * statVP.m2 + statVP.m6 * statVP.m6 + statVP.m10 * statVP.m10, 1e-12f);
-        shadowMetrics[2] = statTexel * 2.0f / sqrtf(r0Sq);
-        shadowMetrics[3] = 0.5f * sqrtf(r2Sq);
+        if (needMetrics)
+        {
+            const float r0Sq = fmaxf(statVP.m0 * statVP.m0 + statVP.m4 * statVP.m4 + statVP.m8 * statVP.m8, 1e-12f);
+            const float r2Sq = fmaxf(statVP.m2 * statVP.m2 + statVP.m6 * statVP.m6 + statVP.m10 * statVP.m10, 1e-12f);
+            shadowMetrics[2] = statTexel * 2.0f / sqrtf(r0Sq);
+            shadowMetrics[3] = 0.5f * sqrtf(r2Sq);
+        }
         MapShadowSetMatrixLoc(shader, cache->locStaticLightVP, statVP);
-        MapShadowSetFloatLoc(shader, cache->locStaticShadowTexel, statTexel);
     }
     if (cache->locShadowMetrics >= 0)
         SetShaderValue(shader, cache->locShadowMetrics, shadowMetrics, SHADER_UNIFORM_VEC4);

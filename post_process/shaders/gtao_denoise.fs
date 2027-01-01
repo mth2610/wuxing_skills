@@ -43,7 +43,9 @@ void main()
     vec2 lo = 0.5 * u_texelSize, hi = 1.0 - lo;
     vec2 uv = clamp((floor(fragTexCoord / u_texelSize) + 0.5) * u_texelSize, lo, hi);
     float z = textureLod(u_depthTex, uv, 0.0).r;
-    if (!ValidDepth(z) || z >= 64.0) { finalColor = vec4(1.0, 0.5, 1.0, 1.0); return; }
+    // Match the horizon pass. Cutting at 64 m created a hard moving band.
+    float endDepth = u_contactRadius > 0.0 ? 96.0 : 76.0;
+    if (!ValidDepth(z) || z >= endDepth) { finalColor = vec4(1.0, 0.5, 1.0, 1.0); return; }
 
     vec4 centerTap = textureLod(texture0, uv, 0.0);
     float sumAO = SafeAO(centerTap.r) * 4.0;

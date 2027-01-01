@@ -22,18 +22,55 @@ static unsigned int s_traceComp = 0;
 static unsigned int s_resolveComp = 0;
 static unsigned int s_frameCounter = 0;
 static bool s_ready = false;
+static int s_fullWidth, s_fullHeight;
+static bool s_allocFailed;
 static bool s_activeThisFrame = false;
 static bool s_historyValid = false;
 static int  s_userOverride = -1; // -1 = tier default (>= HIGH), 0 = OFF, 1 = ON
 
 void SSR_SetEnabled(bool enabled) {
     int next = enabled ? 1 : 0;
-    if (s_userOverride != next) s_historyValid = false;
+    if (s_userOverride != next) {
+        s_activeThisFrame = s_historyValid = s_allocFailed = false;
+    }
     s_userOverride = next;
 }
 bool SSR_IsEnabled(void) {
     return (s_userOverride >= 0) ? (s_userOverride != 0) : (GfxQuality_Get() >= GFX_HIGH);
 }
+
+#if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
+static Camera3D s_lastRenderCamera;
+
+// Velocity is optional and may be zero on static world geometry. Attenuate
+// untracked history by actual camera motion since this pass last rendered,
+// including skipped frames. Leave still-camera convergence unchanged.
+static float HistoryMotion(Camera3D camera)
+{
+    Vector3 oldDir = Vector3Normalize(Vector3Subtract(s_lastRenderCamera.target, s_lastRenderCamera.position));
+    Vector3 newDir = Vector3Normalize(Vector3Subtract(camera.target, camera.position));
+    float turn = Vector3LengthSqr(Vector3Subtract(newDir, oldDir));
+    float roll = Vector3LengthSqr(Vector3Subtract(camera.up, s_lastRenderCamera.up));
+    float move = Vector3LengthSqr(Vector3Subtract(camera.position, s_lastRenderCamera.position));
+    float zoom = camera.fovy - s_lastRenderCamera.fovy;
+    float metric = (turn + roll) * 1600.0f + move * 6.25f + zoom * zoom * 0.25f;
+    return metric < 1.0f ? metric : 1.0f;
+}
+
+static int s_locDepth = -1;
+static int s_locHiz = -1;
+static int s_locGbuf = -1;
+static int s_locView = -1;
+static int s_locProj = -1;
+static int s_locInvP = -1;
+static int s_locOut = -1;
+static int s_locPI = -1;
+static int s_locColor = -1;
+static int s_locHit = -1;
+static int s_locHist = -1;
+static int s_locVel = -1;
+static int s_locOut2 = -1;
+static int s_locMeta = -1;
 
 static unsigned int SSR_LoadCompute(const char *path)
 {
@@ -44,6 +81,7 @@ static unsigned int SSR_LoadCompute(const char *path)
     if (!cs) return 0;
     return rlLoadShaderProgramCompute(cs);
 }
+#endif
 
 static void SSR_ReleaseTargets(void)
 {
@@ -51,7 +89,7 @@ static void SSR_ReleaseTargets(void)
     if (s_resolveTex[0].id) { rlUnloadTexture(s_resolveTex[0].id); s_resolveTex[0] = (Texture2D){0}; }
     if (s_resolveTex[1].id) { rlUnloadTexture(s_resolveTex[1].id); s_resolveTex[1] = (Texture2D){0}; }
     s_width = s_height = 0;
-    s_historyValid = false;
+    s_activeThisFrame = s_historyValid = false;
 }
 
 static bool SSR_AllocTargets(int fullW, int fullH)
@@ -112,12 +150,24 @@ void SSR_Init(int width, int height)
         SSR_Shutdown();
         return;
     }
-    if (!SSR_AllocTargets(width, height)) {
-        SSR_Shutdown();
-        return;
-    }
+    // Locations are program-specific and refreshed on every successful init.
+    s_locDepth = rlGetLocationUniform(s_traceComp, "u_linearDepthTex");
+    s_locHiz = rlGetLocationUniform(s_traceComp, "u_hizTex");
+    s_locGbuf = rlGetLocationUniform(s_traceComp, "u_gbufNormalTex");
+    s_locView = rlGetLocationUniform(s_traceComp, "u_view");
+    s_locProj = rlGetLocationUniform(s_traceComp, "u_proj");
+    s_locInvP = rlGetLocationUniform(s_traceComp, "u_invProj");
+    s_locOut = rlGetLocationUniform(s_traceComp, "u_outSize");
+    s_locPI = rlGetLocationUniform(s_traceComp, "u_paramsI");
+    s_locColor = rlGetLocationUniform(s_resolveComp, "u_sceneColorTex");
+    s_locHit = rlGetLocationUniform(s_resolveComp, "u_hitTex");
+    s_locHist = rlGetLocationUniform(s_resolveComp, "u_historyTex");
+    s_locVel = rlGetLocationUniform(s_resolveComp, "u_velocityTex");
+    s_locOut2 = rlGetLocationUniform(s_resolveComp, "u_outSize");
+    s_locMeta = rlGetLocationUniform(s_resolveComp, "u_resolveMeta");
+
     s_ready = true;
-    TraceLog(LOG_INFO, "SSR: Hi-Z stochastic reflections ready (%dx%d RGBA16F)", s_width, s_height);
+    SSR_Resize(width, height);
 #else
     (void)width; (void)height;
 #endif
@@ -125,23 +175,31 @@ void SSR_Init(int width, int height)
 
 void SSR_Resize(int width, int height)
 {
-    if (!s_ready) return;
+    if (!s_ready || width < 8 || height < 8) return;
+    if (width == s_fullWidth && height == s_fullHeight) return;
+    s_fullWidth = width;
+    s_fullHeight = height;
+    s_activeThisFrame = s_historyValid = s_allocFailed = false;
     int w = width / 2, h = height / 2;
     if (w < 8) w = 8;
     if (h < 8) h = 8;
-    if (w == s_width && h == s_height) return;
-    s_ready = SSR_AllocTargets(width, height);
+    if (!SSR_IsEnabled()) {
+        SSR_ReleaseTargets();
+        return;
+    }
+    if (w != s_width || h != s_height) s_allocFailed = !SSR_AllocTargets(width, height);
 }
 
-void SSR_InvalidateHistory(void) { s_historyValid = false; }
+void SSR_InvalidateHistory(void) { s_historyValid = s_activeThisFrame = false; }
 
 void SSR_Shutdown(void)
 {
     SSR_ReleaseTargets();
     if (s_traceComp)   { rlUnloadShaderProgram(s_traceComp);   s_traceComp = 0; }
     if (s_resolveComp) { rlUnloadShaderProgram(s_resolveComp); s_resolveComp = 0; }
-    s_ready = false;
-    s_activeThisFrame = false;
+    s_ready = s_allocFailed = false;
+    s_fullWidth = s_fullHeight = 0;
+    s_frameCounter = 0;
 }
 
 void SSR_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
@@ -150,8 +208,15 @@ void SSR_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
 {
     s_activeThisFrame = false;
 #if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
-    if (!s_ready || !SSR_IsEnabled() || !sceneColorTex.id || !linearDepthTex.id)
+    if (!s_ready || !SSR_IsEnabled() || !linearDepthTex.id || linearDepthTex.width < 1 ||
+        linearDepthTex.height < 1 || camera.projection != CAMERA_PERSPECTIVE ||
+        !(camera.fovy > 0.0f && camera.fovy < 180.0f) || !sceneColorTex.id) {
+        s_historyValid = false;
         return;
+    }
+    if (!s_width && !s_allocFailed && s_fullWidth && s_fullHeight)
+        s_allocFailed = !SSR_AllocTargets(s_fullWidth, s_fullHeight);
+    if (!s_width) return;
 
     Texture2D hizTex = HiZ_BuildFirstMinLevel(linearDepthTex);
     int hizLevel = 0;
@@ -166,7 +231,7 @@ void SSR_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
     }
 
     Matrix view = MatrixLookAt(camera.position, camera.target, camera.up);
-    double aspect = (s_height > 0) ? ((double)s_width / (double)s_height) : (16.0 / 9.0);
+    double aspect = (double)s_fullWidth / (double)s_fullHeight;
     Matrix proj = MatrixPerspective((double)camera.fovy * DEG2RAD, aspect,
                                     (double)SceneTargets_GetNearPlane(), (double)SceneTargets_GetFarPlane());
     Matrix invProj = MatrixInvert(proj);
@@ -178,22 +243,14 @@ void SSR_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
 
     // Pass 1: Hi-Z VNDF Stochastic Raymarch -> s_hitTex (xy = hitUV, z = hitDist, w = confidence)
     rlEnableShader(s_traceComp);
-    int locDepth = rlGetLocationUniform(s_traceComp, "u_linearDepthTex");
-    int locHiz   = rlGetLocationUniform(s_traceComp, "u_hizTex");
-    int locGbuf  = rlGetLocationUniform(s_traceComp, "u_gbufNormalTex");
-    int locView  = rlGetLocationUniform(s_traceComp, "u_view");
-    int locProj  = rlGetLocationUniform(s_traceComp, "u_proj");
-    int locInvP  = rlGetLocationUniform(s_traceComp, "u_invProj");
-    int locOut   = rlGetLocationUniform(s_traceComp, "u_outSize");
-    int locPI    = rlGetLocationUniform(s_traceComp, "u_paramsI");
-    if (locDepth >= 0) rlSetUniformSampler(locDepth, linearDepthTex.id);
-    if (locHiz   >= 0) rlSetUniformSampler(locHiz,   hizTex.id);
-    if (locGbuf  >= 0) rlSetUniformSampler(locGbuf,  hasGbuf ? gbufferNormalTex.id : linearDepthTex.id);
-    if (locView  >= 0) rlSetUniformMatrix(locView, view);
-    if (locProj  >= 0) rlSetUniformMatrix(locProj, proj);
-    if (locInvP  >= 0) rlSetUniformMatrix(locInvP, invProj);
-    if (locOut   >= 0) rlSetUniform(locOut, outSize, RL_SHADER_UNIFORM_IVEC2, 1);
-    if (locPI    >= 0) rlSetUniform(locPI,  paramsI, RL_SHADER_UNIFORM_IVEC4, 1);
+    if (s_locDepth >= 0) rlSetUniformSampler(s_locDepth, linearDepthTex.id);
+    if (s_locHiz   >= 0) rlSetUniformSampler(s_locHiz,   hizTex.id);
+    if (s_locGbuf  >= 0) rlSetUniformSampler(s_locGbuf,  hasGbuf ? gbufferNormalTex.id : linearDepthTex.id);
+    if (s_locView  >= 0) rlSetUniformMatrix(s_locView, view);
+    if (s_locProj  >= 0) rlSetUniformMatrix(s_locProj, proj);
+    if (s_locInvP  >= 0) rlSetUniformMatrix(s_locInvP, invProj);
+    if (s_locOut   >= 0) rlSetUniform(s_locOut, outSize, RL_SHADER_UNIFORM_IVEC2, 1);
+    if (s_locPI    >= 0) rlSetUniform(s_locPI,  paramsI, RL_SHADER_UNIFORM_IVEC4, 1);
     rlvkBindComputeStorageImage(0, s_hitTex.id, 0, false);
     rlComputeShaderDispatch((unsigned int)((s_width + 7) / 8),
                             (unsigned int)((s_height + 7) / 8), 1);
@@ -203,23 +260,18 @@ void SSR_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
     // Pass 2: Spatiotemporal BRDF Resolve -> s_resolveTex[writeIdx]
     int readIdx = s_histIdx;
     int writeIdx = 1 - s_histIdx;
-    int hasVel = (velocityTex.id != 0) ? 1 : 0;
+    int hasVel = (velocityTex.id != 0 && s_locVel >= 0) ? 1 : 0;
+    float cameraMotion = s_historyValid ? HistoryMotion(camera) : 0.0f;
     float blendFactor = s_historyValid ? 0.84f : 0.0f;
 
     rlEnableShader(s_resolveComp);
-    int locColor = rlGetLocationUniform(s_resolveComp, "u_sceneColorTex");
-    int locHit   = rlGetLocationUniform(s_resolveComp, "u_hitTex");
-    int locHist  = rlGetLocationUniform(s_resolveComp, "u_historyTex");
-    int locVel   = rlGetLocationUniform(s_resolveComp, "u_velocityTex");
-    int locOut2  = rlGetLocationUniform(s_resolveComp, "u_outSize");
-    int locMeta  = rlGetLocationUniform(s_resolveComp, "u_resolveMeta");
-    float meta[4] = { blendFactor, (float)hasVel, 0.0f, 0.0f };
-    if (locColor >= 0) rlSetUniformSampler(locColor, sceneColorTex.id);
-    if (locHit   >= 0) rlSetUniformSampler(locHit,   s_hitTex.id);
-    if (locHist  >= 0) rlSetUniformSampler(locHist,  s_resolveTex[readIdx].id);
-    if (locVel   >= 0) rlSetUniformSampler(locVel,   hasVel ? velocityTex.id : linearDepthTex.id);
-    if (locOut2  >= 0) rlSetUniform(locOut2, outSize, RL_SHADER_UNIFORM_IVEC2, 1);
-    if (locMeta  >= 0) rlSetUniform(locMeta, meta,    RL_SHADER_UNIFORM_VEC4, 1);
+    float meta[4] = { blendFactor, (float)hasVel, cameraMotion, 0.0f };
+    if (s_locColor >= 0) rlSetUniformSampler(s_locColor, sceneColorTex.id);
+    if (s_locHit   >= 0) rlSetUniformSampler(s_locHit,   s_hitTex.id);
+    if (s_locHist  >= 0) rlSetUniformSampler(s_locHist,  s_historyValid ? s_resolveTex[readIdx].id : sceneColorTex.id);
+    if (s_locVel   >= 0) rlSetUniformSampler(s_locVel,   hasVel ? velocityTex.id : linearDepthTex.id);
+    if (s_locOut2  >= 0) rlSetUniform(s_locOut2, outSize, RL_SHADER_UNIFORM_IVEC2, 1);
+    if (s_locMeta  >= 0) rlSetUniform(s_locMeta, meta,    RL_SHADER_UNIFORM_VEC4, 1);
     rlvkBindComputeStorageImage(0, s_resolveTex[writeIdx].id, 0, false);
     rlComputeShaderDispatch((unsigned int)((s_width + 7) / 8),
                             (unsigned int)((s_height + 7) / 8), 1);
@@ -227,6 +279,7 @@ void SSR_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
     rlvkMemoryBarrierImage(s_resolveTex[writeIdx].id, true);
 
     s_histIdx = writeIdx;
+    s_lastRenderCamera = camera;
     s_historyValid = true;
     s_frameCounter++;
     s_activeThisFrame = true;
@@ -236,6 +289,6 @@ void SSR_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
 }
 
 Texture2D SSR_GetTexture(void) { return s_resolveTex[s_histIdx]; }
-bool      SSR_IsActive(void)   { return s_ready && s_activeThisFrame; }
+bool      SSR_IsActive(void)   { return s_ready && s_activeThisFrame && SSR_IsEnabled(); }
 bool      SSR_HasValidHistory(void) { return s_ready && s_historyValid && SSR_IsEnabled(); }
 void      SSR_KeepActiveFromHistory(void) { s_activeThisFrame = s_ready && s_historyValid && SSR_IsEnabled(); }

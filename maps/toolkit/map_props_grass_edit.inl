@@ -51,6 +51,7 @@ bool MapProp_GetMeadowEditLimits(const MapMeadowStyle *style, int tier, MapGrass
 
 void MapProp_GetMeadowEditDefaults(const MapMeadowStyle *style, MapGrassEditSettings *out)
 {
+    if (!out) return;
     *out = (MapGrassEditSettings){.density = 1.0f};
     const unsigned int mask = MapProp_GetMeadowEditTierMask(style);
     if (mask == 0x2u)
@@ -125,7 +126,7 @@ static void Flora_DestroyGrassEdit(MapFloraGrassEdit *edit)
 static MapFloraGrassEdit *Flora_CreateGrassEdit(const MapMeadowPlacement *roots, int count,
                                                 MapMeadowStyle style)
 {
-    if (count <= 0 || (size_t)count > SIZE_MAX / sizeof(*roots) || !MapProp_GetMeadowEditTierMask(&style))
+    if (!roots || count <= 0 || (size_t)count > SIZE_MAX / sizeof(*roots) || !MapProp_GetMeadowEditTierMask(&style))
         return NULL;
     MapFloraGrassEdit *edit = RL_CALLOC(1, sizeof(*edit));
     if (!edit) return NULL;

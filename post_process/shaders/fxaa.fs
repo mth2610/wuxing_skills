@@ -155,7 +155,7 @@ void main()
     if (isHorz) finalUv.y += finalOffset * stepLen;
     else        finalUv.x += finalOffset * stepLen;
 
-    vec3 aa = textureLod(texture0, finalUv, 0.0).rgb;
+    vec3 aa = finalOffset > 0.0 ? textureLod(texture0, finalUv, 0.0).rgb : rgbM;
 
     // 6. Edge-protected perceptual FidelityFX RCAS: restores texture crispness where
     // FXAA did not blend a silhouette, without haloing or re-staircasing smoothed edges.

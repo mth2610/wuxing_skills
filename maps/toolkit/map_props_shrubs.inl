@@ -130,6 +130,8 @@ static void ShrubBuilder_PushTri(ShrubMeshBuilder *b,
 static inline int Shrub_FastQuantize(float v, float scale)
 {
     const float s = v * scale;
+    if (!(s > (float)INT_MIN)) return INT_MIN;
+    if (s >= (float)INT_MAX) return INT_MAX;
     return (int)(s >= 0.0f ? (s + 0.5f) : (s - 0.5f));
 }
 
@@ -1094,11 +1096,13 @@ static int s_shrubLocStaticLightVP = -1;
 
 static Shader Shrub_GetShader(void)
 {
+    static uintptr_t locsKey = 0;
     s_shrubShader = ResourceManager_LoadShader(
         "maps/toolkit/shaders/shrub_instanced.vs",
         "maps/toolkit/shaders/shrub_foliage.fs");
     if (s_shrubShader.id != 0 && s_shrubShader.id != rlGetShaderIdDefault() &&
-        s_shrubShaderId != s_shrubShader.id)
+        s_shrubShader.locs && (s_shrubShaderId != s_shrubShader.id ||
+        locsKey != (uintptr_t)s_shrubShader.locs))
     {
         s_shrubLocInstTex = GetShaderLocation(s_shrubShader, "u_shrubInstanceTex");
         s_shrubLocWorldOffset = GetShaderLocation(s_shrubShader, "u_worldOffset");
@@ -1108,6 +1112,7 @@ static Shader Shrub_GetShader(void)
         MapShadow_ConfigureShader(s_shrubShader);
         (void)Nature_GetCachedLocs(s_shrubShader);
         s_shrubShaderId = s_shrubShader.id;
+        locsKey = (uintptr_t)s_shrubShader.locs;
     }
     return s_shrubShader;
 }
@@ -1807,7 +1812,7 @@ MapShrubSystem MapProp_CreateShrubSystem(
     sys.lodDistance = 28.0f;
 
     Shader sh = Shrub_GetShader();
-    if (sh.id == 0 || sh.id == rlGetShaderIdDefault())
+    if (!sh.id || !sh.locs || sh.id == rlGetShaderIdDefault())
         return sys;
 
     ShrubInternalState *state = (ShrubInternalState *)MemAlloc((unsigned int)sizeof(ShrubInternalState));
@@ -1946,22 +1951,6 @@ MapShrubSystem MapProp_CreateShrubSystem(
     return sys;
 }
 
-// Instance atlas: 256 records/row (two RGBA32F texels per record).
-// CPU staging mirrors the uploaded texture. Only changed rows need uploading.
-static void Shrub_UploadDirtyRows(Texture2D tex, const float *pixels, int first, int last)
-{
-    if (first > last || tex.id == 0) return;
-    // Some custom backends may only support row-zero subimage uploads.
-#if defined(MAP_VEGETATION_UPLOAD_FROM_ZERO) && MAP_VEGETATION_UPLOAD_FROM_ZERO
-    const int y0 = 0;
-#else
-    const int y0 = first / 256;
-#endif
-    const int y1 = last / 256;
-    const Rectangle rec = {0.0f, (float)y0, 512.0f, (float)(y1 - y0 + 1)};
-    UpdateTextureRec(tex, rec, pixels + (size_t)y0 * 512u * 4u);
-}
-
 void MapProp_PrepareShrubSystem(MapShrubSystem *sys, Vector3 worldOffset)
 {
     if (!sys || !sys->ready || !sys->internalState)
@@ -2061,8 +2050,8 @@ void MapProp_PrepareShrubSystem(MapShrubSystem *sys, Vector3 worldOffset)
         }
         sys->visibleCounts[a][0] = vis0;
         sys->visibleCounts[a][1] = vis1;
-        Shrub_UploadDirtyRows(sys->instanceTextures[a][0], dst0, firstDirty[0], lastDirty[0]);
-        Shrub_UploadDirtyRows(sys->instanceTextures[a][1], dst1, firstDirty[1], lastDirty[1]);
+        Nature_UploadAtlasRange(sys->instanceTextures[a][0], dst0, 256, firstDirty[0], lastDirty[0]);
+        Nature_UploadAtlasRange(sys->instanceTextures[a][1], dst1, 256, firstDirty[1], lastDirty[1]);
 
     }
 
@@ -2107,7 +2096,7 @@ void MapProp_DrawShrubSystem(const MapShrubSystem *sys, Vector3 worldOffset,
         return;
 
     Shader sh = Shrub_GetShader();
-    if (sh.id == 0 || sh.id == rlGetShaderIdDefault())
+    if (!sh.id || !sh.locs || sh.id == rlGetShaderIdDefault())
         return;
 
     Nature_BeginWindReceiverShader(sh);
@@ -2205,14 +2194,16 @@ void MapProp_DrawShrubShadowCasters(const MapShrubSystem *sys, Vector3 worldOffs
 
     s_shrubShadowShader = ResourceManager_LoadShader("maps/toolkit/shaders/shrub_shadow_instanced.vs",
                                                      "maps/toolkit/shaders/nature_shadow.fs");
-    if (s_shrubShadowShader.id == 0 || s_shrubShadowShader.id == rlGetShaderIdDefault())
+    if (!s_shrubShadowShader.locs || s_shrubShadowShader.id == 0 || s_shrubShadowShader.id == rlGetShaderIdDefault())
         return;
-    if (s_shrubShadowShaderId != s_shrubShadowShader.id)
+    static uintptr_t shadowLocsKey = 0;
+    if (s_shrubShadowShaderId != s_shrubShadowShader.id || shadowLocsKey != (uintptr_t)s_shrubShadowShader.locs)
     {
         s_shrubShadowLocInstTex = GetShaderLocation(s_shrubShadowShader, "u_shrubInstanceTex");
         s_shrubShadowLocBaseOffset = GetShaderLocation(s_shrubShadowShader, "u_instanceBaseOffset");
         s_shrubShadowLocWorldOffset = GetShaderLocation(s_shrubShadowShader, "u_worldOffset");
         s_shrubShadowShaderId = s_shrubShadowShader.id;
+        shadowLocsKey = (uintptr_t)s_shrubShadowShader.locs;
     }
 
     Nature_BeginWindReceiverShader(s_shrubShadowShader);

@@ -133,10 +133,19 @@ static const float kNatureWindBendPerMps = 0.10f;
 static const float kNatureWindSampleHeight = 0.25f;
 static Texture2D s_natureInteractionTexture = {0};
 static Texture2D s_naturePrevInteractionTexture = {0};
-static Color s_naturePrevInteractionPixels[NATURE_INTERACTION_PIXEL_COUNT];
+// Only swap the two GPU targets when the combined field actually changes.
+// On a throttled/idle frame both velocity samplers reference the same image.
+static bool s_natureInteractionSwapped = false;
+static Vector2 s_lastInteractorXZ = {0};
+static bool s_hasLastInteractorXZ = false;
+
+static inline unsigned int Nature_PreviousInteractionId(void)
+{
+    return s_natureInteractionSwapped ? s_naturePrevInteractionTexture.id
+                                      : s_natureInteractionTexture.id;
+}
 static Vector2 s_naturePrevInteractionCenter = {0};
 static bool s_naturePrevInteractionReady = false;
-static bool s_naturePrevInteractionUploaded = false;
 static Color s_natureInteractionPixels[NATURE_INTERACTION_PIXEL_COUNT];
 static Color s_natureInteractionScratch[NATURE_INTERACTION_PIXEL_COUNT];
 // Float-backed normalized bend [0..1] prevents high-FPS uint8 truncation snap-back.
@@ -321,6 +330,7 @@ static inline bool Nature_ShadowCasterFilterActive(void)
 typedef struct
 {
     unsigned int shaderId;
+    uintptr_t locsKey;
     int worldFromShaderSpace;
     int worldOffset;
     int time;
@@ -386,6 +396,9 @@ typedef struct
     int lastWindCacheEnabled;
     float lastAlphaCutoff;
     float lastWindStrength;
+    float lastTime;
+    Vector3 lastViewPos;
+    Vector2 lastFallbackDirection;
     bool lastWorldWasIdentity;
     bool staticConstantsUploaded;
 } NatureShaderLocs;
@@ -407,18 +420,23 @@ static void Nature_InvalidateShaderStateCache(void)
 
 static NatureShaderLocs *Nature_GetCachedLocsMutable(Shader shader)
 {
+    static unsigned int victim = 0;
+    int slot = -1;
     for (int i = 0; i < s_natureShaderLocCacheCount; i++)
     {
-        if (s_natureShaderLocCache[i].shaderId == shader.id)
+        if (s_natureShaderLocCache[i].shaderId != shader.id) continue;
+        if (s_natureShaderLocCache[i].locsKey == (uintptr_t)shader.locs)
             return &s_natureShaderLocCache[i];
+        slot = i;
+        break;
     }
-    const int slot = (s_natureShaderLocCacheCount < NATURE_MAX_CACHED_SHADERS)
-                         ? s_natureShaderLocCacheCount++
-                         : (int)(shader.id % NATURE_MAX_CACHED_SHADERS);
-
+    if (slot < 0)
+        slot = s_natureShaderLocCacheCount < NATURE_MAX_CACHED_SHADERS
+             ? s_natureShaderLocCacheCount++ : (int)(victim++ % NATURE_MAX_CACHED_SHADERS);
     NatureShaderLocs *locs = &s_natureShaderLocCache[slot];
     memset(locs, 0, sizeof(*locs));
     locs->shaderId = shader.id;
+    locs->locsKey = (uintptr_t)shader.locs;
     locs->worldFromShaderSpace = GetShaderLocation(shader, "u_worldFromShaderSpace");
     locs->worldOffset = GetShaderLocation(shader, "u_worldOffset");
     locs->time = GetShaderLocation(shader, "u_time");
@@ -863,14 +881,11 @@ static void Nature_InitInteraction(void)
         SetTextureFilter(s_natureInteractionTexture, TEXTURE_FILTER_BILINEAR);
         SetTextureWrap(s_natureInteractionTexture, TEXTURE_WRAP_CLAMP);
     }
-    memcpy(s_naturePrevInteractionPixels, s_natureInteractionPixels, sizeof(s_natureInteractionPixels));
-    Image prevImg = {.data = s_naturePrevInteractionPixels,
-                     .width = NATURE_INTERACTION_RESOLUTION,
-                     .height = NATURE_INTERACTION_RESOLUTION, .mipmaps = 1,
-                     .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
-    s_naturePrevInteractionTexture = LoadTextureFromImage(prevImg);
+    if (!s_natureInteractionReady) return;
+    s_naturePrevInteractionTexture = LoadTextureFromImage(image);
     s_naturePrevInteractionReady = (s_naturePrevInteractionTexture.id != 0);
-    s_naturePrevInteractionUploaded = false;
+    s_natureInteractionSwapped = false;
+    s_hasLastInteractorXZ = false;
     s_naturePrevInteractionCenter = s_natureInteractionCenter;
     if (s_naturePrevInteractionReady)
     {
@@ -1031,7 +1046,8 @@ static void Nature_ScrollAndDecayInteraction(Vector2 newCenter, float dt)
 
     // A texture containing only wind still belongs to the previous origin.
     // Force a refresh even when there is no persistent trampling state.
-    if (s_natureLastUploadHadWind) s_natureInteractionScrolled = true;
+    if (s_natureLastUploadHadWind || s_natureInteractionDirty)
+        s_natureInteractionScrolled = true;
     if (abs(shiftX) >= N || abs(shiftY) >= N)
     {
         const bool hadActiveState = s_natureInteractionHasData || s_natureForceAwake;
@@ -1173,19 +1189,10 @@ void MapProp_BeginNatureInteraction(Vector3 focus, float dt)
     if (!s_natureInteractionReady)
         return;
 
-    // Snapshot previous frame's interaction field for TAA vegetation motion vectors
-    // before scrolling/decaying the live buffer.
-    if (s_naturePrevInteractionReady)
-    {
-        s_naturePrevInteractionCenter = s_natureInteractionCenter;
-        if (!s_naturePrevInteractionUploaded ||
-            memcmp(s_naturePrevInteractionPixels, s_natureInteractionPixels, sizeof(s_natureInteractionPixels)) != 0)
-        {
-            memcpy(s_naturePrevInteractionPixels, s_natureInteractionPixels, sizeof(s_natureInteractionPixels));
-            UpdateTexture(s_naturePrevInteractionTexture, s_naturePrevInteractionPixels);
-            s_naturePrevInteractionUploaded = true;
-        }
-    }
+    // Previous means last rendered (wind + trampling), not the CPU simulation
+    // which may be several steps ahead of the 20/30 Hz upload rate.
+    s_naturePrevInteractionCenter = s_natureInteractionCenter;
+    s_natureInteractionSwapped = false;
 
     const float cellSize = kNatureInteractionWorldSize / NATURE_INTERACTION_RESOLUTION;
     const float invCellSize = (float)NATURE_INTERACTION_RESOLUTION / kNatureInteractionWorldSize;
@@ -1236,8 +1243,6 @@ void MapProp_AddNatureInteractor(Vector3 position, float radius, float strength)
         return;
     s_natureInteractorAddedThisFrame = true;
 
-    static Vector2 s_lastInteractorXZ = {0};
-    static bool s_hasLastInteractorXZ = false;
     Vector2 velDir = {0.0f, 0.0f};
     float velWeight = 0.0f;
     if (s_hasLastInteractorXZ)
@@ -1811,6 +1816,13 @@ static void Nature_UploadInteractionPixels(const Color *pixels)
     // Retain all simulation steps. Only the texture write can be omitted.
     if (s_natureInteractionUploadValid && memcmp(uploaded, pixels, sizeof(uploaded)) == 0)
         return;
+    if (s_naturePrevInteractionReady && !s_natureInteractionSwapped)
+    {
+        const Texture2D old = s_natureInteractionTexture;
+        s_natureInteractionTexture = s_naturePrevInteractionTexture;
+        s_naturePrevInteractionTexture = old;
+        s_natureInteractionSwapped = true;
+    }
     UpdateTexture(s_natureInteractionTexture, pixels);
     memcpy(uploaded, pixels, sizeof(uploaded));
 }
@@ -1875,6 +1887,7 @@ void MapProp_EndNatureInteraction(void)
         s_natureInteractionDirty = false;
         s_natureInteractionUploadTimer = 0.0f;
     }
+    if (!s_natureInteractorAddedThisFrame) s_hasLastInteractorXZ = false;
     s_natureInteractionOpen = false;
 }
 
@@ -1897,7 +1910,8 @@ void MapProp_ClearNatureInteraction(void)
     s_natureInteractionTexture = (Texture2D){0};
     s_naturePrevInteractionTexture = (Texture2D){0};
     s_naturePrevInteractionReady = false;
-    s_naturePrevInteractionUploaded = false;
+    s_natureInteractionSwapped = false;
+    s_hasLastInteractorXZ = false;
     s_natureInteractionUploadValid = false;
     s_natureInteractionDirty = false;
     s_natureInteractionScrolled = false;
@@ -2221,8 +2235,8 @@ static Shader Nature_GetShader(bool cutout)
             "maps/toolkit/shaders/nature_lit.vs",
             cutout ? "maps/toolkit/shaders/nature_lit.fs"
                    : "maps/toolkit/shaders/nature_opaque.fs");
-        if (shader->id == 0)
-            return *shader;
+        if (!shader->id || !shader->locs || shader->id == rlGetShaderIdDefault())
+            return (Shader){0};
         shader->locs[SHADER_LOC_VERTEX_POSITION] = GetShaderLocationAttrib(*shader, "vertexPosition");
         shader->locs[SHADER_LOC_VERTEX_TEXCOORD01] = GetShaderLocationAttrib(*shader, "vertexTexCoord");
         shader->locs[SHADER_LOC_VERTEX_TEXCOORD02] = GetShaderLocationAttrib(*shader, "vertexTexCoord2");
@@ -2247,8 +2261,8 @@ static Shader NatureShadow_GetShader(void)
         s_natureShadowShader = ResourceManager_LoadShader(
             "maps/toolkit/shaders/nature_shadow.vs",
             "maps/toolkit/shaders/nature_shadow.fs");
-        if (s_natureShadowShader.id == 0)
-            return s_natureShadowShader;
+        if (!s_natureShadowShader.id || !s_natureShadowShader.locs || s_natureShadowShader.id == rlGetShaderIdDefault())
+            return (Shader){0};
         s_natureShadowShader.locs[SHADER_LOC_VERTEX_POSITION] =
             GetShaderLocationAttrib(s_natureShadowShader, "vertexPosition");
         s_natureShadowShader.locs[SHADER_LOC_VERTEX_TEXCOORD01] =
@@ -2273,8 +2287,8 @@ static Shader Water_GetShader(void)
     {
         s_waterShader = ResourceManager_LoadShader("maps/toolkit/shaders/water_surface.vs",
                                                    "maps/toolkit/shaders/water_surface.fs");
-        if (s_waterShader.id == 0)
-            return s_waterShader;
+        if (!s_waterShader.id || !s_waterShader.locs || s_waterShader.id == rlGetShaderIdDefault())
+            return (Shader){0};
         s_waterShader.locs[SHADER_LOC_VERTEX_POSITION] = GetShaderLocationAttrib(s_waterShader, "vertexPosition");
         s_waterShader.locs[SHADER_LOC_VERTEX_TEXCOORD01] = GetShaderLocationAttrib(s_waterShader, "vertexTexCoord");
         s_waterShader.locs[SHADER_LOC_MATRIX_MVP] = GetShaderLocation(s_waterShader, "mvp");
@@ -2434,8 +2448,8 @@ static Shader Water_GetBedShader(void)
     {
         s_waterBedShader = ResourceManager_LoadShader("maps/toolkit/shaders/water_bed.vs",
                                                       "maps/toolkit/shaders/water_bed.fs");
-        if (s_waterBedShader.id == 0)
-            return s_waterBedShader;
+        if (!s_waterBedShader.id || !s_waterBedShader.locs || s_waterBedShader.id == rlGetShaderIdDefault())
+            return (Shader){0};
         s_waterBedShader.locs[SHADER_LOC_VERTEX_POSITION] = GetShaderLocationAttrib(s_waterBedShader, "vertexPosition");
         s_waterBedShader.locs[SHADER_LOC_VERTEX_TEXCOORD01] = GetShaderLocationAttrib(s_waterBedShader, "vertexTexCoord");
         s_waterBedShader.locs[SHADER_LOC_VERTEX_NORMAL] = GetShaderLocationAttrib(s_waterBedShader, "vertexNormal");
@@ -2501,8 +2515,8 @@ static Shader FlowerShadow_GetShader(void)
         s_flowerShadowShader = ResourceManager_LoadShader(
             "maps/toolkit/shaders/flower_shadow.vs",
             "maps/toolkit/shaders/flower_shadow.fs");
-        if (s_flowerShadowShader.id == 0)
-            return s_flowerShadowShader;
+        if (!s_flowerShadowShader.id || !s_flowerShadowShader.locs || s_flowerShadowShader.id == rlGetShaderIdDefault())
+            return (Shader){0};
         s_flowerShadowShader.locs[SHADER_LOC_VERTEX_POSITION] =
             GetShaderLocationAttrib(s_flowerShadowShader, "vertexPosition");
         s_flowerShadowShader.locs[SHADER_LOC_VERTEX_TEXCOORD01] =
@@ -2691,7 +2705,7 @@ static inline void Nature_AddQuad4(Mesh *mesh, int *cursor, Vector3 p0, Vector3 
 static Mesh Nature_AllocMesh(int vertexCount)
 {
     Mesh mesh = {0};
-    if (vertexCount <= 0 || (size_t)vertexCount > UINT_MAX / (3u * sizeof(float)))
+    if (vertexCount <= 0 || (size_t)vertexCount > INT_MAX / (3u * sizeof(float)))
         return mesh;
     mesh.vertexCount = vertexCount;
     mesh.triangleCount = vertexCount / 3;
@@ -2734,6 +2748,26 @@ static Model Nature_ModelFromMesh(Mesh mesh, Shader shader)
             MapShadow_AttachMaterial(&model.materials[0]);
     }
     return model;
+}
+
+// Mesh materials capture borrowed shadow IDs at build time. Reattach at
+// draw time so a map survives a resize or a graphics-quality transition.
+static void Nature_DrawReceiverModel(const Model *model, Shader shader, Matrix transform)
+{
+    if (!model || !model->meshes || !model->materials || !model->meshMaterial ||
+        !shader.id || !shader.locs || shader.id == rlGetShaderIdDefault()) return;
+    const bool shadows = shader.locs[SHADER_LOC_MAP_OCCLUSION] >= 0 ||
+                         shader.locs[SHADER_LOC_MAP_HEIGHT] >= 0;
+    for (int i = 0; i < model->meshCount; ++i)
+    {
+        const int slot = model->meshMaterial[i];
+        if (slot < 0 || slot >= model->materialCount) continue;
+        Material mat = model->materials[slot];
+        if (!mat.maps) continue;
+        mat.shader = shader;
+        if (shadows) MapShadow_AttachMaterial(&mat);
+        DrawMesh(model->meshes[i], mat, transform);
+    }
 }
 
 typedef enum NatureWindResponseKind
@@ -2808,8 +2842,11 @@ static void Nature_UpdateWindFieldShader(Shader shader, NatureShaderLocs *locs,
         locs->lastWindCacheEnabled = cacheEnabled;
     }
 
-    if (firstUploadThisFrame)
+    if (firstUploadThisFrame || (!s_natureWindReceiverReady &&
+        (fallbackDirection.x != locs->lastFallbackDirection.x ||
+         fallbackDirection.y != locs->lastFallbackDirection.y)))
     {
+        locs->lastFallbackDirection = fallbackDirection;
         if (!s_natureWindReceiverReady)
         {
             const float directionLength = sqrtf(fallbackDirection.x * fallbackDirection.x +
@@ -2878,6 +2915,19 @@ static void Nature_UpdateShader(Shader shader, float time, Vector2 windDirection
         windStrength = 0.0f;
     }
 
+    // Several flora systems or cameras may share one shader in a frame.
+    if (locs->time >= 0 && (firstUploadThisFrame || locs->lastTime != time))
+    {
+        SetShaderValue(shader, locs->time, &time, SHADER_UNIFORM_FLOAT);
+        locs->lastTime = time;
+    }
+    if (locs->viewPos >= 0 && (firstUploadThisFrame ||
+        locs->lastViewPos.x != camera.position.x || locs->lastViewPos.y != camera.position.y ||
+        locs->lastViewPos.z != camera.position.z))
+    {
+        SetShaderValue(shader, locs->viewPos, &camera.position, SHADER_UNIFORM_VEC3);
+        locs->lastViewPos = camera.position;
+    }
     if (firstUploadThisFrame)
     {
         locs->lastVisibleFrameId = s_natureRenderFrameId;
@@ -2894,8 +2944,6 @@ static void Nature_UpdateShader(Shader shader, float time, Vector2 windDirection
         }
 
         Environment_BindCloudShadowShader(shader);
-        if (locs->time >= 0)
-            SetShaderValue(shader, locs->time, &time, SHADER_UNIFORM_FLOAT);
 
         const Vector3 lightDir = Vector3Negate(Environment_GetSunDirection());
         const Vector4 sun = ColorNormalize(Environment_GetSunColor());
@@ -2932,8 +2980,6 @@ static void Nature_UpdateShader(Shader shader, float time, Vector2 windDirection
             };
             SetShaderValue(shader, locs->aerialHaze, &haze, SHADER_UNIFORM_VEC4);
         }
-        if (locs->viewPos >= 0)
-            SetShaderValue(shader, locs->viewPos, &camera.position, SHADER_UNIFORM_VEC3);
 
         if (locs->sssParams >= 0)
         {
@@ -3060,11 +3106,19 @@ static void Nature_UpdateShadowShader(Shader shader, float time, Vector2 windDir
         }
     }
 
+    if (GfxDebug_Get()->freezeWind)
+    {
+        time = 0.0f;
+        windStrength = 0.0f;
+    }
+    if (locs->time >= 0 && (firstUploadThisFrame || locs->lastTime != time))
+    {
+        SetShaderValue(shader, locs->time, &time, SHADER_UNIFORM_FLOAT);
+        locs->lastTime = time;
+    }
     if (firstUploadThisFrame)
     {
         locs->lastShadowFrameId = s_natureRenderFrameId;
-        if (locs->time >= 0)
-            SetShaderValue(shader, locs->time, &time, SHADER_UNIFORM_FLOAT);
 
         Vector4 seismicOriginDir = {0}, seismicParams = {0}, seismicProfile = {0};
         MapManager_GetGroundWaveParams(&seismicOriginDir, &seismicParams, &seismicProfile);
@@ -3193,7 +3247,7 @@ typedef struct
 typedef struct
 {
     const void *key;
-    float lastTime;
+    float lastTime, previousTime;
     unsigned int lastFrame;
 } NatureVelTimeSlot;
 
@@ -3204,24 +3258,33 @@ static int s_velCoLauCount = 0;
 static NatureVelTimeSlot s_velTimeSlots[NATURE_VEL_TIME_SLOTS];
 static unsigned int s_velFrameSerial = 1;
 
+static void Nature_ForgetVelTime(const void *key)
+{
+    for (int i = 0; i < NATURE_VEL_TIME_SLOTS; ++i)
+        if (s_velTimeSlots[i].key == key)
+            s_velTimeSlots[i] = (NatureVelTimeSlot){0};
+}
+
 static float Nature_ResolveVelPrevTime(const void *key, float currTime)
 {
     if (!key || !isfinite(currTime))
         return currTime;
     if (GfxDebug_Get()->freezeWind)
-        return currTime;
+        return 0.0f;
     int freeSlot = -1;
     for (int i = 0; i < NATURE_VEL_TIME_SLOTS; ++i)
     {
         if (s_velTimeSlots[i].key == key)
         {
-            float prev = s_velTimeSlots[i].lastTime;
-            float dt = currTime - prev;
-            s_velTimeSlots[i].lastTime = currTime;
-            s_velTimeSlots[i].lastFrame = s_velFrameSerial;
-            if (!isfinite(prev) || dt < 0.0f || dt > 0.5f)
-                return currTime;
-            return prev;
+            NatureVelTimeSlot *slot = &s_velTimeSlots[i];
+            if (slot->lastFrame == s_velFrameSerial)
+                return slot->previousTime;
+            const float dt = currTime - slot->lastTime;
+            slot->previousTime = slot->lastFrame + 1u == s_velFrameSerial &&
+                                 dt >= 0.0f && dt <= 0.5f ? slot->lastTime : currTime;
+            slot->lastTime = currTime;
+            slot->lastFrame = s_velFrameSerial;
+            return slot->previousTime;
         }
         if (freeSlot < 0 && s_velTimeSlots[i].key == NULL)
             freeSlot = i;
@@ -3240,6 +3303,7 @@ static float Nature_ResolveVelPrevTime(const void *key, float currTime)
         }
     }
     s_velTimeSlots[slot].key = key;
+    s_velTimeSlots[slot].previousTime = currTime;
     s_velTimeSlots[slot].lastTime = currTime;
     s_velTimeSlots[slot].lastFrame = s_velFrameSerial;
     return currTime;
@@ -3255,7 +3319,30 @@ void MapProp_BeginVelocityFrame(void)
     s_velTreeCount = 0;
     s_velFrameSerial++;
     if (s_velFrameSerial == 0)
+    {
+        memset(s_velTimeSlots, 0, sizeof(s_velTimeSlots));
         s_velFrameSerial = 1;
+    }
+}
+
+// Update one full-width strip. The backing array is a persistent CPU mirror.
+// Backends without a Y offset can opt into prefix uploads for all vegetation.
+static int Nature_UploadAtlasRange(Texture2D texture, const float *pixels,
+                                   int recordsPerRow, int first, int last)
+{
+    if (first > last || first < 0 || !pixels || !texture.id ||
+        texture.width <= 0 || recordsPerRow <= 0 || last / recordsPerRow >= texture.height)
+        return 0;
+#if defined(MAP_VEGETATION_UPLOAD_FROM_ZERO) && MAP_VEGETATION_UPLOAD_FROM_ZERO
+    const int y0 = 0;
+#else
+    const int y0 = first / recordsPerRow;
+#endif
+    const int rows = 1 + last / recordsPerRow - y0;
+    const Rectangle rect = {0, (float)y0, (float)texture.width, (float)rows};
+    UpdateTextureRec(texture, rect, pixels + (size_t)y0 * texture.width * 4u);
+    const uint64_t bytes = (uint64_t)rows * texture.width * 4u * sizeof(float);
+    return bytes > INT_MAX ? INT_MAX : (int)bytes;
 }
 
 #include "maps/toolkit/map_props_wind_wave.inl"

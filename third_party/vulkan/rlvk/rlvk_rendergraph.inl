@@ -10,7 +10,7 @@
 
 typedef struct rlvkPassTimerEntry
 {
-    const char *label;
+    char label[128];
     f64 cpuStartNs;
     f32 lastMs;
     bool hasGpu;
@@ -24,7 +24,7 @@ static struct
     rlvkPassTimerEntry active[RLVK_FRAME_INDEX_COUNT][RLVK_MAX_PASS_TIMERS];
     int activeCount[RLVK_FRAME_INDEX_COUNT];
     int openIndex;
-    const char *publishedLabels[RLVK_MAX_PASS_TIMERS];
+    char publishedLabels[RLVK_MAX_PASS_TIMERS][128];
     f32 publishedMs[RLVK_MAX_PASS_TIMERS];
     bool publishedGpu[RLVK_MAX_PASS_TIMERS];
     int publishedCount;
@@ -41,9 +41,7 @@ static f64 rlvkPassNowNs(void)
 #elif defined(_WIN32)
     return rlvkProfileNow() * 1e6;
 #else
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (f64)ts.tv_sec * 1e9 + (f64)ts.tv_nsec;
+    return rlvkProfileNow() * 1e6;
 #endif
 }
 
@@ -114,7 +112,7 @@ static void rlvkPassTimersBeginFrame(VkCommandBuffer cmdBuffer, u32 frameIndex)
         for (int i = 0; i < count; i++)
         {
             rlvkPassTimerEntry *e = &s_passTimers.active[frameIndex][i];
-            s_passTimers.publishedLabels[i] = e->label;
+            memcpy(s_passTimers.publishedLabels[i], e->label, sizeof(e->label));
             f32 ms = e->lastMs;
             s_passTimers.publishedGpu[i] = false;
             if (gpuValid && e->hasGpu && raw[i * 4 + 1] && raw[i * 4 + 3] && raw[i * 4 + 2] >= raw[i * 4 + 0])
@@ -150,7 +148,7 @@ void rlvkPassBegin(const char *label)
         return;
 
     rlvkPassTimerEntry *e = &s_passTimers.active[frameIndex][idx];
-    e->label = label;
+    snprintf(e->label, sizeof(e->label), "%s", label);
     e->epoch = RLVK.State.cbEpoch;
     e->cpuStartNs = rlvkPassNowNs();
     e->lastMs = 0.0f;
