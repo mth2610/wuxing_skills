@@ -272,6 +272,7 @@ static const Color kBamboo = {114, 114, 76, 255};
 static const Color kLantern = {225, 153, 74, 255};
 
 static Model s_terrain;
+static BoundingBox s_terrainBounds;
 static MapWaterSurface s_villageRiverSurf;
 static MapWaterSurface s_riceWaterSurf[6];
 static MapWaterSurface s_pondWaterSurf;
@@ -3000,6 +3001,7 @@ void InitLamKinhMap(void)
 
     s_terrain = CreateTerrain();
     s_ready = s_terrain.meshCount > 0;
+    if (s_ready) s_terrainBounds = GetModelBoundingBox(s_terrain);
     s_time = 0.0f;
     s_solids.count = 0;
     s_openHall = NULL;
@@ -3300,7 +3302,7 @@ void DrawLamKinhMap(void)
     if (inVillageRange && !(hidden & MAP_DEV_LAYER_ROADS)) {
         DrawRiceFields();
     }
-    if (!(hidden & MAP_DEV_LAYER_TERRAIN)) {
+    if (!(hidden & MAP_DEV_LAYER_TERRAIN) && MapProp_IsBoxVisible(s_terrainBounds)) {
         BeginVillageReceiver(s_villageTerrain, false);
         MapSurfaceTerrainParams terrainParams = kBaiDauTerrainParams;
         MapPaddyLayout_TerrainParams(&kRiceLayout, &terrainParams.paddyRect,
