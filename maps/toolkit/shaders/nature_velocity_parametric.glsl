@@ -27,6 +27,7 @@ out vec4 v_prevClip;
 out float v_reactive;
 
 #define NATURE_VISIBLE_TUFT_LOD
+#define NATURE_BLADE_VELOCITY_ONLY
 #include "maps/toolkit/shaders/meadow_palette.glsl"
 #include "maps/toolkit/shaders/meadow_wave.glsl"
 #include "maps/toolkit/shaders/nature_parametric.glsl"

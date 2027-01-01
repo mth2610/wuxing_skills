@@ -454,9 +454,14 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
     s_cachedHalfWidth = halfWidth;
     position = center + side * (halfWidth * sideSign) + geometricNormal * spineArch;
 
-#ifdef NATURE_BLADE_POSITION_ONLY
+#if defined(NATURE_BLADE_POSITION_ONLY) || defined(NATURE_BLADE_VELOCITY_ONLY)
     normal = vec3(0.0, 1.0, 0.0);
+#ifdef NATURE_BLADE_VELOCITY_ONLY
+    // The velocity pass uses coverage alpha and the same blade geometry.
+    color = vec4(0.0, 0.0, 0.0, fadeAlpha);
+#else
     color = vec4(1.0);
+#endif
     windUV = vec2(p0.w, t);
     surfaceUV = vec2(sideSign, t);
 #else
