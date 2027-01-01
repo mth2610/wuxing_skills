@@ -1355,6 +1355,18 @@ MapFloraSystem MapProp_CreateFloraSystem(
     return flora;
 }
 
+unsigned int MapProp_GetFloraDevLayers(const MapFloraSystem *flora)
+{
+    if (!flora || !flora->ready) return 0;
+    unsigned int layers = 0;
+    if (flora->valleyMeadow.ready) layers |= MAP_DEV_LAYER_GRASS;
+    if (flora->reedMeadow.ready || flora->pampasMeadow.ready || flora->coLauField.ready)
+        layers |= MAP_DEV_LAYER_REEDS;
+    if (flora->flowerClusterCount > 0 && flora->flowerFields) layers |= MAP_DEV_LAYER_FLOWERS;
+    if (flora->shrubs.ready) layers |= MAP_DEV_LAYER_SHRUBS;
+    return layers;
+}
+
 void MapProp_UpdateFloraSystem(MapFloraSystem *flora, Vector3 cameraTarget, float dt)
 {
     if (!flora || !flora->ready || !isfinite(dt) || dt < 0.0f)
@@ -1365,19 +1377,20 @@ void MapProp_UpdateFloraSystem(MapFloraSystem *flora, Vector3 cameraTarget, floa
     if (flora->time >= period)
         flora->time = fmodf(flora->time, period);
 
-    if (flora->valleyGrassCount > 0 && flora->valleyMeadow.parametric)
+    const unsigned int hidden = MapManager_GetDevHiddenLayers();
+    if (!(hidden & MAP_DEV_LAYER_GRASS) && flora->valleyGrassCount > 0 && flora->valleyMeadow.parametric)
     {
         MapProp_PrepareMeadow(&flora->valleyMeadow, (Vector3){0});
     }
-    if (flora->reedCount > 0 && flora->reedMeadow.parametric)
+    if (!(hidden & MAP_DEV_LAYER_REEDS) && flora->reedCount > 0 && flora->reedMeadow.parametric)
     {
         MapProp_PrepareMeadow(&flora->reedMeadow, (Vector3){0});
     }
-    if (flora->pampasCount > 0 && flora->pampasMeadow.parametric)
+    if (!(hidden & MAP_DEV_LAYER_REEDS) && flora->pampasCount > 0 && flora->pampasMeadow.parametric)
     {
         MapProp_PrepareMeadow(&flora->pampasMeadow, (Vector3){0});
     }
-    if (flora->shrubs.ready)
+    if (!(hidden & MAP_DEV_LAYER_SHRUBS) && flora->shrubs.ready)
     {
         MapProp_PrepareShrubSystem(&flora->shrubs, (Vector3){0});
     }
@@ -1396,33 +1409,34 @@ void MapProp_DrawFloraSystemWithSkipMask(MapFloraSystem *flora, unsigned int ski
     if (!flora || !flora->ready)
         return;
 
+    const unsigned int hidden = MapManager_GetDevHiddenLayers();
     if (!(skipMask & MAP_SKIP_MEADOW))
     {
-        if (flora->valleyGrassCount > 0)
+        if (!(hidden & MAP_DEV_LAYER_GRASS) && flora->valleyGrassCount > 0)
             MapProp_DrawMeadow(&flora->valleyMeadow, (Vector3){0}, flora->time,
                                flora->windDirection, flora->windStrength);
         // Keep windStrength <= 0.12f so reeds use the fast 32x32 GPU wind cache
-        if (flora->reedCount > 0)
+        if (!(hidden & MAP_DEV_LAYER_REEDS) && flora->reedCount > 0)
             MapProp_DrawMeadow(&flora->reedMeadow, (Vector3){0}, flora->time,
                                flora->windDirection, 0.095f);
-        if (flora->pampasCount > 0)
+        if (!(hidden & MAP_DEV_LAYER_REEDS) && flora->pampasCount > 0)
             MapProp_DrawMeadow(&flora->pampasMeadow, (Vector3){0}, flora->time,
                                flora->windDirection, 0.088f);
     }
     MapProfile_Mark("map_meadow");
-    if (flora->coLauCount > 0 && flora->coLauField.ready)
+    if (!(hidden & MAP_DEV_LAYER_REEDS) && flora->coLauCount > 0 && flora->coLauField.ready)
     {
         MapProp_DrawCoLauField(&flora->coLauField, (Vector3){0}, flora->time,
                                flora->windDirection, flora->windStrength);
     }
     MapProfile_Mark("map_reeds");
-    if (flora->flowerClusterCount > 0 && flora->flowerFields)
+    if (!(hidden & MAP_DEV_LAYER_FLOWERS) && flora->flowerClusterCount > 0 && flora->flowerFields)
     {
         MapProp_DrawFlowerFieldBatch(flora->flowerFields, flora->flowerClusterCount,
                                      (Vector3){0}, flora->time, flora->windDirection, 0.075f);
     }
     MapProfile_Mark("map_flowers");
-    if (flora->shrubs.ready)
+    if (!(hidden & MAP_DEV_LAYER_SHRUBS) && flora->shrubs.ready)
     {
         MapProp_DrawShrubSystem(&flora->shrubs, (Vector3){0}, flora->time,
                                 flora->windDirection, flora->windStrength);
@@ -1440,20 +1454,21 @@ void MapProp_DrawFloraShadowCasters(MapFloraSystem *flora)
     if (!flora || !flora->ready)
         return;
 
+    const unsigned int hidden = MapManager_GetDevHiddenLayers();
     Vector3 offset = {0};
     if (Nature_ShadowCasterTypeEnabled(false))
     {
-        if (flora->valleyGrassCount > 0)
+        if (!(hidden & MAP_DEV_LAYER_GRASS) && flora->valleyGrassCount > 0)
         {
             MapProp_DrawMeadowShadowCasters(&flora->valleyMeadow, offset, flora->time,
                                             flora->windDirection, flora->windStrength);
         }
-        if (flora->reedCount > 0)
+        if (!(hidden & MAP_DEV_LAYER_REEDS) && flora->reedCount > 0)
         {
             MapProp_DrawMeadowShadowCasters(&flora->reedMeadow, offset, flora->time,
                                             flora->windDirection, 0.095f);
         }
-        if (flora->pampasCount > 0)
+        if (!(hidden & MAP_DEV_LAYER_REEDS) && flora->pampasCount > 0)
         {
             MapProp_DrawMeadowShadowCasters(&flora->pampasMeadow, offset, flora->time,
                                             flora->windDirection, 0.088f);
@@ -1461,12 +1476,12 @@ void MapProp_DrawFloraShadowCasters(MapFloraSystem *flora)
     }
     if (Nature_ShadowCasterTypeEnabled(true))
     {
-        if (flora->coLauCount > 0 && flora->coLauField.ready)
+        if (!(hidden & MAP_DEV_LAYER_REEDS) && flora->coLauCount > 0 && flora->coLauField.ready)
         {
             MapProp_DrawCoLauFieldShadowCaster(
                 &flora->coLauField, offset, flora->time, flora->windDirection, flora->windStrength);
         }
-        if (flora->shrubs.ready)
+        if (!(hidden & MAP_DEV_LAYER_SHRUBS) && flora->shrubs.ready)
         {
             MapProp_DrawShrubShadowCasters(
                 &flora->shrubs, offset, flora->time, flora->windDirection, flora->windStrength);

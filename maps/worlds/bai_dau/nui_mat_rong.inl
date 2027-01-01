@@ -270,7 +270,8 @@ static void MatRong_UpdateZone(float dt, Vector3 focus, void *user)
     (void)user;
     if (s_matRongEastWater.ready) {
         MapProp_UpdateWaterSurface(&s_matRongEastWater, dt);
-        MapProp_PrepareWaterSurface(&s_matRongEastWater);
+        if (!(MapManager_GetDevHiddenLayers() & MAP_DEV_LAYER_WATER))
+            MapProp_PrepareWaterSurface(&s_matRongEastWater);
     }
 }
 
@@ -279,6 +280,7 @@ static void MatRong_PrepareZone(Camera3D camera, const MapLightingController *li
     (void)camera;
     (void)user;
     if (!s_region.heights || s_anyArchLoaded || s_villageStatic.shader.id == 0) return;
+    if (MapManager_GetDevHiddenLayers() & MAP_DEV_LAYER_BUILDINGS) return;
     VillageScene_Sync(&s_matRongScene, lighting, BaiDauGroupVariantCb, NULL, BaiDauBeforeBakeCb, NULL);
     s_villageCaster = (Shader){0};
 }
@@ -287,15 +289,20 @@ static void MatRong_DrawOpaqueZone(Vector3 eye, const MapSurfaceLightingState *s
 {
     (void)user;
     if (!s_region.heights) return;
+    const unsigned int hidden = MapManager_GetDevHiddenLayers();
     const bool useBaked = (!s_anyArchLoaded && s_villageStatic.shader.id != 0);
-    VillageScene_DrawOpaque(&s_matRongScene, eye, s_villageStatic, surfaceState, s_villageDebug, useBaked);
-    MapProp_DrawRockSystem(&s_matRongRocks, false);
-    if (s_matRongEastWater.ready) MapProp_DrawWaterBed(&s_matRongEastWater, s_time);
-    SyncVillageKitContext(false);
-    s_villageReceivesShadow = true;
-    VillageScene_DrawOverlayAndDynamic(&s_matRongScene, s_villageStatic, s_villageBatch,
-                                       surfaceState, s_villageDebug, useBaked);
-    s_villageReceivesShadow = false;
+    if (!(hidden & MAP_DEV_LAYER_BUILDINGS))
+        VillageScene_DrawOpaque(&s_matRongScene, eye, s_villageStatic, surfaceState, s_villageDebug, useBaked);
+    if (!(hidden & MAP_DEV_LAYER_ROCKS)) MapProp_DrawRockSystem(&s_matRongRocks, false);
+    if (!(hidden & MAP_DEV_LAYER_WATER) && s_matRongEastWater.ready)
+        MapProp_DrawWaterBed(&s_matRongEastWater, s_time);
+    if (!(hidden & MAP_DEV_LAYER_BUILDINGS)) {
+        SyncVillageKitContext(false);
+        s_villageReceivesShadow = true;
+        VillageScene_DrawOverlayAndDynamic(&s_matRongScene, s_villageStatic, s_villageBatch,
+                                           surfaceState, s_villageDebug, useBaked);
+        s_villageReceivesShadow = false;
+    }
 }
 
 static void MatRong_DrawTransparentZone(Vector3 eye, void *user)
@@ -310,9 +317,11 @@ static void MatRong_DrawCastersZone(Shader depth, bool staticPass, Matrix lightV
 {
     (void)user;
     if (!s_region.heights) return;
+    const unsigned int hidden = MapManager_GetDevHiddenLayers();
     const bool useBaked = (!s_anyArchLoaded && s_villageStatic.shader.id != 0);
-    VillageScene_DrawShadowCasters(&s_matRongScene, depth, staticPass, lightVP, useBaked);
-    MapProp_DrawRockSystemShadowCasters(&s_matRongRocks, depth);
+    if (!(hidden & MAP_DEV_LAYER_BUILDINGS))
+        VillageScene_DrawShadowCasters(&s_matRongScene, depth, staticPass, lightVP, useBaked);
+    if (!(hidden & MAP_DEV_LAYER_ROCKS)) MapProp_DrawRockSystemShadowCasters(&s_matRongRocks, depth);
 }
 
 static void MatRong_ResolveCollisionZone(Vector3 *pos, float agentRadius, float stepHeight,
@@ -355,6 +364,7 @@ static void MatRong_DrawProxyZone(Vector3 eye, const MapSurfaceLightingState *su
 {
     (void)user;
     if (!s_region.heights || s_villageStatic.shader.id == 0) return;
+    if (MapManager_GetDevHiddenLayers() & MAP_DEV_LAYER_BUILDINGS) return;
     if (!s_matRongProxyInit) {
         VillageScene_Init(&s_matRongProxyScene, kMatRongProxyGroups, 1);
         s_matRongProxyInit = true;

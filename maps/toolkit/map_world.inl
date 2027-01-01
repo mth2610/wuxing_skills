@@ -54,8 +54,23 @@ static void MapWorld_DrawShadowCasters(Shader depthShader, void *userData)
         .ores = w->ores.ready ? &w->ores : NULL,
         .trees = w->trees.ready ? &w->trees : NULL,
         .skipMask = w->skipMask,
+        .hiddenLayers = MapManager_GetDevHiddenLayers(),
     };
     MapDem_DefaultShadowCasterCallback(depthShader, &ctx);
+}
+
+static void MapWorld_RegisterDevLayers(const MapWorldRuntime *w)
+{
+    unsigned int layers = MapProp_GetFloraDevLayers(&w->flora) | MAP_DEV_LAYER_SHADOWS | MAP_DEV_LAYER_FOG;
+    if (w->ground.ready || w->cliff.ready) layers |= MAP_DEV_LAYER_TERRAIN;
+    if (w->rocks.ready || w->ores.ready) layers |= MAP_DEV_LAYER_ROCKS;
+    if (w->debris.ready) layers |= MAP_DEV_LAYER_DEBRIS;
+    if (w->trees.ready) layers |= MAP_DEV_LAYER_TREES;
+    if (w->terrainWater.ready || w->coastalSea.ready || w->terrainLava.ready || w->terrainIce.ready)
+        layers |= MAP_DEV_LAYER_WATER;
+    if (w->sky.ready) layers |= MAP_DEV_LAYER_SKY;
+    if (w->cloudSea.ready) layers |= MAP_DEV_LAYER_CLOUDS;
+    MapManager_SetDevLandscapeLayers(layers);
 }
 
 static void MapWorld_CaptureStaticShadows(MapWorldRuntime *w)
@@ -696,6 +711,7 @@ void MapWorld_Init(MapWorldRuntime *w, const MapWorldConfig *cfg)
         if (cfg->mistVolumeCount > 0)
             MapWorld_SpawnMistVolumes(w);
         MapManager_SetZones(w->scaledZones, w->scaledZoneCount);
+        MapWorld_RegisterDevLayers(w);
         MapManager_SetGrassEditSource(&w->flora, NULL);
         s_activeMotionWorld = w;
         MapManager_SetMotionObstacleQuery(MapWorld_ActiveMotionObstacleQuery);
@@ -1076,6 +1092,7 @@ void MapWorld_Init(MapWorldRuntime *w, const MapWorldConfig *cfg)
     }
     MapWorld_CaptureStaticShadows(w);
     MapManager_SetZones(w->scaledZones, w->scaledZoneCount);
+    MapWorld_RegisterDevLayers(w);
     MapManager_SetGrassEditSource(&w->flora, NULL);
     s_activeMotionWorld = w;
     MapManager_SetMotionObstacleQuery(MapWorld_ActiveMotionObstacleQuery);
@@ -1086,6 +1103,7 @@ void MapWorld_Update(MapWorldRuntime *w, float dt)
     if (!w || !w->ready || !w->config || !isfinite(dt) || dt < 0.0f)
         return;
     const MapWorldConfig *cfg = w->config;
+    const unsigned int hidden = MapManager_GetDevHiddenLayers();
     MapProp_ResetNatureRenderStats();
 
     // Keep flora time and the wind cache in the same interaction update.
@@ -1097,7 +1115,7 @@ void MapWorld_Update(MapWorldRuntime *w, float dt)
     }
     MapProp_EndNatureInteraction();
 
-    if (w->trees.ready)
+    if (w->trees.ready && !(hidden & MAP_DEV_LAYER_TREES))
         MapProp_PrepareTreeSystem(&w->trees, camera);
     if (cfg->terrainWaterHasObstacles)
         MapWorld_UpdateWaterObstacles(w, camera.target);
@@ -1117,12 +1135,12 @@ void MapWorld_Update(MapWorldRuntime *w, float dt)
 
     if (w->coastalSea.ready) {
         MapProp_UpdateWaterSurface(&w->coastalSea, dt);
-        if (!(w->skipMask & MAP_SKIP_WATER))
+        if (!(w->skipMask & MAP_SKIP_WATER) && !(hidden & MAP_DEV_LAYER_WATER))
             MapProp_PrepareWaterSurface(&w->coastalSea);
     }
     if (w->terrainWater.ready) {
         MapProp_UpdateWaterSurface(&w->terrainWater, dt);
-        if (!(w->skipMask & MAP_SKIP_WATER))
+        if (!(w->skipMask & MAP_SKIP_WATER) && !(hidden & MAP_DEV_LAYER_WATER))
             MapProp_PrepareWaterSurface(&w->terrainWater);
     }
     if (w->vents.ready)
@@ -1138,36 +1156,40 @@ void MapWorld_Update(MapWorldRuntime *w, float dt)
     const float hystY = (cfg->shadowHystY > 0.01f) ? cfg->shadowHystY : 0.50f;
     const float rMoba = (cfg->staticShadowRadiusMoba > 1.0f) ? cfg->staticShadowRadiusMoba : 110.0f;
     const float rOw = (cfg->staticShadowRadiusOw > 1.0f) ? cfg->staticShadowRadiusOw : 140.0f;
+    unsigned int shadowSkip = w->skipMask;
+    if (hidden & MAP_DEV_LAYER_SHADOWS) shadowSkip |= MAP_SKIP_SHADOWCASTERS;
+    if (hidden & MAP_DEV_LAYER_ROCKS) shadowSkip |= MAP_SKIP_ROCKS;
     MapDem_UpdateShadowFocusAndStaticCacheEx(
         camera.target, &w->lastShadowFocus, &w->staticShadowCenter,
         focusR, snap, hystXZ, hystY,
         w->scaleXZ, w->mapCenter, (w->scaleXZ > 1.5f) ? rOw : rMoba,
-        &w->rocks, w->ores.ready ? &w->ores : NULL, w->skipMask);
+        &w->rocks, w->ores.ready && !(hidden & MAP_DEV_LAYER_ROCKS) ? &w->ores : NULL, shadowSkip);
 }
 
 void MapWorld_Draw(MapWorldRuntime *w)
 {
     if (!w || !w->ready || !w->config) return;
     const MapWorldConfig *cfg = w->config;
+    const unsigned int hidden = MapManager_GetDevHiddenLayers();
     const float t = (float)fmod(MapProp_GetRenderTime(), 3600.0);
     MapProfile_Mark("map_setup");
 
-    if (!(w->skipMask & MAP_SKIP_ROCKS) && w->rocks.ready)
+    if (!(w->skipMask & MAP_SKIP_ROCKS) && !(hidden & MAP_DEV_LAYER_ROCKS) && w->rocks.ready)
         MapProp_DrawRockSystem(&w->rocks, false);
-    if (w->ores.ready)
+    if (w->ores.ready && !(hidden & MAP_DEV_LAYER_ROCKS))
         MapProp_DrawOreSystem(&w->ores, t);
     MapProfile_Mark("map_rocks");
-    if (!(w->skipMask & MAP_SKIP_GROUND) && w->ground.ready) {
+    if (!(w->skipMask & MAP_SKIP_GROUND) && !(hidden & MAP_DEV_LAYER_TERRAIN) && w->ground.ready) {
         MapProp_PrepareGroundShader(&w->ground);
         MapProp_DrawGround(&w->ground, w->mapCenter);
     }
     MapProfile_Mark("map_ground");
-    if (w->debris.ready)
+    if (w->debris.ready && !(hidden & MAP_DEV_LAYER_DEBRIS))
         MapProp_DrawDebrisSystem(&w->debris, camera.position);
     MapProfile_Mark("map_debris");
-    if (!(w->skipMask & MAP_SKIP_CLIFF) && w->cliff.ready)
+    if (!(w->skipMask & MAP_SKIP_CLIFF) && !(hidden & MAP_DEV_LAYER_TERRAIN) && w->cliff.ready)
         MapProp_DrawCliffSkirt(&w->cliff, camera);
-    if (!(w->skipMask & MAP_SKIP_WATER)) {
+    if (!(w->skipMask & MAP_SKIP_WATER) && !(hidden & MAP_DEV_LAYER_WATER)) {
         if (w->terrainLava.ready)
             MapProp_DrawLavaSurface(&w->terrainLava, t);
         if (w->terrainIce.ready)
@@ -1176,13 +1198,13 @@ void MapWorld_Draw(MapWorldRuntime *w)
     MapProfile_Mark("map_cliff");
     if (!(w->skipMask & MAP_SKIP_FLORA) && w->flora.ready)
         MapProp_DrawFloraSystemWithSkipMask(&w->flora, w->skipMask);
-    if (w->trees.ready && !(w->skipMask & MAP_SKIP_TREES))
+    if (w->trees.ready && !(w->skipMask & MAP_SKIP_TREES) && !(hidden & MAP_DEV_LAYER_TREES))
         MapProp_DrawTreeSystem(&w->trees, w->flora.time, w->flora.windDirection, w->flora.windStrength);
     MapProfile_Mark("map_trees");
-    if (!(w->skipMask & MAP_SKIP_CLOUDSEA) && w->cloudSea.ready)
+    if (!(w->skipMask & MAP_SKIP_CLOUDSEA) && !(hidden & MAP_DEV_LAYER_CLOUDS) && w->cloudSea.ready)
         MapProp_DrawCloudSea(&w->cloudSea, w->mapCenter, cfg->cloudSeaY * w->scaleY);
     MapProfile_Mark("map_clouds");
-    if (!(w->skipMask & MAP_SKIP_SKY) && w->sky.ready)
+    if (!(w->skipMask & MAP_SKIP_SKY) && !(hidden & MAP_DEV_LAYER_SKY) && w->sky.ready)
         MapProp_DrawSkyDome(&w->sky);
     MapProfile_Mark("map_sky");
 }
@@ -1191,10 +1213,12 @@ void MapWorld_DrawTransparent(MapWorldRuntime *w)
 {
     if (!w || !w->ready || !w->config) return;
     const float t = (float)fmod(MapProp_GetRenderTime(), 3600.0);
-    if (!(w->skipMask & MAP_SKIP_CLOUDSEA) && w->cloudSea.ready)
+    const unsigned int hidden = MapManager_GetDevHiddenLayers();
+    if (!(w->skipMask & MAP_SKIP_CLOUDSEA) && !(hidden & (MAP_DEV_LAYER_CLOUDS | MAP_DEV_LAYER_FOG)) &&
+        w->cloudSea.ready)
         MapProp_DrawIslandMist(&w->cloudSea, w->mapCenter);
     MapProfile_Mark("map_pre_water");
-    if (!(w->skipMask & MAP_SKIP_WATER)) {
+    if (!(w->skipMask & MAP_SKIP_WATER) && !(hidden & MAP_DEV_LAYER_WATER)) {
         if (w->coastalSea.ready)
             MapProp_DrawWaterOverlay(&w->coastalSea, t);
         if (w->terrainWater.ready)

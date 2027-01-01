@@ -55,11 +55,13 @@ typedef struct {
     MapOreSystem *ores;
     MapTreeSystem *trees;
     unsigned int skipMask;
+    unsigned int hiddenLayers;
 } MapDemShadowCasterCtx;
 enum { MAP_SKIP_SHADOWCASTERS = 1, MAP_SKIP_FLORA = 2, MAP_SKIP_VEGETATION_DEPTH = 4, MAP_SKIP_ROCKS = 8 };
+enum { MAP_DEV_LAYER_SHADOWS = 1, MAP_DEV_LAYER_TREES = 2, MAP_DEV_LAYER_ROCKS = 4 };
 enum { WHITE };
 
-static int floraCalls, treeCalls;
+static int floraCalls, treeCalls, oreCalls;
 static float shadowTime, shadowStrength;
 static Vector2 shadowDirection;
 static void MapProp_DrawFloraShadowCasters(MapFloraSystem *flora)
@@ -75,7 +77,7 @@ static void MapProp_DrawTreeSystemShadowCasters(const MapTreeSystem *trees, Shad
 }
 static double MapProp_GetRenderTime(void) { return 37.0; }
 static void MapProp_DrawOreShadowCasters(MapOreSystem *ores, Shader shader)
-{ (void)ores; (void)shader; }
+{ assert(ores && shader.id == 17); oreCalls++; }
 static bool EnvShadow_HasStaticCache(void) { return false; }
 static Vector3 EnvShadow_GetFocus(void) { return (Vector3){0}; }
 static float EnvShadow_GetHalfExtent(void) { return 18.0f; }
@@ -309,6 +311,19 @@ static void CheckDemWindSnapshot(void)
     assert(floraCalls == 1 && treeCalls == 2);
     assert(shadowTime == 37.0f && shadowStrength == 1.0f);
     assert(shadowDirection.x == 1.0f && shadowDirection.y == 0.0f);
+
+    MapOreSystem ores = {0};
+    ctx.ores = &ores;
+    ctx.flora = &flora;
+    ctx.hiddenLayers = MAP_DEV_LAYER_TREES;
+    MapDem_DefaultShadowCasterCallback(depth, &ctx);
+    assert(floraCalls == 2 && treeCalls == 2 && oreCalls == 1);
+    ctx.hiddenLayers = MAP_DEV_LAYER_ROCKS;
+    MapDem_DefaultShadowCasterCallback(depth, &ctx);
+    assert(floraCalls == 3 && treeCalls == 3 && oreCalls == 1);
+    ctx.hiddenLayers = MAP_DEV_LAYER_SHADOWS;
+    MapDem_DefaultShadowCasterCallback(depth, &ctx);
+    assert(floraCalls == 3 && treeCalls == 3 && oreCalls == 1);
 }
 
 static void CheckMeadowAndFlowerBounds(void)

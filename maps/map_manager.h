@@ -150,6 +150,32 @@ float        MapManager_GetWorldScaleXZ(void);
 float        MapManager_GetWorldScaleY(void);
 bool         MapManager_GetActivePlayableRect(float *minX, float *maxX, float *minZ, float *maxZ);
 
+typedef enum {
+    MAP_DEV_LAYER_TERRAIN   = 1u << 0,
+    MAP_DEV_LAYER_ROCKS     = 1u << 1,
+    MAP_DEV_LAYER_DEBRIS    = 1u << 2,
+    MAP_DEV_LAYER_GRASS     = 1u << 3,
+    MAP_DEV_LAYER_FLOWERS   = 1u << 4,
+    MAP_DEV_LAYER_REEDS     = 1u << 5,
+    MAP_DEV_LAYER_SHRUBS    = 1u << 6,
+    MAP_DEV_LAYER_TREES     = 1u << 7,
+    MAP_DEV_LAYER_BUILDINGS = 1u << 8,
+    MAP_DEV_LAYER_ROADS     = 1u << 9,
+    MAP_DEV_LAYER_WATER     = 1u << 10,
+    MAP_DEV_LAYER_SKY       = 1u << 11,
+    MAP_DEV_LAYER_CLOUDS    = 1u << 12,
+    MAP_DEV_LAYER_FOG       = 1u << 13,
+    MAP_DEV_LAYER_SHADOWS   = 1u << 14,
+} MapDevLandscapeLayer;
+
+/* Transient Open World render overrides. A set bit hides the layer. */
+unsigned int MapManager_GetDevLandscapeLayers(void);
+unsigned int MapManager_GetDevHiddenLayers(void);
+/* Apply at the frame boundary. Zero restores the active map's layers. */
+void MapManager_SetDevHiddenLayers(unsigned int mask);
+/* Map activation publishes the layers it supports. */
+void MapManager_SetDevLandscapeLayers(unsigned int mask);
+
 /* Open World development preview. Bounds use meters and density is a fraction
  * of the authored grass roots, in [0, 1]. Tier indices are short, medium, tall. */
 #define MAP_GRASS_EDIT_TIER_COUNT 3

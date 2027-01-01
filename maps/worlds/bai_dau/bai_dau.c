@@ -2841,6 +2841,8 @@ static void EnsureVillageBaked(void)
 static void DrawVillageCasters(Shader depth, bool staticPass)
 {
     if (!s_ready || depth.id == 0) return;
+    const unsigned int hidden = MapManager_GetDevHiddenLayers();
+    if (hidden & MAP_DEV_LAYER_SHADOWS) return;
 
     Vector3 focus;
     float extent;
@@ -2849,17 +2851,21 @@ static void DrawVillageCasters(Shader depth, bool staticPass)
     SyncVillageKitContext(true);
     const Matrix lightVP = EnvShadow_GetActiveLightVP();
     const bool useBaked = (!s_anyArchLoaded && s_villageStatic.shader.id != 0);
-    VillageScene_DrawShadowCasters(&s_villageScene, depth, staticPass, lightVP, useBaked);
+    if (!(hidden & MAP_DEV_LAYER_BUILDINGS))
+        VillageScene_DrawShadowCasters(&s_villageScene, depth, staticPass, lightVP, useBaked);
     MapWorldStream_DrawCasters(&s_worldStream, depth, staticPass, lightVP);
-    for (int i = 0; i < LANDMARK_COUNT; ++i) {
-        const MapLandmarkTree *tree = &s_landmarks[i];
-        if (MapProp_IsBoxInLight(tree->bounds, lightVP))
-            MapProp_DrawLandmarkTree(tree, WHITE, (Shader){0}, depth, staticPass);
+    if (!(hidden & MAP_DEV_LAYER_TREES)) {
+        for (int i = 0; i < LANDMARK_COUNT; ++i) {
+            const MapLandmarkTree *tree = &s_landmarks[i];
+            if (MapProp_IsBoxInLight(tree->bounds, lightVP))
+                MapProp_DrawLandmarkTree(tree, WHITE, (Shader){0}, depth, staticPass);
+        }
     }
     s_villageCaster = (Shader){0};
 
     if (VillageInCapture(focus, extent, 0.0f, 0.0f, 120.0f)) {
-        MapProp_DrawRockSystemShadowCasters(&s_villageRocks, depth);
+        if (!(hidden & MAP_DEV_LAYER_ROCKS))
+            MapProp_DrawRockSystemShadowCasters(&s_villageRocks, depth);
         if (!staticPass && !GfxDebug_Get()->noGrassShadow) {
             MapProp_DrawFloraShadowCasters(&s_flora);
             // Rice stands in flooded paddy water (which does not sample shadowMap) and
@@ -2867,13 +2873,13 @@ static void DrawVillageCasters(Shader depth, bool staticPass)
             // saves ~2.5ms in the field shadow pass with no visible loss.
         }
     }
-    if (!staticPass && !GfxDebug_Get()->noGrassShadow)
+    if (!staticPass && !(hidden & MAP_DEV_LAYER_GRASS) && !GfxDebug_Get()->noGrassShadow)
         MapFoliageGrid_DrawShadowCasters(&s_worldFoliage, focus, extent, s_time, (Vector2){0.77f, 0.41f}, 0.074f);
-    if (s_roadRocks.ready && focus.x + extent > 350 && focus.x - extent < 2140)
+    if (!(hidden & MAP_DEV_LAYER_ROCKS) && s_roadRocks.ready && focus.x + extent > 350 && focus.x - extent < 2140)
         MapProp_DrawRockSystemShadowCasters(&s_roadRocks, depth);
-    if (s_roadShrubs.ready && !staticPass)
+    if (!(hidden & MAP_DEV_LAYER_SHRUBS) && s_roadShrubs.ready && !staticPass)
         MapProp_DrawShrubShadowCasters(&s_roadShrubs, (Vector3){0}, s_time, (Vector2){0.77f, 0.41f}, 0.12f);
-    if (s_forest.ready)
+    if (!(hidden & MAP_DEV_LAYER_TREES) && s_forest.ready)
         MapProp_DrawTreeSystemShadowCasters(&s_forest, depth, s_time, (Vector2){0.77f, 0.41f}, 0.22f);
 }
 
@@ -2891,6 +2897,7 @@ static void DrawVillageStaticCastersCb(Shader depth, bool staticPass, void *user
 
 void LamKinh_PrepareFrame(Camera3D camera)
 {
+    const unsigned int hidden = MapManager_GetDevHiddenLayers();
     s_camera = camera;
     s_cameraValid = true;
     MapWorldStream_UpdateStreaming(&s_worldStream, camera.position, 1);
@@ -2905,26 +2912,30 @@ void LamKinh_PrepareFrame(Camera3D camera)
     const float jumpDx = foliageFocus.x - s_lastFoliageFocus.x;
     const float jumpDz = foliageFocus.z - s_lastFoliageFocus.z;
     const bool largeJump = (jumpDx * jumpDx + jumpDz * jumpDz > 24.0f * 24.0f);
-    s_lastFoliageFocus = foliageFocus;
-    MapFoliageGrid_Update(&s_worldFoliage, foliageFocus, largeJump ? 0 : 4);
-    for (int i = 0; i < LANDMARK_COUNT; ++i)
-        MapProp_PrepareLandmarkTree(&s_landmarks[i], camera);
+    if (!(hidden & MAP_DEV_LAYER_GRASS)) {
+        s_lastFoliageFocus = foliageFocus;
+        MapFoliageGrid_Update(&s_worldFoliage, foliageFocus, largeJump ? 0 : 4);
+    }
+    if (!(hidden & MAP_DEV_LAYER_TREES)) {
+        for (int i = 0; i < LANDMARK_COUNT; ++i)
+            MapProp_PrepareLandmarkTree(&s_landmarks[i], camera);
+    }
     // 20 m dynamic cascade: matches the meadow caster hard cap (HIGH 20 m) and the
     // authored grass shadowDistance (22 m), so every texel of the cascade can receive
     // grass casters (the old 26 m cascade left a 20-26 m caster-less seam band).
     // 2048 px over 40 m = 1.95 cm/texel; the 105 m static shadow cache dynamically
     // recenters across streamed zones and covers buildings/trees beyond the cascade.
     EnvShadow_SetFocus(camera.target, 20.0f);
-    EnsureVillageBaked();
+    if (!(hidden & MAP_DEV_LAYER_BUILDINGS)) EnsureVillageBaked();
     MapWorldStream_PrepareFrame(&s_worldStream, camera, &s_lighting);
-    if (s_ready) {
+    if (s_ready && !(hidden & MAP_DEV_LAYER_SHADOWS)) {
         MapWorldStream_UpdateStaticShadow(&s_worldStream, camera.target,
                                           (Vector3){5.0f, 0.0f, -15.0f}, 88.0f, 50.0f,
                                           DrawVillageStaticCastersCb, NULL);
     }
-    if (s_roadShrubs.ready) MapProp_PrepareShrubSystem(&s_roadShrubs, (Vector3){0});
-    if (s_forest.ready) MapProp_PrepareTreeSystem(&s_forest, camera);
-    if (s_sky.ready) MapProp_PrepareSkyDome(&s_sky);
+    if (s_roadShrubs.ready && !(hidden & MAP_DEV_LAYER_SHRUBS)) MapProp_PrepareShrubSystem(&s_roadShrubs, (Vector3){0});
+    if (s_forest.ready && !(hidden & MAP_DEV_LAYER_TREES)) MapProp_PrepareTreeSystem(&s_forest, camera);
+    if (s_sky.ready && !(hidden & MAP_DEV_LAYER_SKY)) MapProp_PrepareSkyDome(&s_sky);
 }
 
 // Persistent river/stream mist managed via toolkit MapMistSystem.
@@ -3117,6 +3128,17 @@ void InitLamKinhMap(void)
     static const float devClockTimes[] = {0.25f, 0.375f, 0.50f, 0.625f, 0.75f, 0.875f, 0.0f};
     MapLighting_UseDevTime(&s_lighting, &s_sky, devClockTimes);
     MapManager_SetGrassEditSource(&s_flora, &s_worldFoliage);
+    if (s_ready) {
+        unsigned int layers = MapProp_GetFloraDevLayers(&s_flora) |
+            MAP_DEV_LAYER_TERRAIN | MAP_DEV_LAYER_ROCKS | MAP_DEV_LAYER_TREES |
+            MAP_DEV_LAYER_BUILDINGS | MAP_DEV_LAYER_ROADS | MAP_DEV_LAYER_WATER |
+            MAP_DEV_LAYER_FOG | MAP_DEV_LAYER_SHADOWS;
+        if (s_worldFoliage.initialized || s_rice.ready) layers |= MAP_DEV_LAYER_GRASS;
+        if (s_roadShrubs.ready) layers |= MAP_DEV_LAYER_SHRUBS;
+        if (s_groundDebris.ready) layers |= MAP_DEV_LAYER_DEBRIS;
+        if (s_sky.ready) layers |= MAP_DEV_LAYER_SKY;
+        MapManager_SetDevLandscapeLayers(layers);
+    }
     if (s_region.heights) {
         const Vector3 sunToLight = Vector3Normalize(Vector3Negate(s_lighting.current.sunDirection));
         MapProp_BakeRegionMacroMap(&s_region, BaiDau_RegionCanopyCb, NULL, sunToLight);
@@ -3151,14 +3173,15 @@ void UpdateLamKinhMap(float dt)
     MapProp_EndNatureInteraction();
     MapWorldStream_Update(&s_worldStream, dt, s_focus);
     if (fabsf(s_focus.x) > 255.0f || fabsf(s_focus.z) > 235.0f) return;
-    if (s_rice.ready) MapProp_PrepareMeadow(&s_rice, (Vector3){0});
+    const unsigned int hidden = MapManager_GetDevHiddenLayers();
+    if (s_rice.ready && !(hidden & MAP_DEV_LAYER_GRASS)) MapProp_PrepareMeadow(&s_rice, (Vector3){0});
     if (s_pondWaterSurf.ready) {
         const Vector3 pc = s_pondWaterSurf.config.center;
         const float pr = fmaxf(s_pondWaterSurf.config.radiusX, s_pondWaterSurf.config.radiusZ) + 12.0f;
         const float dx = s_focus.x - pc.x, dz = s_focus.z - pc.z;
         if (dx * dx + dz * dz <= pr * pr) {
             MapProp_UpdateWaterSurface(&s_pondWaterSurf, dt);
-            MapProp_PrepareWaterSurface(&s_pondWaterSurf);
+            if (!(hidden & MAP_DEV_LAYER_WATER)) MapProp_PrepareWaterSurface(&s_pondWaterSurf);
         }
     }
     for (int f = 0; f < RICE_FIELDS; ++f) {
@@ -3167,45 +3190,50 @@ void UpdateLamKinhMap(float dt)
         if (fabsf(s_focus.x - rc.x) <= s_riceWaterSurf[f].config.radiusX + 10.0f &&
             fabsf(s_focus.z - rc.z) <= s_riceWaterSurf[f].config.radiusZ + 10.0f) {
             MapProp_UpdateWaterSurface(&s_riceWaterSurf[f], dt);
-            MapProp_PrepareWaterSurface(&s_riceWaterSurf[f]);
+            if (!(hidden & MAP_DEV_LAYER_WATER)) MapProp_PrepareWaterSurface(&s_riceWaterSurf[f]);
         }
     }
 }
 
 // Lightweight distant village silhouette proxy rendered when viewing Bãi Dâu from >530m
 // (e.g. Núi Mắt Rồng or Lam Kinh approach) so the village remains anchored in the valley.
-static void DrawVillageDistantProxy(Vector3 eye)
+static void DrawVillageDistantProxy(Vector3 eye, unsigned int hidden)
 {
     const float d2 = eye.x * eye.x + eye.z * eye.z;
-    if (d2 > 3200.0f * 3200.0f) return;
+    const unsigned int proxyLayers = MAP_DEV_LAYER_BUILDINGS | MAP_DEV_LAYER_TREES;
+    if (d2 > 3200.0f * 3200.0f || (hidden & proxyLayers) == proxyLayers) return;
     const Color roofClay = PhaseColor((Color){142, 84, 58, 255});
     const Color roofThatch = PhaseColor((Color){158, 134, 92, 255});
     const Color wallBuff = PhaseColor((Color){174, 156, 128, 255});
     const Color crownGreen = PhaseColor((Color){54, 86, 48, 255});
 
     BeginVillageReceiver(s_villageBatch, false);
-    // Đình Làng main hall + pitched terracotta silhouette
-    DrawCube((Vector3){17.0f, YARD_Y + 2.4f, -29.0f}, 16.0f, 4.8f, 9.5f, wallBuff);
-    DrawCube((Vector3){17.0f, YARD_Y + 5.6f, -29.0f}, 18.5f, 2.6f, 11.2f, roofClay);
-    // Village hamlet roof clusters (West / Center / South-East)
-    static const float kClusters[][4] = {
-        {-26.0f, 12.0f, 11.0f, 7.0f},
-        {-12.0f, 26.0f, 10.0f, 6.5f},
-        { 40.0f,  8.0f, 12.0f, 7.5f},
-        { 48.0f, -18.0f, 10.5f, 6.8f},
-        { 28.0f, 34.0f,  9.0f, 6.0f},
-    };
-    for (size_t i = 0; i < sizeof(kClusters) / sizeof(kClusters[0]); ++i) {
-        const float cx = kClusters[i][0], cz = kClusters[i][1];
-        const float sx = kClusters[i][2], sz = kClusters[i][3];
-        DrawCube((Vector3){cx, YARD_Y + 1.8f, cz}, sx, 3.6f, sz, wallBuff);
-        DrawCube((Vector3){cx, YARD_Y + 4.0f, cz}, sx + 1.8f, 1.8f, sz + 1.6f, roofThatch);
+    if (!(hidden & MAP_DEV_LAYER_BUILDINGS)) {
+        // Đình Làng main hall + pitched terracotta silhouette
+        DrawCube((Vector3){17.0f, YARD_Y + 2.4f, -29.0f}, 16.0f, 4.8f, 9.5f, wallBuff);
+        DrawCube((Vector3){17.0f, YARD_Y + 5.6f, -29.0f}, 18.5f, 2.6f, 11.2f, roofClay);
+        // Village hamlet roof clusters (West / Center / South-East)
+        static const float kClusters[][4] = {
+            {-26.0f, 12.0f, 11.0f, 7.0f},
+            {-12.0f, 26.0f, 10.0f, 6.5f},
+            { 40.0f,  8.0f, 12.0f, 7.5f},
+            { 48.0f, -18.0f, 10.5f, 6.8f},
+            { 28.0f, 34.0f,  9.0f, 6.0f},
+        };
+        for (size_t i = 0; i < sizeof(kClusters) / sizeof(kClusters[0]); ++i) {
+            const float cx = kClusters[i][0], cz = kClusters[i][1];
+            const float sx = kClusters[i][2], sz = kClusters[i][3];
+            DrawCube((Vector3){cx, YARD_Y + 1.8f, cz}, sx, 3.6f, sz, wallBuff);
+            DrawCube((Vector3){cx, YARD_Y + 4.0f, cz}, sx + 1.8f, 1.8f, sz + 1.6f, roofThatch);
+        }
     }
-    // Landmark ancient banyan crowns (Đình Banyan & River Banyan)
-    DrawCylinderEx((Vector3){2.0f, YARD_Y + 6.5f, -18.8f}, (Vector3){2.0f, YARD_Y + 13.5f, -18.8f},
-                   11.5f, 5.5f, 8, crownGreen);
-    DrawCylinderEx((Vector3){-60.6f, YARD_Y + 5.0f, -35.3f}, (Vector3){-60.6f, YARD_Y + 10.5f, -35.3f},
-                   8.8f, 4.2f, 8, crownGreen);
+    if (!(hidden & MAP_DEV_LAYER_TREES)) {
+        // Landmark ancient banyan crowns (Đình Banyan & River Banyan)
+        DrawCylinderEx((Vector3){2.0f, YARD_Y + 6.5f, -18.8f}, (Vector3){2.0f, YARD_Y + 13.5f, -18.8f},
+                       11.5f, 5.5f, 8, crownGreen);
+        DrawCylinderEx((Vector3){-60.6f, YARD_Y + 5.0f, -35.3f}, (Vector3){-60.6f, YARD_Y + 10.5f, -35.3f},
+                       8.8f, 4.2f, 8, crownGreen);
+    }
     if (s_villageBatch.shader.id) EndShaderMode();
 }
 
@@ -3216,6 +3244,7 @@ void DrawLamKinhMap(void)
     const Color tint = s_lighting.current.propTint;
     const Vector3 eye = s_cameraValid ? s_camera.position : s_focus;
     const unsigned int skip = MapProp_GetSkipMask();
+    const unsigned int hidden = MapManager_GetDevHiddenLayers();
     const bool inVillageRange = (fabsf(eye.x) <= 530.0f && fabsf(eye.z) <= 485.0f);
     const bool inFloraRange = (fabsf(eye.x) <= 280.0f && fabsf(eye.z) <= 260.0f);
     const bool useBaked = (!s_anyArchLoaded && s_villageStatic.shader.id != 0);
@@ -3226,62 +3255,68 @@ void DrawLamKinhMap(void)
     // Front-to-back opaque ordering for hardware Early-Z / Hi-Z occlusion:
     // 1. Solid foreground village architecture, landmark trees, and rocks.
     if (inVillageRange) {
-        VillageScene_DrawOpaque(&s_villageScene, eye, s_villageStatic, &surfaceState, s_villageDebug, useBaked);
+        if (!(hidden & MAP_DEV_LAYER_BUILDINGS))
+            VillageScene_DrawOpaque(&s_villageScene, eye, s_villageStatic, &surfaceState, s_villageDebug, useBaked);
     } else {
-        DrawVillageDistantProxy(eye);
+        DrawVillageDistantProxy(eye, hidden);
     }
     MapProfile_Mark("map_village");
     MapWorldStream_DrawOpaque(&s_worldStream, eye, &surfaceState);
     MapProfile_Mark("map_stream");
 
-    BeginVillageReceiver(s_landmarkSurface, false);
-    for (int i = 0; i < LANDMARK_COUNT; ++i) {
-        const MapLandmarkTree *tree = &s_landmarks[i];
-        const float range = i == GUAVA_TREE ? 160.0f : 210.0f;
-        const Vector3 center = Vector3Lerp(tree->bounds.min, tree->bounds.max, 0.5f);
-        if (Vector3DistanceSqr(eye, center) < range * range && MapProp_IsBoxVisible(tree->bounds))
-            MapProp_DrawLandmarkTree(tree, PhaseColor(WHITE), s_landmarkSurface.shader, (Shader){0}, false);
+    if (!(hidden & MAP_DEV_LAYER_TREES)) {
+        BeginVillageReceiver(s_landmarkSurface, false);
+        for (int i = 0; i < LANDMARK_COUNT; ++i) {
+            const MapLandmarkTree *tree = &s_landmarks[i];
+            const float range = i == GUAVA_TREE ? 160.0f : 210.0f;
+            const Vector3 center = Vector3Lerp(tree->bounds.min, tree->bounds.max, 0.5f);
+            if (Vector3DistanceSqr(eye, center) < range * range && MapProp_IsBoxVisible(tree->bounds))
+                MapProp_DrawLandmarkTree(tree, PhaseColor(WHITE), s_landmarkSurface.shader, (Shader){0}, false);
+        }
+        if (s_landmarkSurface.shader.id) EndShaderMode();
     }
-    if (s_landmarkSurface.shader.id) EndShaderMode();
     MapProfile_Mark("map_landmarks");
 
-    if (s_roadRocks.ready && eye.x > 130 && eye.x < 2390)
+    if (!(hidden & MAP_DEV_LAYER_ROCKS) && s_roadRocks.ready && eye.x > 130 && eye.x < 2390)
         MapProp_DrawRockSystem(&s_roadRocks, false);
-    if (s_roadShrubs.ready && !(skip & MAP_SKIP_FLORA))
+    if (s_roadShrubs.ready && !(skip & MAP_SKIP_FLORA) && !(hidden & MAP_DEV_LAYER_SHRUBS))
         MapProp_DrawShrubSystem(&s_roadShrubs, origin, s_time, (Vector2){0.77f, 0.41f}, 0.12f);
-    if (inFloraRange) MapProp_DrawRockSystem(&s_villageRocks, false);
+    if (inFloraRange && !(hidden & MAP_DEV_LAYER_ROCKS)) MapProp_DrawRockSystem(&s_villageRocks, false);
     MapProfile_Mark("map_rocks");
 
     // 2. Opaque meadow/flora/rice (already sorted front-to-back) before terrain so Early-Z
     //    culls covered terrain fragments underneath dense grass carpets.
     if (inFloraRange) {
         if (!(skip & MAP_SKIP_FLORA)) MapProp_DrawFloraSystemWithSkipMask(&s_flora, skip);
-        if (s_rice.ready && !(skip & (MAP_SKIP_MEADOW | MAP_SKIP_FLORA)))
+        if (s_rice.ready && !(skip & (MAP_SKIP_MEADOW | MAP_SKIP_FLORA)) && !(hidden & MAP_DEV_LAYER_GRASS))
             MapProp_DrawMeadow(&s_rice, origin, s_time, s_flora.windDirection, kRiceWind);
     }
     MapProfile_Mark("map_rice");
-    if (!(skip & (MAP_SKIP_MEADOW | MAP_SKIP_FLORA)))
+    if (!(skip & (MAP_SKIP_MEADOW | MAP_SKIP_FLORA)) && !(hidden & MAP_DEV_LAYER_GRASS))
         MapFoliageGrid_Draw(&s_worldFoliage, eye, s_time, (Vector2){0.77f, 0.41f}, 0.074f);
     MapProfile_Mark("map_grid");
 
     // 3. Village paddy dikes and local terrain (rivers render transparently after terrain).
-    if (inVillageRange) {
+    if (inVillageRange && !(hidden & MAP_DEV_LAYER_ROADS)) {
         DrawRiceFields();
     }
-    BeginVillageReceiver(s_villageTerrain, false);
-    MapSurfaceTerrainParams terrainParams = kBaiDauTerrainParams;
-    MapPaddyLayout_TerrainParams(&kRiceLayout, &terrainParams.paddyRect,
-                                 &terrainParams.paddyGrid, &terrainParams.paddyGridNS);
-    MapSurface_SetTerrainParams(s_villageTerrain, &terrainParams);
-    const MapSurfaceRoadParams roadParams = MapProp_DefaultDirtRoadParams();
-    MapSurface_SetRoadParams(s_villageTerrain, &roadParams);
-    DrawVillageMesh(s_terrain, tint, s_villageTerrain.shader);
-    if (s_villageTerrain.shader.id) EndShaderMode();
-    if (inVillageRange && s_pondWaterSurf.ready) MapProp_DrawWaterBed(&s_pondWaterSurf, s_time);
+    if (!(hidden & MAP_DEV_LAYER_TERRAIN)) {
+        BeginVillageReceiver(s_villageTerrain, false);
+        MapSurfaceTerrainParams terrainParams = kBaiDauTerrainParams;
+        MapPaddyLayout_TerrainParams(&kRiceLayout, &terrainParams.paddyRect,
+                                     &terrainParams.paddyGrid, &terrainParams.paddyGridNS);
+        MapSurface_SetTerrainParams(s_villageTerrain, &terrainParams);
+        const MapSurfaceRoadParams roadParams = MapProp_DefaultDirtRoadParams();
+        MapSurface_SetRoadParams(s_villageTerrain, &roadParams);
+        DrawVillageMesh(s_terrain, tint, s_villageTerrain.shader);
+        if (s_villageTerrain.shader.id) EndShaderMode();
+    }
+    if (inVillageRange && s_pondWaterSurf.ready && !(hidden & MAP_DEV_LAYER_WATER))
+        MapProp_DrawWaterBed(&s_pondWaterSurf, s_time);
     MapProfile_Mark("map_ground");
 
     // 4. Surfaces that blend over local terrain (cake-yard alpha apron, dynamic props, debris decals).
-    if (inVillageRange) {
+    if (inVillageRange && !(hidden & MAP_DEV_LAYER_BUILDINGS)) {
         SyncVillageKitContext(false);
         s_villageReceivesShadow = true;
         VillageScene_DrawOverlayAndDynamic(&s_villageScene, s_villageStatic, s_villageBatch,
@@ -3289,19 +3324,19 @@ void DrawLamKinhMap(void)
         s_villageReceivesShadow = false;
     }
     MapProfile_Mark("map_overlay");
-    if (inFloraRange) MapProp_DrawDebrisSystem(&s_groundDebris, eye);
+    if (inFloraRange && !(hidden & MAP_DEV_LAYER_DEBRIS)) MapProp_DrawDebrisSystem(&s_groundDebris, eye);
     MapProfile_Mark("map_debris");
 
     // 5. Forest canopies before distant DEM hills and sky so canopies Early-Z occlude background mountains.
-    if (s_forest.ready && !(skip & MAP_SKIP_TREES))
+    if (s_forest.ready && !(skip & MAP_SKIP_TREES) && !(hidden & MAP_DEV_LAYER_TREES))
         MapProp_DrawTreeSystem(&s_forest, s_time, (Vector2){0.77f, 0.41f}, 0.22f);
     MapProfile_Mark("map_trees");
 
     // 6. Distant terrain silhouette & front-to-back regional DEM tiles.
-    if (!s_region.heights) {
+    if (!s_region.heights && !(hidden & MAP_DEV_LAYER_TERRAIN)) {
         DrawMountainSilhouette();
     }
-    if (s_region.tileCount) {
+    if (s_region.tileCount && !(hidden & MAP_DEV_LAYER_TERRAIN)) {
         BeginVillageReceiver(s_villageRegion, false);
         MapProp_DrawRegionTiles(&s_region, eye, 7800.0f, tint, s_villageRegion.shader, s_terrainGrain);
         MapWorldStream_DrawTerrainPatches(&s_worldStream, eye, 7800.0f, tint, s_villageRegion.shader, s_terrainGrain);
@@ -3310,11 +3345,11 @@ void DrawLamKinhMap(void)
     MapProfile_Mark("map_region");
 
     // Feathered road shoulders blend against the regional terrain.
-    if (s_region.heights) DrawApproach();
+    if (s_region.heights && !(hidden & MAP_DEV_LAYER_ROADS)) DrawApproach();
     MapProfile_Mark("map_road");
 
     // 7. Sky dome last: depth-tested at far plane so Early-Z rejects every occluded pixel.
-    if (!(skip & MAP_SKIP_SKY))
+    if (!(skip & MAP_SKIP_SKY) && !(hidden & MAP_DEV_LAYER_SKY))
         MapProp_DrawSkyDome(&s_sky);
     MapProfile_Mark("map_sky");
 }
@@ -3322,8 +3357,9 @@ void DrawLamKinhMap(void)
 void DrawTransparentLamKinhMap(void)
 {
     const unsigned int skip = MapProp_GetSkipMask();
+    const unsigned int hidden = MapManager_GetDevHiddenLayers();
     MapProfile_Mark("map_pre_water");
-    if (s_ready && !(skip & MAP_SKIP_WATER)) {
+    if (s_ready && !(skip & MAP_SKIP_WATER) && !(hidden & MAP_DEV_LAYER_WATER)) {
         const Vector3 eye = s_cameraValid ? s_camera.position : s_focus;
         if (s_regionalRiverSurf.ready) MapProp_DrawWaterOverlay(&s_regionalRiverSurf, s_time);
         if (fabsf(eye.x) <= 530.0f && fabsf(eye.z) <= 485.0f) {
@@ -3336,7 +3372,7 @@ void DrawTransparentLamKinhMap(void)
         MapWorldStream_DrawTransparent(&s_worldStream, eye);
     }
     MapProfile_Mark("map_water");
-    if (!s_cameraValid || Vector3LengthSqr(s_focus) > 156.0f * 156.0f) return;
+    if ((hidden & MAP_DEV_LAYER_FOG) || !s_cameraValid || Vector3LengthSqr(s_focus) > 156.0f * 156.0f) return;
     static const Vector2 locations[] = {
         {-65.0f, -42.0f}, {-59.0f, -26.0f}, {-53.0f, -15.0f}, {-66.0f, 5.0f},
         {-43.0f, -32.0f}, {-39.0f, -22.0f}, {-27.0f, -26.0f}, {-13.0f, -17.0f},

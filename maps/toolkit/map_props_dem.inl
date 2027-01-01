@@ -338,7 +338,8 @@ void MapDem_AddWaterRipple(MapWaterSurface *water, Vector3 position, float radiu
 void MapDem_DefaultShadowCasterCallback(Shader depthShader, void *userData)
 {
     const MapDemShadowCasterCtx *ctx = (const MapDemShadowCasterCtx *)userData;
-    if (!ctx || (ctx->skipMask & MAP_SKIP_SHADOWCASTERS))
+    if (!ctx || (ctx->skipMask & MAP_SKIP_SHADOWCASTERS) ||
+        (ctx->hiddenLayers & MAP_DEV_LAYER_SHADOWS))
         return;
 
     if (!(ctx->skipMask & (MAP_SKIP_FLORA | MAP_SKIP_VEGETATION_DEPTH)))
@@ -346,7 +347,7 @@ void MapDem_DefaultShadowCasterCallback(Shader depthShader, void *userData)
         if (ctx->flora)
             MapProp_DrawFloraShadowCasters(ctx->flora);
 
-        if (ctx->trees && ctx->trees->ready)
+        if (!(ctx->hiddenLayers & MAP_DEV_LAYER_TREES) && ctx->trees && ctx->trees->ready)
         {
             const float time = ctx->flora ? ctx->flora->time : (float)MapProp_GetRenderTime();
             const Vector2 direction = ctx->flora ? ctx->flora->windDirection : (Vector2){1.0f, 0.0f};
@@ -355,10 +356,11 @@ void MapDem_DefaultShadowCasterCallback(Shader depthShader, void *userData)
         }
     }
 
-    if (ctx->ores)
+    if (ctx->ores && !(ctx->hiddenLayers & MAP_DEV_LAYER_ROCKS))
         MapProp_DrawOreShadowCasters((MapOreSystem *)ctx->ores, depthShader);
 
-    if ((ctx->skipMask & MAP_SKIP_ROCKS) || EnvShadow_HasStaticCache() ||
+    if ((ctx->skipMask & MAP_SKIP_ROCKS) || (ctx->hiddenLayers & MAP_DEV_LAYER_ROCKS) ||
+        EnvShadow_HasStaticCache() ||
         !ctx->rocks || !ctx->rocks->ready || !ctx->rocks->items || ctx->rocks->count <= 0)
         return;
 

@@ -1240,6 +1240,7 @@ void MapProp_DrawFloraSystem(MapFloraSystem *flora);
 void MapProp_DrawFloraSystemWithSkipMask(MapFloraSystem *flora, unsigned int skipMask);
 // Try the opaque valley meadow before terrain for draw-order profiling.
 void MapProp_DrawFloraShadowCasters(MapFloraSystem *flora);
+unsigned int MapProp_GetFloraDevLayers(const MapFloraSystem *flora);
 void MapProp_UnloadFloraSystem(MapFloraSystem *flora);
 
 struct MapGrassEditTier;
@@ -1697,6 +1698,7 @@ typedef struct
     struct MapOreSystem *ores;
     struct MapTreeSystem *trees;
     unsigned int skipMask;
+    unsigned int hiddenLayers;
 } MapDemShadowCasterCtx;
 
 void MapDem_DefaultShadowCasterCallback(Shader depthShader, void *userData);

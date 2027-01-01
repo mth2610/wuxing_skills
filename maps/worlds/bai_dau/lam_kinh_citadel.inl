@@ -1057,13 +1057,14 @@ static void LamKinhCitadel_UpdateZone(float dt, Vector3 focus, void *user)
 {
     (void)focus;
     (void)user;
+    const bool renderWater = !(MapManager_GetDevHiddenLayers() & MAP_DEV_LAYER_WATER);
     if (s_lamKinhWestLakeSurf.ready) {
         MapProp_UpdateWaterSurface(&s_lamKinhWestLakeSurf, dt);
-        MapProp_PrepareWaterSurface(&s_lamKinhWestLakeSurf);
+        if (renderWater) MapProp_PrepareWaterSurface(&s_lamKinhWestLakeSurf);
     }
     if (s_lamKinhWellSurf.ready) {
         MapProp_UpdateWaterSurface(&s_lamKinhWellSurf, dt);
-        MapProp_PrepareWaterSurface(&s_lamKinhWellSurf);
+        if (renderWater) MapProp_PrepareWaterSurface(&s_lamKinhWellSurf);
     }
 }
 
@@ -1071,8 +1072,9 @@ static void LamKinhCitadel_PrepareZone(Camera3D camera, const MapLightingControl
 {
     (void)user;
     if (!s_region.heights) return;
-    MapProp_PrepareLandmarkTree(&s_lamKinhGardenBanyan, camera);
-    if (!s_anyArchLoaded && s_villageStatic.shader.id != 0) {
+    const unsigned int hidden = MapManager_GetDevHiddenLayers();
+    if (!(hidden & MAP_DEV_LAYER_TREES)) MapProp_PrepareLandmarkTree(&s_lamKinhGardenBanyan, camera);
+    if (!(hidden & MAP_DEV_LAYER_BUILDINGS) && !s_anyArchLoaded && s_villageStatic.shader.id != 0) {
         VillageScene_Sync(&s_lamKinhScene, lighting, BaiDauGroupVariantCb, NULL, BaiDauBeforeBakeCb, NULL);
         s_villageCaster = (Shader){0};
     }
@@ -1082,10 +1084,12 @@ static void LamKinhCitadel_DrawOpaqueZone(Vector3 eye, const MapSurfaceLightingS
 {
     (void)user;
     if (!s_region.heights) return;
+    const unsigned int hidden = MapManager_GetDevHiddenLayers();
     const bool useBaked = (!s_anyArchLoaded && s_villageStatic.shader.id != 0);
-    VillageScene_DrawOpaque(&s_lamKinhScene, eye, s_villageStatic, surfaceState, s_villageDebug, useBaked);
+    if (!(hidden & MAP_DEV_LAYER_BUILDINGS))
+        VillageScene_DrawOpaque(&s_lamKinhScene, eye, s_villageStatic, surfaceState, s_villageDebug, useBaked);
 
-    if (s_lamKinhGardenBanyan.detail.meshCount > 0) {
+    if (!(hidden & MAP_DEV_LAYER_TREES) && s_lamKinhGardenBanyan.detail.meshCount > 0) {
         const Vector3 center = Vector3Lerp(s_lamKinhGardenBanyan.bounds.min, s_lamKinhGardenBanyan.bounds.max, 0.5f);
         if (Vector3DistanceSqr(eye, center) < 240.0f * 240.0f && MapProp_IsBoxVisible(s_lamKinhGardenBanyan.bounds)) {
             BeginVillageReceiver(s_landmarkSurface, false);
@@ -1094,16 +1098,20 @@ static void LamKinhCitadel_DrawOpaqueZone(Vector3 eye, const MapSurfaceLightingS
         }
     }
 
-    MapProp_DrawRockSystem(&s_lamKinhRocks, false);
+    if (!(hidden & MAP_DEV_LAYER_ROCKS)) MapProp_DrawRockSystem(&s_lamKinhRocks, false);
 
-    if (s_lamKinhWestLakeSurf.ready) MapProp_DrawWaterBed(&s_lamKinhWestLakeSurf, s_time);
-    if (s_lamKinhWellSurf.ready) MapProp_DrawWaterBed(&s_lamKinhWellSurf, s_time);
+    if (!(hidden & MAP_DEV_LAYER_WATER)) {
+        if (s_lamKinhWestLakeSurf.ready) MapProp_DrawWaterBed(&s_lamKinhWestLakeSurf, s_time);
+        if (s_lamKinhWellSurf.ready) MapProp_DrawWaterBed(&s_lamKinhWellSurf, s_time);
+    }
 
-    SyncVillageKitContext(false);
-    s_villageReceivesShadow = true;
-    VillageScene_DrawOverlayAndDynamic(&s_lamKinhScene, s_villageStatic, s_villageBatch,
-                                       surfaceState, s_villageDebug, useBaked);
-    s_villageReceivesShadow = false;
+    if (!(hidden & MAP_DEV_LAYER_BUILDINGS)) {
+        SyncVillageKitContext(false);
+        s_villageReceivesShadow = true;
+        VillageScene_DrawOverlayAndDynamic(&s_lamKinhScene, s_villageStatic, s_villageBatch,
+                                           surfaceState, s_villageDebug, useBaked);
+        s_villageReceivesShadow = false;
+    }
 }
 
 static void LamKinhCitadel_DrawTransparentZone(Vector3 eye, void *user)
@@ -1121,12 +1129,15 @@ static void LamKinhCitadel_DrawCastersZone(Shader depth, bool staticPass, Matrix
 {
     (void)user;
     if (!s_region.heights) return;
+    const unsigned int hidden = MapManager_GetDevHiddenLayers();
     const bool useBaked = (!s_anyArchLoaded && s_villageStatic.shader.id != 0);
-    VillageScene_DrawShadowCasters(&s_lamKinhScene, depth, staticPass, lightVP, useBaked);
-    if (s_lamKinhGardenBanyan.detail.meshCount > 0 && MapProp_IsBoxInLight(s_lamKinhGardenBanyan.bounds, lightVP)) {
+    if (!(hidden & MAP_DEV_LAYER_BUILDINGS))
+        VillageScene_DrawShadowCasters(&s_lamKinhScene, depth, staticPass, lightVP, useBaked);
+    if (!(hidden & MAP_DEV_LAYER_TREES) && s_lamKinhGardenBanyan.detail.meshCount > 0 &&
+        MapProp_IsBoxInLight(s_lamKinhGardenBanyan.bounds, lightVP)) {
         MapProp_DrawLandmarkTree(&s_lamKinhGardenBanyan, WHITE, (Shader){0}, depth, staticPass);
     }
-    MapProp_DrawRockSystemShadowCasters(&s_lamKinhRocks, depth);
+    if (!(hidden & MAP_DEV_LAYER_ROCKS)) MapProp_DrawRockSystemShadowCasters(&s_lamKinhRocks, depth);
 }
 
 static void LamKinhCitadel_ResolveCollisionZone(Vector3 *pos, float agentRadius, float stepHeight,
@@ -1211,6 +1222,7 @@ static void LamKinhCitadel_DrawProxyZone(Vector3 eye, const MapSurfaceLightingSt
 {
     (void)user;
     if (!s_region.heights || s_villageStatic.shader.id == 0) return;
+    if (MapManager_GetDevHiddenLayers() & MAP_DEV_LAYER_BUILDINGS) return;
     if (!s_lamKinhProxyInit) {
         VillageScene_Init(&s_lamKinhProxyScene, kLamKinhProxyGroups, 1);
         s_lamKinhProxyInit = true;

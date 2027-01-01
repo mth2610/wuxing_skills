@@ -6,6 +6,7 @@
 #include "environment/atmosphere.h"
 #include "environment/weather_system.h"
 #include "environment/wind/wind_system.h"
+#include "environment/volumetric/froxel_fog.h"
 #include "environment/volumetric/volumetric_fog.h"
 #include "post_process/post_fx.h"
 #include "post_process/scene_targets.h"
@@ -31,9 +32,41 @@ static bool (*s_getDevTime)(float *);
 static void (*s_previewDevTime)(const float *);
 static bool s_devTimeOverride;
 static float s_devTimeValue;
+static unsigned int s_devLandscapeLayers;
+static unsigned int s_devHiddenLayers;
 
 void MapManager_SetBeforeSwitchCallback(MapBeforeSwitchFn fn) {
     s_beforeSwitchCb = fn;
+}
+
+unsigned int MapManager_GetDevLandscapeLayers(void)
+{
+    return s_scaleMode == MAP_SCALE_OPEN_WORLD ? s_devLandscapeLayers : 0u;
+}
+
+unsigned int MapManager_GetDevHiddenLayers(void)
+{
+    return s_devHiddenLayers & MapManager_GetDevLandscapeLayers();
+}
+
+void MapManager_SetDevHiddenLayers(unsigned int mask)
+{
+    mask &= MapManager_GetDevLandscapeLayers();
+    const unsigned int changed = s_devHiddenLayers ^ mask;
+    if (!changed) return;
+    s_devHiddenLayers = mask;
+    if (changed & (MAP_DEV_LAYER_ROCKS | MAP_DEV_LAYER_TREES |
+                   MAP_DEV_LAYER_BUILDINGS | MAP_DEV_LAYER_SHADOWS))
+        EnvShadow_InvalidateStaticCache();
+    VolumetricFog_InvalidateTemporal();
+    if (changed & MAP_DEV_LAYER_FOG) FroxelFog_InvalidateHistory();
+    SceneTargets_InvalidateViewHistory();
+}
+
+void MapManager_SetDevLandscapeLayers(unsigned int mask)
+{
+    s_devLandscapeLayers = mask;
+    s_devHiddenLayers &= mask;
 }
 
 void MapManager_SetGrassEditSource(MapFloraSystem *flora, MapFoliageGrid *grid)
@@ -649,6 +682,7 @@ static void MapManager_ResetVegetationInteraction(void) {
 }
 
 void MapManager_Unload(void) {
+    MapManager_SetDevLandscapeLayers(0);
     MapManager_SetDevTimeSource(NULL, NULL);
     MapManager_SetGrassEditSource(NULL, NULL);
     if (s_initialized && s_mapCount > 0) {
@@ -687,6 +721,7 @@ int MapManager_GetActiveIndex(void) {
 
 void MapManager_SetActiveIndex(int index) {
     if (index >= 0 && index < s_mapCount) {
+        MapManager_SetDevLandscapeLayers(0);
         MapManager_SetDevTimeSource(NULL, NULL);
         MapManager_SetGrassEditSource(NULL, NULL);
         if (s_beforeSwitchCb) s_beforeSwitchCb();
@@ -746,7 +781,10 @@ void MapManager_SetActiveIndex(int index) {
 }
 
 void MapManager_SetScaleMode(MapScaleMode mode) {
-    if(mode==MAP_SCALE_MOBA || mode==MAP_SCALE_OPEN_WORLD) s_scaleMode = mode;
+    if ((mode == MAP_SCALE_MOBA || mode == MAP_SCALE_OPEN_WORLD) && mode != s_scaleMode) {
+        MapManager_SetDevHiddenLayers(0);
+        s_scaleMode = mode;
+    }
 }
 
 MapScaleMode MapManager_GetScaleMode(void) {

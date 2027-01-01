@@ -116,11 +116,14 @@ static struct {
     MapGrassEditSettings pending;
     MapGrassEditSettings defaults;
     unsigned int tierMask;
+    unsigned int pendingHiddenLayers;
     int mapIndex;
     int tier;
     int dragRow;
     bool enabled;
     bool open;
+    bool appearanceTab;
+    bool layersQueued;
     bool dirty;
     bool applyQueued;
     bool timeQueued;
@@ -128,6 +131,27 @@ static struct {
     float time;
     const char *status;
 } s_landscapeEditor;
+
+static const struct {
+    unsigned int flag;
+    const char *label;
+} kLandscapeLayers[] = {
+    { MAP_DEV_LAYER_TERRAIN, "Địa hình" },
+    { MAP_DEV_LAYER_ROCKS, "Đá" },
+    { MAP_DEV_LAYER_DEBRIS, "Vật nhỏ" },
+    { MAP_DEV_LAYER_GRASS, "Cỏ" },
+    { MAP_DEV_LAYER_FLOWERS, "Hoa" },
+    { MAP_DEV_LAYER_REEDS, "Lau sậy" },
+    { MAP_DEV_LAYER_SHRUBS, "Bụi cây" },
+    { MAP_DEV_LAYER_TREES, "Cây lớn" },
+    { MAP_DEV_LAYER_BUILDINGS, "Công trình" },
+    { MAP_DEV_LAYER_ROADS, "Đường" },
+    { MAP_DEV_LAYER_WATER, "Mặt nước" },
+    { MAP_DEV_LAYER_SKY, "Bầu trời" },
+    { MAP_DEV_LAYER_CLOUDS, "Biển mây" },
+    { MAP_DEV_LAYER_FOG, "Sương mù" },
+    { MAP_DEV_LAYER_SHADOWS, "Bóng cảnh quan" }
+};
 
 typedef struct {
     bool      active;
@@ -590,7 +614,10 @@ static void GameScreen_CloseLandscapeEditor(void)
 static void GameScreen_ResetLandscapeEditor(void)
 {
     if (s_landscapeEditor.enabled)
+    {
         MapManager_ResetDevTime();
+        MapManager_SetDevHiddenLayers(0);
+    }
     memset(&s_landscapeEditor, 0, sizeof(s_landscapeEditor));
     s_landscapeEditor.mapIndex = -1;
 }
@@ -618,6 +645,7 @@ static void GameScreen_UpdateLandscapeEditor(void)
     {
         s_landscapeEditor.mapIndex = mapIndex;
         s_landscapeEditor.tierMask = 0;
+        s_landscapeEditor.layersQueued = false;
         s_landscapeEditor.dragRow = 0;
         s_landscapeEditor.dirty = false;
         s_landscapeEditor.applyQueued = false;
@@ -637,6 +665,11 @@ static void GameScreen_UpdateLandscapeEditor(void)
     }
 
     // Commit edits before the map update and outside scene/UI drawing.
+    if (s_landscapeEditor.layersQueued)
+    {
+        MapManager_SetDevHiddenLayers(s_landscapeEditor.pendingHiddenLayers);
+        s_landscapeEditor.layersQueued = false;
+    }
     if (s_landscapeEditor.applyQueued)
     {
         s_landscapeEditor.applyQueued = false;
@@ -693,29 +726,59 @@ static bool GameScreen_DrawLandscapeSlider(const WuxiaUIContext *ctx, Rectangle 
     return changed;
 }
 
-static void GameScreen_DrawLandscapeEditor(const WuxiaUIContext *ctx)
+static void GameScreen_DrawLandscapeLayers(unsigned int supported, float frameMs,
+                                           float left, float top, float width, float s)
 {
-    const Rectangle safe = ctx->safeRect;
-    const float s = fminf(ctx->scale, fminf(safe.width / 360.0f, safe.height / 368.0f));
-    const float height = s_landscapeEditor.tierMask == 0 ? 126.0f : 352.0f;
-    const Rectangle panel = {safe.x + safe.width - 352.0f * s, safe.y + 8.0f * s, 344.0f * s, height * s};
-    const float left = panel.x + 16.0f * s;
-    const float top = panel.y;
-    const float width = panel.width - 32.0f * s;
     const float right = left + width;
-    const bool dragging = s_landscapeEditor.dragRow != 0;
-    if (!ctx->pointerDown && !ctx->pointerPressed)
-        s_landscapeEditor.dragRow = 0;
+    const unsigned int hidden = (s_landscapeEditor.layersQueued
+                                 ? s_landscapeEditor.pendingHiddenLayers
+                                 : MapManager_GetDevHiddenLayers()) & supported;
+    unsigned int nextHidden = hidden;
 
-    WuxiaUI_DrawPanelAlpha(panel, WUXIA_GOLD, true, 0.95f);
-    WuxiaUI_DrawTextTitle("Cảnh quan", left, top + 10.0f * s, 21.0f * s, WUXIA_GOLD_BRIGHT);
-    if (WuxiaUI_DrawTagChip((Rectangle){right - 55.0f * s, top + 10.0f * s, 55.0f * s, 23.0f * s},
-                            "Đóng", WUXIA_GOLD_DIM, false) && !dragging)
+    WuxiaUI_DrawTextMedium(TextFormat("%d FPS  ·  %.1f ms", GetFPS(), frameMs),
+                           left, top + 83.0f * s, 13.0f * s, WUXIA_GOLD_BRIGHT);
+    if (supported == 0)
     {
-        GameScreen_CloseLandscapeEditor();
+        WuxiaUI_DrawText("Bản đồ chưa hỗ trợ bật/tắt lớp", left, top + 114.0f * s,
+                         13.0f * s, WUXIA_TEXT_MUTED);
         return;
     }
 
+    if (WuxiaUI_DrawTagChip((Rectangle){right - 106.0f * s, top + 77.0f * s, 106.0f * s, 24.0f * s},
+                            "Hiện tất cả", hidden ? WUXIA_JADE : WUXIA_TEXT_MUTED, false))
+        nextHidden = 0;
+
+    const float gap = 8.0f * s;
+    const float chipWidth = (width - gap) * 0.5f;
+    int cell = 0;
+    for (size_t i = 0; i < sizeof(kLandscapeLayers) / sizeof(kLandscapeLayers[0]); ++i)
+    {
+        const unsigned int flag = kLandscapeLayers[i].flag;
+        if ((supported & flag) == 0) continue;
+        const Rectangle chip = {left + (cell % 2) * (chipWidth + gap),
+                                top + (113.0f + (cell / 2) * 32.0f) * s,
+                                chipWidth, 28.0f * s};
+        const bool shown = (hidden & flag) == 0;
+        const char *label = TextFormat("%s · %s", kLandscapeLayers[i].label, shown ? "Bật" : "Tắt");
+        const Color accent = shown ? WUXIA_JADE : WUXIA_TEXT_MUTED;
+        if (WuxiaUI_DrawTagChip(chip, NULL, accent, shown))
+            nextHidden ^= flag;
+        WuxiaUI_DrawTextCentered(label, chip, 12.5f * s, shown ? WUXIA_GOLD_BRIGHT : WUXIA_TEXT_MUTED);
+        ++cell;
+    }
+
+    if (nextHidden != hidden)
+    {
+        s_landscapeEditor.pendingHiddenLayers = nextHidden;
+        s_landscapeEditor.layersQueued = true;
+    }
+}
+
+static void GameScreen_DrawLandscapeAppearance(const WuxiaUIContext *ctx,
+                                               float left, float top, float width, float s)
+{
+    const float right = left + width;
+    const bool dragging = s_landscapeEditor.dragRow != 0;
     float time;
     if (MapManager_GetDevTime(&time))
     {
@@ -802,6 +865,54 @@ static void GameScreen_DrawLandscapeEditor(const WuxiaUIContext *ctx)
         WuxiaUI_DrawText(s_landscapeEditor.status, left, top + 328.0f * s, 12.0f * s, WUXIA_TEXT_MUTED);
     else if (s_landscapeEditor.dirty)
         WuxiaUI_DrawText("Có thay đổi chờ áp dụng", left, top + 328.0f * s, 12.0f * s, WUXIA_GOLD_BRIGHT);
+}
+
+static void GameScreen_DrawLandscapeEditor(const WuxiaUIContext *ctx, float frameMs)
+{
+    const bool appearanceTab = s_landscapeEditor.appearanceTab;
+    const unsigned int supported = MapManager_GetDevLandscapeLayers();
+    float height;
+    if (appearanceTab)
+        height = (s_landscapeEditor.tierMask == 0 ? 126.0f : 352.0f) + 32.0f;
+    else
+    {
+        int visibleLayers = 0;
+        for (size_t i = 0; i < sizeof(kLandscapeLayers) / sizeof(kLandscapeLayers[0]); ++i)
+            if (supported & kLandscapeLayers[i].flag) ++visibleLayers;
+        height = 121.0f + ((visibleLayers + 1) / 2) * 32.0f;
+        if (visibleLayers == 0) height = 146.0f;
+    }
+
+    const Rectangle safe = ctx->safeRect;
+    const float s = fminf(ctx->scale, fminf(safe.width / 360.0f, safe.height / (height + 16.0f)));
+    const Rectangle panel = {safe.x + safe.width - 352.0f * s, safe.y + 8.0f * s, 344.0f * s, height * s};
+    const float left = panel.x + 16.0f * s;
+    const float top = panel.y;
+    const float width = panel.width - 32.0f * s;
+    const float right = left + width;
+    if (!ctx->pointerDown && !ctx->pointerPressed && !ctx->pointerReleased)
+        s_landscapeEditor.dragRow = 0;
+    const bool dragging = s_landscapeEditor.dragRow != 0;
+
+    WuxiaUI_DrawPanelAlpha(panel, WUXIA_GOLD, true, 0.95f);
+    WuxiaUI_DrawTextTitle("Cảnh quan", left, top + 10.0f * s, 21.0f * s, WUXIA_GOLD_BRIGHT);
+    if (WuxiaUI_DrawTagChip((Rectangle){right - 55.0f * s, top + 10.0f * s, 55.0f * s, 23.0f * s},
+                            "Đóng", WUXIA_GOLD_DIM, false) && !dragging)
+    {
+        GameScreen_CloseLandscapeEditor();
+        return;
+    }
+    if (WuxiaUI_DrawUnderlineTab((Rectangle){left, top + 40.0f * s, width * 0.5f, 28.0f * s},
+                                  "Lớp hiển thị", WUXIA_JADE, !appearanceTab, 13.0f * s) && !dragging)
+        s_landscapeEditor.appearanceTab = false;
+    if (WuxiaUI_DrawUnderlineTab((Rectangle){left + width * 0.5f, top + 40.0f * s, width * 0.5f, 28.0f * s},
+                                  "Giờ và cỏ", WUXIA_JADE, appearanceTab, 13.0f * s) && !dragging)
+        s_landscapeEditor.appearanceTab = true;
+
+    if (appearanceTab)
+        GameScreen_DrawLandscapeAppearance(ctx, left, top + 32.0f * s, width, s);
+    else
+        GameScreen_DrawLandscapeLayers(supported, frameMs, left, top, width, s);
 }
 
 static void EquipBotVariedLoadout(int botId, int seed)
@@ -1090,6 +1201,7 @@ bool GameScreen_IsExploreLamKinh(void)
 
 void GameScreen_Shutdown(void)
 {
+    GameScreen_ResetLandscapeEditor();
     if (!s_chapterActive && !s_chapterPrewarmed) return;
     BaiDauEpisode_Unload();
     s_chapterPrewarmed = false;
@@ -3807,13 +3919,12 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
     }
 
     // --- 6. TOP-RIGHT: Minimalist WWM Medallion Strip + Subtle Sub-line ---
+    static float s_hudFrameMsAvg = 16.6f;
+    const float curMs = GetFrameTime() * 1000.0f;
+    if (curMs > 0.1f && curMs < 250.0f)
+        s_hudFrameMsAvg += (curMs - s_hudFrameMsAvg) * 0.08f;
     if (s_state == GAME_FIGHTING && !UI_IsLoadoutOpen() && !UI_Hub_IsModalOpen() && !owModalBlocked && !landscapeOpen)
     {
-        static float s_hudFrameMsAvg = 16.6f;
-        float curMs = GetFrameTime() * 1000.0f;
-        if (curMs > 0.1f && curMs < 250.0f)
-            s_hudFrameMsAvg += (curMs - s_hudFrameMsAvg) * 0.08f;
-
         if (IsKeyPressed(KEY_F4))
         {
             GameScreen_CycleTargetFPS();
@@ -3903,7 +4014,7 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
     }
 
     if (drawLandscape)
-        GameScreen_DrawLandscapeEditor(ctx);
+        GameScreen_DrawLandscapeEditor(ctx, s_hudFrameMsAvg);
 
     // --- 7. CENTER STATE OVERLAYS ---
     if (s_state == GAME_ARENA_INTRO)
