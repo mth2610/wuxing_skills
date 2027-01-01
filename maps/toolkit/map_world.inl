@@ -1081,15 +1081,15 @@ void MapWorld_Update(MapWorldRuntime *w, float dt)
     const MapWorldConfig *cfg = w->config;
     MapProp_ResetNatureRenderStats();
 
-    // Unified player grass parting on EVERY map
+    // Keep flora time and the wind cache in the same interaction update.
     MapProp_BeginNatureInteraction(camera.target, dt);
+    MapProp_UpdateFloraSystem(&w->flora, camera.target, dt);
     MapProp_AddNatureWindVorticles(w->flora.time);
     if (w->hasPlayerInteractor && w->playerRadius > 0.01f) {
         MapProp_AddNatureInteractor(w->playerPos, 1.15f, 1.25f);
     }
     MapProp_EndNatureInteraction();
 
-    MapProp_UpdateFloraSystem(&w->flora, camera.target, dt);
     if (w->trees.ready)
         MapProp_PrepareTreeSystem(&w->trees, camera);
     if (cfg->terrainWaterHasObstacles)

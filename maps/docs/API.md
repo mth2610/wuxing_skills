@@ -425,6 +425,7 @@ Cloud noise uses a separate raw unit; it must not replace the turf's SPECULAR/ME
 - The Vulkan visibility buffer starts with two float32 values per root (8 bytes). Compute stores the world-space distance multiplier and habitat for visible roots. The ID lists follow this region. Vertex shaders recompute distance to the current eye even when the prepared list is reused. Shadow visibility remains independent.
 - `MapProp_BeginVelocityFrame()` resets the meadow, cỏ lau and tree queues. After opaque draws, `MapProp_HasDynamicVelocityDraws()` reports whether any queue has work. TAA skips an empty velocity pass unless velocity inspection is active. The velocity fragments write motion to attachment 0 and flags to attachment 1.
 - Lit, shadow and velocity cỏ lau shaders use `colau_wind.glsl` + `meadow_wave.glsl` for circular-arc tangent-rolled bending and delayed tip lag modulated strictly by live Core Wind velocity (zero motion when wind is zero).
+- `meadow_wave.glsl` projects grass and cỏ lau gust waves along the base Core Wind direction. Local wind and flutter still drive each blade's bend. `MapWorld_Update` advances flora time inside the nature interaction update so the wind cache uses the time passed to the rendering passes.
 - Grass and cỏ lau share one 256×128 RGBA8 asymmetric gust-wave LUT (`map_props_wind_wave.inl`, slot 7: `R`=stalk pressure, `G`=delayed tip wave, `B`=grazing crest shimmer, `A`=crosswind curl). Parametric grass uses 4-segment hero blades / 2-segment mid+far curves (`vertices=63/35` for 7-blade clumps), quadratic distance optical-coverage compensation, and cool-trough / warm-crest wind-wave shimmer.
 - Flower petal veins keep the existing distance blend and also fade their oscillating color and micro-normal with `fwidth(veinPhase)`. The opacity and geometry stay in the existing pass.
 - `MapMeadowStyle.botanicalVariation` in `maps/toolkit/map_props_nature.inl` defaults to zero for existing shapes; values in [0,1] mix spatially coherent arches with rare broad/needle accents. Height stretching inversely scales width to retain approximate blade area; control-point structure and stable botanical identities remain shared across LODs. Verdant opts into 1.0.
@@ -1318,6 +1319,7 @@ Cloud noise uses a separate ResourceManager mipmapped trilinear/repeat variant. 
 
 | Date | Editor (human/AI) | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2027-01-01 | Codex | Meadow gust direction and flora update timing | `meadow_wave.glsl`, `meadow_bend.glsl`, `map_world.inl` | Ground-truth |
 | 2027-01-01 | Codex | Debris visibility and map profiling | `map_props_debris.inl`, `debris_instanced.vs`, `map_profile.h`, `map_world.inl`, `bai_dau.c`, `scripts/summarize_map_passes.py` | Ground-truth |
 | 2026-12-31 | Codex | Meadow compute fields, near template and velocity queues | `map_props_meadow_parametric.inl`, `meadow_cull.comp`, `map_props_nature.inl`, `main.c` | Ground-truth |
 | 2026-12-31 | Codex | §1b Ground displacement query | `map_manager.h`, `map_manager.c`, `default_arena.c` | Ground-truth |

@@ -33,32 +33,31 @@ void MeadowBendAt(inout vec3 spineCenter, vec3 rootLocal, vec3 rootWorld, vec2 b
     windBend = NatureVegetationWindBend(
         rootWorld, bladeWindUV, evalTime, u_windStrength * windCompliance * bladeStiffness, maxAllowedBend);
 
-    // Modulate rolling gust waves strictly along live Core Wind (zero motion & shimmer when wind is zero).
+    // Local Core Wind drives flex, while the gust envelope travels with the map wind.
     float rawWindSq = dot(windBend, windBend);
     if (rawWindSq > 1e-8) {
-        float rawWindLen = sqrt(rawWindSq);
-        vec2 wDir = windBend / rawWindLen;
-        vec2 wPerp = vec2(-wDir.y, wDir.x);
+        vec2 crossBend = vec2(-windBend.y, windBend.x);
         if (u_windWaveEnabled != 0) {
-            float waveSpeed = clamp(length(u_windBaseVelocity.xz), 1.8, 7.5);
-            vec4 gust = MeadowSampleGustWave(rootWorld.xz, wDir, evalTime, waveSpeed);
+            vec4 gust = MeadowSampleGustWave(rootWorld.xz, evalTime);
             // Stalk responds with R, tips trail behind with G, leeward eddies swirl with A.
             float lag = clamp(0.10 + 0.73 * h, 0.0, 1.0);
             float pressure = mix(gust.r, gust.g, lag);
             float gustGain = mix(0.22, 1.38, pressure);
             float eddy = (gust.a - 0.5) * 0.52 + (clumpStiffHash - 0.5) * 0.24;
-            windBend = (wDir * gustGain + wPerp * eddy) * rawWindLen;
+            windBend = windBend * gustGain + crossBend * eddy;
             // Drive crest shimmer from physical deflection ratio so gentle maps (windStrength~0.09)
             // still show sweeping Bach-Lau-Song wave ribbons while zero wind gives strictly 0.
-            float physWindAct = clamp(rawWindLen / max(bladeHeightEst * 0.16, 0.05), 0.0, 1.15);
+            float physWindAct = clamp(sqrt(rawWindSq) / max(bladeHeightEst * 0.16, 0.05), 0.0, 1.15);
             waveShimmer = clamp((gust.b - 0.24) * 1.35 * physWindAct, -0.24, 1.10);
         } else {
-            float waveCoord = dot(rootWorld.xz, wDir) * 0.22 - evalTime * (0.85 + 0.30 * min(u_windStrength, 2.0))
+            vec2 waveDir = MeadowWindWaveDirection();
+            vec2 wavePerp = vec2(-waveDir.y, waveDir.x);
+            float waveCoord = dot(rootWorld.xz, waveDir) * 0.22 - evalTime * (0.85 + 0.30 * min(u_windStrength, 2.0))
                             + (clumpStiffHash - 0.5) * 1.15;
-            float crossCoord = dot(rootWorld.xz, wPerp) * 0.13;
+            float crossCoord = dot(rootWorld.xz, wavePerp) * 0.13;
             float gustWave = 0.5 + 0.5 * sin(waveCoord + 1.35 * sin(crossCoord + 0.6));
             float crossFlutter = (clumpStiffHash - 0.5) * 0.44;
-            windBend = (windBend + wPerp * (rawWindLen * crossFlutter)) * mix(0.14, 0.82, gustWave * gustWave);
+            windBend = (windBend + crossBend * crossFlutter) * mix(0.14, 0.82, gustWave * gustWave);
             waveShimmer = (gustWave * gustWave - 0.22) * clamp(u_windStrength * windCompliance, 0.0, 1.0);
         }
     }

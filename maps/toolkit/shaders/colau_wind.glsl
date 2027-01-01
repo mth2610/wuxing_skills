@@ -45,8 +45,7 @@ CoLauArcState CoLauEvalArcAt(vec3 rootLocal, vec3 rootWorld, float stemH, float 
         vec2 wPerp = vec2(-wDir.y, wDir.x);
         float gustStrength = clamp(rawWindLen / max(stemH * 0.16, 0.18), 0.0, 1.45);
         if (u_windWaveEnabled != 0) {
-            float waveSpeed = clamp(length(u_windBaseVelocity.xz), 1.8, 7.5);
-            vec4 gust = MeadowSampleGustWave(rootWorld.xz, wDir, evalTime, waveSpeed);
+            vec4 gust = MeadowSampleGustWave(rootWorld.xz, evalTime);
             // Stalk bends with R, silky plume trails behind with G, eddies swirl with A.
             float lag = mix(0.24, 0.96, yNorm);
             float pressure = mix(gust.r, gust.g, lag);

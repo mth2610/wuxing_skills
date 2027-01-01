@@ -4,11 +4,21 @@
 uniform sampler2D u_windWaveMap;
 uniform int u_windWaveEnabled;
 
+vec2 MeadowWindWaveDirection()
+{
+    // The wave travels along the map wind. Blade flutter changes the bend, but
+    // rotating world coordinates with it can sweep several metres in one frame.
+    vec2 baseWind = u_windBaseVelocity.xz;
+    float speedSq = dot(baseWind, baseWind);
+    return (speedSq > 1e-8) ? baseWind * inversesqrt(speedSq) : vec2(1.0, 0.0);
+}
+
 // Returns (R=stalk pressure, G=delayed tip wave, B=grazing shimmer, A=crosswind eddy).
 // Caller only invokes when live wind magnitude is non-zero.
-vec4 MeadowSampleGustWave(vec2 worldXZ, vec2 windDir, float evalTime, float windSpeed)
+vec4 MeadowSampleGustWave(vec2 worldXZ, float evalTime)
 {
-    float speed = clamp(windSpeed, 1.2, 8.5);
+    vec2 windDir = MeadowWindWaveDirection();
+    float speed = clamp(length(u_windBaseVelocity.xz), 1.8, 7.5);
     float offset = mod(-evalTime * speed + 2.2, 64.0) * (1.0 / 64.0);
     vec2 perp = vec2(-windDir.y, windDir.x);
     vec2 uv = vec2(dot(worldXZ, windDir) * (1.0 / 64.0) + offset,
