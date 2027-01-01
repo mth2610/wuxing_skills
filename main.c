@@ -3223,12 +3223,16 @@ int main(int argc, char **argv) {
         s_hasPrevViewProj = true;
     }
     EnvShadow_ComputeCascades(camera, curSceneW, curSceneH, 1.0f, 240.0f);
-    AtmosphereLUT_Update(camera);
+    // The cloud texture is consumed only by the sky dome. Aerial perspective
+    // belongs to the fog layer and can otherwise force a full-resolution depth snapshot.
+    const unsigned int hiddenLandscapeLayers = MapManager_GetDevHiddenLayers();
+    const bool renderLandscapeSky = !(hiddenLandscapeLayers & MAP_DEV_LAYER_SKY);
+    const bool renderLandscapeFog = !(hiddenLandscapeLayers & MAP_DEV_LAYER_FOG);
+    if (renderLandscapeSky || renderLandscapeFog) AtmosphereLUT_Update(camera);
     IBL_Update();
     ClusteredLights_UpdateAndCull(camera, curSceneW, curSceneH, 1.0f, 240.0f);
-    const bool renderLandscapeFog = !(MapManager_GetDevHiddenLayers() & MAP_DEV_LAYER_FOG);
     if (renderLandscapeFog) FroxelFog_Update(camera, 1.0f, 180.0f);
-    VolumetricClouds_Update(camera);
+    if (renderLandscapeSky) VolumetricClouds_Update(camera);
     PostFX_SetCamera(camera);
     if (refractionWarmFrames > 0) {
         if (refractionWarmFrames == 2) SceneTargets_RequestSceneSnapshot();
@@ -3266,8 +3270,10 @@ int main(int argc, char **argv) {
     SurfaceMaterial_UpdateFrame(camera); // G2 — push sun/ambient/fog/IBL/Clustered to lit models
     VFXModel_UpdateFrame(camera);
     GroundShadow_UpdateFrame(); // Real Shading P6 — push shadow map to raw-immediate ground draws
-    if (renderLandscapeFog) VolumetricFog_PreFrame();
-    AtmosphereLUT_PreFrame();   // Unified sky-matched aerial perspective depth request
+    if (renderLandscapeFog) {
+        VolumetricFog_PreFrame();
+        AtmosphereLUT_PreFrame();
+    }
     if (!(currentScreen == SCREEN_VFX_TESTER && s_vfxDarkMode) && !vfxBgActive) {
         // Skipping the map is not optional for the bright harness: the skybox
         // paints over ClearBackground, so clearing alone leaves the same dark
@@ -3471,8 +3477,10 @@ int main(int argc, char **argv) {
     if (benchmarkVisible) profileScreenVfxSeconds = GetTime() - profileScreenVfxSeconds;
     if (benchmarkVisible) profileTime[6] = GetTime();
     PASS_MARK("transparent");
-    AtmosphereLUT_RenderAerialPerspective(camera);
-    if (renderLandscapeFog) VolumetricFog_Render(camera);
+    if (renderLandscapeFog) {
+        AtmosphereLUT_RenderAerialPerspective(camera);
+        VolumetricFog_Render(camera);
+    }
     if (benchmarkVisible) profileTime[7] = GetTime();
     PASS_MARK("fog");
 

@@ -770,21 +770,21 @@ void main()
     }
 #elif defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
     float vertical = 1.0 - smoothstep(0.12, 0.65, abs(up));
-    // World-space macro earth & timber patina breaks up repeating tile uniformity across facades
-    float wallMacro = fbm2(vec2(surfaceWorld.x * 0.42 + surfaceWorld.z * 0.37, surfaceWorld.y * 0.68));
-    float wallStreak = vnoise(vec2((surfaceWorld.x + surfaceWorld.z) * 1.75, surfaceWorld.y * 0.42));
-    // Capillary dampness & rain splash stain along the bottom ~0.85 m of walls & fence bases
-    float dampReach = 1.18 + (wallStreak - 0.5) * 0.34;
-    float damp = vertical * (1.0 - smoothstep(0.36, dampReach, surfaceWorld.y));
-    // Sheltered ambient darkening along the upper wall directly beneath overhanging eaves
-    float eaveBand = vertical * smoothstep(2.05, 2.75, surfaceWorld.y) * (1.0 - smoothstep(2.95, 3.35, surfaceWorld.y));
-    // Calm oversaturated yellow cast on mud walls toward weathered Vietnamese earthen buff (#B59A72)
-    float yellowExcess = clamp((color.r + color.g) * 0.5 - color.b, 0.0, 1.0);
     float wallLuma = dot(color.rgb, vec3(0.2126, 0.7152, 0.0722));
-    color.rgb = mix(color.rgb, vec3(wallLuma) * vec3(1.05, 0.98, 0.89), vertical * smoothstep(0.12, 0.34, yellowExcess) * 0.34);
-    color.rgb *= mix(1.0, 0.90 + 0.20 * wallMacro, vertical * 0.72);
-    color.rgb *= mix(vec3(1.0), vec3(0.70, 0.73, 0.70), damp * 0.76);
-    color.rgb *= mix(1.0, 0.84, eaveBand * 0.72);
+    float damp = 0.0;
+    if (vertical > 0.0) {
+        // Wall patina, capillary dampness near the ground, and shade under the eaves.
+        float wallMacro = fbm2(vec2(surfaceWorld.x * 0.42 + surfaceWorld.z * 0.37, surfaceWorld.y * 0.68));
+        float wallStreak = vnoise(vec2((surfaceWorld.x + surfaceWorld.z) * 1.75, surfaceWorld.y * 0.42));
+        float dampReach = 1.18 + (wallStreak - 0.5) * 0.34;
+        damp = vertical * (1.0 - smoothstep(0.36, dampReach, surfaceWorld.y));
+        float eaveBand = vertical * smoothstep(2.05, 2.75, surfaceWorld.y) * (1.0 - smoothstep(2.95, 3.35, surfaceWorld.y));
+        float yellowExcess = clamp((color.r + color.g) * 0.5 - color.b, 0.0, 1.0);
+        color.rgb = mix(color.rgb, vec3(wallLuma) * vec3(1.05, 0.98, 0.89), vertical * smoothstep(0.12, 0.34, yellowExcess) * 0.34);
+        color.rgb *= mix(1.0, 0.90 + 0.20 * wallMacro, vertical * 0.72);
+        color.rgb *= mix(vec3(1.0), vec3(0.70, 0.73, 0.70), damp * 0.76);
+        color.rgb *= mix(1.0, 0.84, eaveBand * 0.72);
+    }
     float roof = smoothstep(2.4, 3.2, surfaceWorld.y) * max(up, 0.0);
     // Roof weathering variation: subtle dark moss/rain-runoff streaks on thatch & tiles
     float roofPatina = fbm2(surfaceWorld.xz * 0.55 + vec2(surfaceWorld.y * 0.35));
