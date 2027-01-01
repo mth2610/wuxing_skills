@@ -68,14 +68,17 @@ vec3 ReconstructViewPos(vec2 uv, float z)
     return vec3((uv * 2.0 - 1.0) * u_projScale * z, -z);
 }
 
-vec3 ReconstructViewNormal(vec2 uv, vec3 p, float z, vec3 viewDir)
+vec3 ReconstructViewNormal(vec2 uv, vec3 p, float z, vec3 viewDir,
+                           out float zl, out float zr, out float zd, out float zu)
 {
     vec2 l = SnapUV(uv - vec2(u_texelSize.x, 0.0));
     vec2 r = SnapUV(uv + vec2(u_texelSize.x, 0.0));
     vec2 d = SnapUV(uv - vec2(0.0, u_texelSize.y));
     vec2 u = SnapUV(uv + vec2(0.0, u_texelSize.y));
-    float zl = textureLod(texture0, l, 0.0).r, zr = textureLod(texture0, r, 0.0).r;
-    float zd = textureLod(texture0, d, 0.0).r, zu = textureLod(texture0, u, 0.0).r;
+    zl = textureLod(texture0, l, 0.0).r;
+    zr = textureLod(texture0, r, 0.0).r;
+    zd = textureLod(texture0, d, 0.0).r;
+    zu = textureLod(texture0, u, 0.0).r;
     float el = (l.x < uv.x && ValidDepth(zl)) ? abs(zl - z) : 1e20;
     float er = (r.x > uv.x && ValidDepth(zr)) ? abs(zr - z) : 1e20;
     float ed = (d.y < uv.y && ValidDepth(zd)) ? abs(zd - z) : 1e20;
@@ -149,7 +152,7 @@ void main()
     vec3 v = normalize(-p);
 
     // Prefer exact Thin G-Buffer world normals when available (zero depth-derivative noise)
-    vec3 normal = ReconstructViewNormal(uv, p, z, v);
+    vec3 normal = v;
     bool hasGbNormal = false;
     if (u_hasGBufferNormals > 0.5) {
         vec4 gb = textureLod(u_gbufferNormalRM, uv, 0.0);
@@ -168,10 +171,9 @@ void main()
     // front of background terrain (both sides farther: min(zl - z, zr - z) > 0.03 m).
     float foliageWeight = 1.0;
     if (!hasGbNormal) {
-        float zl = textureLod(texture0, SnapUV(uv - vec2(u_texelSize.x, 0.0)), 0.0).r;
-        float zr = textureLod(texture0, SnapUV(uv + vec2(u_texelSize.x, 0.0)), 0.0).r;
-        float zd = textureLod(texture0, SnapUV(uv - vec2(0.0, u_texelSize.y)), 0.0).r;
-        float zu = textureLod(texture0, SnapUV(uv + vec2(0.0, u_texelSize.y)), 0.0).r;
+        // The foliage test uses the same snapped depth cross as the normal.
+        float zl, zr, zd, zu;
+        normal = ReconstructViewNormal(uv, p, z, v, zl, zr, zd, zu);
         float convexX = min(zl - z, zr - z);
         float convexY = min(zd - z, zu - z);
         float convexSpike = max(convexX, convexY);

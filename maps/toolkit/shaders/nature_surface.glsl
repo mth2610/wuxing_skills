@@ -295,7 +295,7 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
         faceNormal = rawFaceN * inversesqrt(max(dot(rawFaceN, rawFaceN), 1e-8));
         // Use the actual horizontal length; 1-y*y loses precision near vertical.
         float sideLenSq = dot(faceNormal.xz, faceNormal.xz);
-        if (sideLenSq > 1e-6) {
+        if (sideLenSq > 1e-6 && distToCam < 22.0) {
             float nearCurvatureFade = 1.0 - FastRamp(10.0, 22.0, distToCam);
             vec3 bladeSide = vec3(-faceNormal.z, 0.0, faceNormal.x) * inversesqrt(sideLenSq);
             float curvature = u * 0.14 * (1.0 - antiShimmer * 0.90) * nearCurvatureFade;
@@ -487,7 +487,7 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
 
             vec3 specHighlight = vec3(0.0);
             // Matte-roughness botanical specular (0.78..0.90 roughness -> broad subdued sheen, never plastic)
-            if (archWindow > 0.005 && distToCam < 24.0 && specScale > 0.01 && antiShimmer < 1.0) {
+            if (archWindow > 0.005 && distToCam < 18.0 && specScale > 0.01 && antiShimmer < 1.0) {
                 vec3 halfSum = modelLightDir + viewDir;
                 vec3 halfDir = halfSum * inversesqrt(max(dot(halfSum, halfSum), 1e-6));
                 float signedNdotH = dot(faceNormal, halfDir);

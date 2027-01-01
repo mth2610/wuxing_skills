@@ -82,7 +82,7 @@ void main()
         vec2 windBend;
         float dispLen, maxAllowedBend, waveShimmer;
         MeadowBend(spineCenter, rootLocal, rootWorld, bladeWindUV, windBend, dispLen, maxAllowedBend, waveShimmer);
-        if (u_geometryLod == 0 && dispLen > 0.025) {
+        if (vertexPosition.x != 0.0 && u_geometryLod == 0 && dispLen > 0.025) {
             // 3D Gram-Schmidt ribbon orthogonalization only on actively bending hero near blades.
             float dMaskDh = 0.42 + 1.16 * h;
             vec3 rawBentTan = s_cachedTangent + vec3(windBend.x * dMaskDh, -dispLen * 0.40, windBend.y * dMaskDh);

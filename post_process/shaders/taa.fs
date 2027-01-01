@@ -117,6 +117,33 @@ vec2 ReprojectStaticUV(vec2 uv, float linearZ)
     return (prevClip.xy / prevClip.w) * 0.5 + 0.5;
 }
 
+// Keep the accumulation in row order while making every offset and
+// cross/diagonal decision constant, including on drivers that keep GLSL loops.
+struct Neighborhood {
+    vec3 m1, m2;
+    float weight, peak;
+    vec3 lo, hi, crossLo, crossHi;
+};
+
+void AccumulateNeighbor(inout Neighborhood n, vec2 uv, vec2 offset)
+{
+    vec2 q = clamp(uv + offset * u_texelSize, vec2(0.0), vec2(1.0));
+    vec3 rgb = max(textureLod(texture0, q, 0.0).rgb, vec3(0.0));
+    float sp = Peak(rgb);
+    n.peak = max(n.peak, sp);
+    vec3 v = RGBToYCoCg(Compress(rgb));
+    float w = 1.0 / (1.0 + sp * 0.35);
+    n.m1 += v * w;
+    n.m2 += (v * v) * w;
+    n.weight += w;
+    n.lo = min(n.lo, v);
+    n.hi = max(n.hi, v);
+    if (offset.x == 0.0 || offset.y == 0.0) {
+        n.crossLo = min(n.crossLo, v);
+        n.crossHi = max(n.crossHi, v);
+    }
+}
+
 void main()
 {
     // Sample current frame at exact integer texel center (zero bilinear blur!) for native 1:1 TAA.
@@ -132,16 +159,11 @@ void main()
     finalColor = vec4(curr, alpha);
     if (u_firstFrame > 0.5) return;
 
-    // 1. Center depth fetch; only gather 4 cross depth neighbors eagerly when velocity
-    // dilation needs closestUV (otherwise gather lazily only on depth-mismatch edges).
+    // 1. Reproject from velocity or camera motion. A stationary pixel needs
+    // no depth until the disocclusion check after the history fast path.
     float farPlane = (u_depthFar > 10.0) ? u_depthFar : 1000.0;
     float farValidLimit = farPlane * 0.992;
     vec2 prevUV = fragTexCoord;
-    float dCurr = (u_depthValid > 0.5) ? textureLod(u_currDepthTex, fragTexCoord, 0.0).r : farPlane;
-    float dMin = dCurr, dMax = dCurr;
-    float closestDepth = dCurr;
-    vec2 closestUV = fragTexCoord;
-    bool gatheredDepthNeighbors = false;
     // Lazy velocity dilation: sample the center velocity first and only gather the
     // 4 depth neighbors when it is actually moving. At a stationary camera most
     // pixels have zero velocity, and the depth-interval check below still rejects
@@ -153,8 +175,14 @@ void main()
         needDilation = !isnan(centerVel.x) && !isnan(centerVel.y) &&
                        dot(centerVel, centerVel) > 1e-10;
     }
-    if (u_depthValid > 0.5 && u_hasVelocity > 0.5 && needDilation) {
-        gatheredDepthNeighbors = true;
+    bool earlyDepth = needDilation || u_hasCameraReproj > 0.5;
+    float dCurr = (u_depthValid > 0.5 && earlyDepth)
+        ? textureLod(u_currDepthTex, fragTexCoord, 0.0).r : farPlane;
+    float dMin = dCurr, dMax = dCurr;
+    vec2 closestUV = fragTexCoord;
+    bool gatheredDepthNeighbors = u_depthValid > 0.5 && needDilation;
+    if (gatheredDepthNeighbors) {
+        float closestDepth = dCurr;
         vec2 dStep = max(u_depthTexelSize, u_texelSize);
         vec2 dOffs[4] = vec2[4](
             vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0)
@@ -173,12 +201,10 @@ void main()
         }
     }
 
-    float reactiveMask = 0.0;
     bool usedVelocity = false;
     if (u_hasVelocity > 0.5) {
         vec2 vel = (closestUV == fragTexCoord) ? centerVel
                                               : textureLod(u_velocityTex, closestUV, 0.0).rg;
-        reactiveMask = clamp(textureLod(u_flagsTex, fragTexCoord, 0.0).g, 0.0, 1.0);
         if (!isnan(vel.x) && !isnan(vel.y) && dot(vel, vel) > 1e-10) {
             prevUV = fragTexCoord - vel;
             usedVelocity = true;
@@ -219,12 +245,20 @@ void main()
         return;
     }
 
+    // These reads only contribute to the full resolve.
+    float reactiveMask = (u_hasVelocity > 0.5)
+        ? clamp(textureLod(u_flagsTex, fragTexCoord, 0.0).g, 0.0, 1.0) : 0.0;
+    if (u_depthValid > 0.5 && !earlyDepth) {
+        dCurr = textureLod(u_currDepthTex, fragTexCoord, 0.0).r;
+        dMin = dMax = dCurr;
+    }
+
     // 2. Neighborhood YCoCg statistics in Karis-weighted compressed HDR space
     //    (Karis SIGGRAPH 2014: suppresses isolated specular fireflies from expanding AABB).
     vec3 centerComp = Compress(curr);
     vec3 center = RGBToYCoCg(centerComp);
     float wCenter = 1.0 / (1.0 + currPeak * 0.35);
-    vec3 m1 = center * wCenter, m2 = (center * center) * wCenter, lo = center, hi = center;
+    vec3 m1 = center * wCenter, m2 = (center * center) * wCenter;
     float wSum = wCenter;
     vec3 crossLo = center, crossHi = center;
     float neighborhoodPeak = currPeak;
@@ -248,23 +282,20 @@ void main()
         roundLo = crossLo;
         roundHi = crossHi;
     } else {
-        for (int y = -1; y <= 1; ++y) {
-            for (int x = -1; x <= 1; ++x) {
-                if (x == 0 && y == 0) continue;
-                vec3 sampleRGB = max(textureLod(texture0, clamp(srcUV + vec2(float(x), float(y)) * u_texelSize, vec2(0.0), vec2(1.0)), 0.0).rgb, vec3(0.0));
-                float sp = Peak(sampleRGB);
-                neighborhoodPeak = max(neighborhoodPeak, sp);
-                vec3 v = RGBToYCoCg(Compress(sampleRGB));
-                float w = 1.0 / (1.0 + sp * 0.35);
-                m1 += v * w; m2 += (v * v) * w; wSum += w;
-                lo = min(lo, v); hi = max(hi, v);
-                if (x == 0 || y == 0) { crossLo = min(crossLo, v); crossHi = max(crossHi, v); }
-            }
-        }
-        mean = m1 / max(wSum, 1e-5);
-        sigma = sqrt(max(m2 / max(wSum, 1e-5) - mean * mean, vec3(0.0)));
-        roundLo = 0.5 * (lo + crossLo);
-        roundHi = 0.5 * (hi + crossHi);
+        Neighborhood n = Neighborhood(m1, m2, wSum, currPeak, center, center, center, center);
+        AccumulateNeighbor(n, srcUV, vec2(-1.0, -1.0));
+        AccumulateNeighbor(n, srcUV, vec2( 0.0, -1.0));
+        AccumulateNeighbor(n, srcUV, vec2( 1.0, -1.0));
+        AccumulateNeighbor(n, srcUV, vec2(-1.0,  0.0));
+        AccumulateNeighbor(n, srcUV, vec2( 1.0,  0.0));
+        AccumulateNeighbor(n, srcUV, vec2(-1.0,  1.0));
+        AccumulateNeighbor(n, srcUV, vec2( 0.0,  1.0));
+        AccumulateNeighbor(n, srcUV, vec2( 1.0,  1.0));
+        neighborhoodPeak = n.peak;
+        mean = n.m1 / max(n.weight, 1e-5);
+        sigma = sqrt(max(n.m2 / max(n.weight, 1e-5) - mean * mean, vec3(0.0)));
+        roundLo = 0.5 * (n.lo + n.crossLo);
+        roundHi = 0.5 * (n.hi + n.crossHi);
     }
 
     // 3. Reprojected depth-interval disocclusion check (jitter-safe at silhouettes across full farPlane)

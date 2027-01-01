@@ -891,6 +891,8 @@ int main(int argc, char **argv) {
   bool headlessMode = autoTestMode || visualVerifyMode || renderVFXMode || verifyDir != NULL || verifyHairDir != NULL || verifyGroomDir != NULL || verifyUIDir != NULL;
 
   unsigned int configFlags = 0;
+  // A visible benchmark must keep collecting frames when its window loses focus.
+  if (benchmarkVisible) configFlags |= FLAG_WINDOW_ALWAYS_RUN;
   if (headlessMode && !benchmarkVisible) {
       // Off-screen SetWindowPosition was tried first, but produced the exact
       // same GetWorldToScreen() output as FLAG_WINDOW_HIDDEN below (proving

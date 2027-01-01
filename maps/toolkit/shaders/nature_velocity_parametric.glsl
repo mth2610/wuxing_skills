@@ -34,6 +34,8 @@ out float v_reactive;
 
 vec3 ExpandRibbonForBend(vec3 spineCenter, vec2 windBend, float dispLen, float h)
 {
+    // Ribbon tips are at the center of the spine for both motion samples.
+    if (vertexPosition.x == 0.0) return spineCenter;
     if (u_geometryLod < 2) {
         float dMaskDh = 0.42 + 1.16 * h;
         vec3 rawBentTan = s_cachedTangent + vec3(windBend.x * dMaskDh, -dispLen * 0.40, windBend.y * dMaskDh);
@@ -110,8 +112,7 @@ void main()
     vec3 currWorld = currLocal + u_worldOffset;
     vec3 prevWorld = prevLocal + u_worldOffset;
 
-    vec2 seismicSlope = vec2(0.0);
-    float seismicDY = EvaluateSeismicDisplacement(currWorld.xz, seismicSlope);
+    float seismicDY = EvaluateSeismicHeight(currWorld.xz);
     if (abs(seismicDY) > 1e-5) {
         currLocal.y += seismicDY;
         currWorld.y += seismicDY;
