@@ -1578,7 +1578,10 @@ void MapProp_DrawFlowerFieldBatch(MapFlowerField *fields, int fieldCount, Vector
         {
             const float hSeed = field->boundsCenter.x * 0.1031f + field->boundsCenter.z * 0.3183f;
             const float spatialHash = hSeed - floorf(hSeed);
-            threshold = focalDistH + field->lodDistance * lodScale * zoomFactor + (spatialHash - 0.5f) * 3.0f;
+            // Flower stem screen size depends on camera distance & FOV zoom, not focal target offset;
+            // capping focal bias avoids rendering 200k+ sub-pixel 3D stems from high panoramic cameras.
+            const float focalBias = fminf(focalDistH * 0.25f, 4.0f);
+            threshold = focalBias + field->lodDistance * lodScale * zoomFactor + (spatialHash - 0.5f) * 3.0f;
             if (field->farLod)
             {
                 if (visibleDistance < threshold - hysteresis)

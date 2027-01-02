@@ -251,7 +251,7 @@ vec3 NatureShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
     float rootAO = clamp(0.66 + 0.34 * hCurve, 0.66, 1.0);
     lit *= mix(rootAO, 1.0, bloomMask);
 
-    if (distSq < 1225.0) {
+    if (distSq < 1225.0 && (u_vfxLightCount > 0 || u_vfxLightDebug > 0.5)) {
         lit += VFXLights_Accumulate(worldPosition, n, baseColor);
     }
     return lit;

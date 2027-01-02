@@ -84,9 +84,11 @@ void main()
     // Compute screen-space derivatives in 100% uniform control flow before any discard/branch.
     vec2 uvDx = dFdx(fragTexCoord);
     vec2 uvDy = dFdy(fragTexCoord);
-#if !defined(TREE_PASS_CARD)
+#if !defined(TREE_PASS_CARD) && !defined(TREE_PASS_FOLIAGE)
     vec3 dPdx = dFdx(fragPosition);
     vec3 dPdy = dFdy(fragPosition);
+#endif
+#if !defined(TREE_PASS_CARD)
     vec3 nUnitPre = fragNormal * inversesqrt(max(dot(fragNormal, fragNormal), 1e-8));
     float leafNormVar = SpecAA_NormalVariance(nUnitPre, 0.50, 0.38);
 #endif
@@ -327,7 +329,10 @@ void main()
         shadow = ((v_lightSpace.w > 0.0 || v_staticLightSpace.w > 0.0) && distSq < 14400.0)
             ? MapShadowFoliageVisibilityLS(v_lightSpace, v_staticLightSpace, shadowNormal, L, distSq)
             : 1.0;
-        directVis = shadow * Environment_CloudVisibility(u_cloudNoise, fragPosition);
+        float cloudVis = (distSq > 1225.0)
+            ? Environment_CloudVisibilityFast(u_cloudNoise, fragPosition)
+            : Environment_CloudVisibility(u_cloudNoise, fragPosition);
+        directVis = shadow * cloudVis;
     }
 
     float ndl = isFoliage ? clamp((ndlRaw + 0.36) * (1.0 / 1.36), 0.0, 1.0) : max(ndlRaw, 0.0);
@@ -451,7 +456,7 @@ void main()
             treeMat.sssColor = albedo * vec3(1.18, 1.12, 0.85);
             vec3 Vcl = toCam * inversesqrt(distSq);
             lit += ClusteredLights_AccumulatePBR(fragPosition, sqrt(distSq), gl_FragCoord.xy, treeMat, Vcl, vec3(0.5, 0.04, 0.2));
-        } else {
+        } else if (u_vfxLightCount > 0 || u_vfxLightDebug > 0.5) {
             lit += VFXLights_Accumulate(fragPosition, N, albedo);
         }
     }

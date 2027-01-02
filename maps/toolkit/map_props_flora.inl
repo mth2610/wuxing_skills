@@ -1328,8 +1328,9 @@ MapFloraSystem MapProp_CreateFloraSystem(
                         NULL, 0.0f, 1, 1);
                 }
 
-                // High-fidelity LOD: near 3D petals across default 35deg viewport, far drift to 76m
-                MapProp_SetFlowerFieldLod(&flora.flowerFields[i], 30.0f, 18.0f);
+                // High-fidelity LOD: near 3D stems+petals out to 18m from camera (stems <0.4px beyond),
+                // transitioning seamlessly to area-compensated far blooms out to 76m.
+                MapProp_SetFlowerFieldLod(&flora.flowerFields[i], 18.0f, 14.0f);
                 MapProp_SetFlowerFieldDrawDistance(&flora.flowerFields[i], 76.0f);
                 placementOffset += count;
             }

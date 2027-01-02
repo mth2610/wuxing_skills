@@ -245,7 +245,8 @@ void main()
             float trunkSway = hNorm * hNorm * 0.40;
             vec2 swayXZ = totalBend * trunkSway;
 #ifndef TREE_PASS_CARD
-            if (distSq < 12100.0) {
+            // Beyond 65m (4225m^2) 3cm branch-gust flutter is <0.3px; keep smooth macro trunkSway only.
+            if (distSq < 4225.0) {
                 float bendSpeed = sqrt(bendSq);
                 float branchPhase = u_time * 2.1 + phase * 6.283 + lp.x * 0.85 + lp.z * 0.92;
                 float gustMag = min(bendSpeed * 0.35, 0.24);

@@ -148,14 +148,17 @@ float ShadowFactor(vec3 worldPos, float ndl) {
     } else if (u_qualityTier >= 4) {
         // AAA Phase 4 — PCSS Contact-Hardening Shadow Filter (GFX_ULTRA)
         float phi = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+        const float cosGA = -0.73736888;
+        const float sinGA =  0.67549029;
+        vec2 bDir = vec2(cos(phi), sin(phi));
         float searchR = u_shadowTexel * 4.5;
         float bSum = 0.0, bCnt = 0.0;
         for (int i = 0; i < 8; ++i) {
             float r = sqrt((float(i) + 0.5) * 0.125);
-            float a = float(i) * 2.39996323 + phi;
-            vec2 off = vec2(cos(a), sin(a)) * (r * searchR);
+            vec2 off = bDir * (r * searchR);
             float d = texture(shadowMap, clamp(proj.xy + off, vec2(0.001), vec2(0.999))).r;
             if (d < z) { bSum += d; bCnt += 1.0; }
+            bDir = vec2(bDir.x * cosGA - bDir.y * sinGA, bDir.x * sinGA + bDir.y * cosGA);
         }
         if (bCnt < 0.5) {
             dynamicShadow = 1.0;
@@ -163,12 +166,14 @@ float ShadowFactor(vec3 worldPos, float ndl) {
             float avgB = bSum / bCnt;
             float penumbra = clamp((z - avgB) * 40.0, 0.0, 1.0);
             float filtR = mix(u_shadowTexel * 0.85, u_shadowTexel * 4.4, penumbra);
+            float phiF = phi + 1.17;
+            vec2 fDir = vec2(cos(phiF), sin(phiF));
             float vis = 0.0;
             for (int i = 0; i < 12; ++i) {
-                float r = sqrt((float(i) + 0.5) / 12.0);
-                float a = float(i) * 2.39996323 + phi + 1.17;
-                vec2 off = vec2(cos(a), sin(a)) * (r * filtR);
+                float r = sqrt((float(i) + 0.5) * (1.0 / 12.0));
+                vec2 off = fDir * (r * filtR);
                 vis += step(z, texture(shadowMap, clamp(proj.xy + off, vec2(0.001), vec2(0.999))).r);
+                fDir = vec2(fDir.x * cosGA - fDir.y * sinGA, fDir.x * sinGA + fDir.y * cosGA);
             }
             dynamicShadow = vis * (1.0 / 12.0);
         }
@@ -196,7 +201,10 @@ float ShadowFactor(vec3 worldPos, float ndl) {
         dynamicShadow = shadow / float(shadowGroups * shadowGroups);
     }
     float staticShadow = 1.0;
-    if (u_staticShadowEnabled > 0.5 && dynamicShadow > 0.001) {
+    // Dynamic shadow cascade already captures all nearby static casters; skip redundant
+    // 4-tap staticShadowMap fetch inside interior dynamic coverage (matches MAP_SHADOW_NEAR_PRIORITY).
+    float dynBorder = min(min(proj.x, 1.0 - proj.x), min(proj.y, 1.0 - proj.y));
+    if (u_staticShadowEnabled > 0.5 && dynamicShadow > 0.001 && dynBorder < 0.14) {
         vec4 staticPosLS = u_staticLightVP * vec4(worldPos, 1.0);
         vec3 staticProj = staticPosLS.xyz / max(staticPosLS.w, 0.00001);
         staticProj = staticProj * 0.5 + 0.5;
@@ -341,7 +349,9 @@ void main() {
         float linearViewZ = length(u_viewPos - fragWorldPos);
         vec3 localLit = (u_clusteredEnabled > 0.5)
                             ? ClusteredLights_AccumulatePBR(fragWorldPos, linearViewZ, gl_FragCoord.xy, mat, V, brdfDFG)
-                            : VFXLights_Accumulate(fragWorldPos, N, albedo);
+                            : ((u_vfxLightCount > 0 || u_vfxLightDebug > 0.5)
+                                ? VFXLights_Accumulate(fragWorldPos, N, albedo)
+                                : vec3(0.0));
 
         color = indirect + directSun + localLit;
 
@@ -368,7 +378,9 @@ void main() {
         vec3 rim = skyRim + sunRim;
 
         vec3 emissive = u_emissiveColor;
-        vec3 vfxLit = VFXLights_Accumulate(fragWorldPos, N, albedo);
+        vec3 vfxLit = (u_vfxLightCount > 0 || u_vfxLightDebug > 0.5)
+                          ? VFXLights_Accumulate(fragWorldPos, N, albedo)
+                          : vec3(0.0);
         color = ambient + diffuse + vfxLit + rim + emissive;
 
         float specAA = 1.0 / (1.0 + normalVar * 2.5);

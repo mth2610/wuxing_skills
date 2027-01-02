@@ -311,6 +311,7 @@ void main()
     float eligible = (1.0 - road) * (1.0 - stream) * (1.0 - parcel);
     soil = MeadowGround(soil, MeadowCanopyColor(fragColor.a), rooted, colony,
                         eligible, length(fragPosition));
+    vec3 terrainGeomN = normalize(terrainNormal);
     if (regional > 0.0) {
         float hillsideHeight = 0.0;
         vec3 hillside = MapSurfaceHillsideLod(p, footprint, hillsideHeight);
@@ -318,7 +319,7 @@ void main()
         float regFine = 1.0 - smoothstep(0.08, 0.35, footprint);
         vec3 farSoil = fragColor.rgb * hillside * (1.0 + (hillGrain - 0.765) * 0.80 + cover * 0.22 * regFine);
         // Match MAP_SURFACE_REGION's MeadowGround handoff so s_terrain -> s_region has zero border seam.
-        float farSlopeOk = smoothstep(0.58, 0.86, normalize(terrainNormal).y);
+        float farSlopeOk = smoothstep(0.58, 0.86, terrainGeomN.y);
         vec3 farCanopy = MeadowCanopyColor(MeadowHabitat(p));
         float farColony = clamp(0.66 + 0.34 * cover, 0.32, 1.0);
         vec3 farMeadow = MeadowGround(farSoil, farCanopy, farColony, farColony, farSlopeOk, length(fragPosition));
@@ -330,14 +331,15 @@ void main()
     // Precompute scalar turf occlusion weight and foothill strata albedo factors now so
     // grain/cover/bed/colony/eligible/p die BEFORE TerrainRelief, Shadows, Cloud, and SH9.
     float terrainReliefWeight = chipDetail * (1.0 - regional);
+    float terrainUpDot = dot(terrainGeomN, u_surfaceUpView);
     float terrainTurfWeight = mix(colony * eligible,
-                                  smoothstep(0.50, 0.78, dot(normalize(terrainNormal), u_surfaceUpView)) * 0.65,
+                                  smoothstep(0.50, 0.78, terrainUpDot) * 0.65,
                                   regional)
                             * clamp(0.86 + 0.30 * (grain + 0.235) + 0.16 * cover, 0.70, 1.15);
     vec4 color = vec4(soil * colDiffuse.rgb, 1.0);
     float hillElev = smoothstep(1.8, 7.5, surfaceWorld.y);
     if (hillElev > 0.001) {
-        float hillUp = clamp(dot(normalize(terrainNormal), u_surfaceUpView), -1.0, 1.0);
+        float hillUp = clamp(terrainUpDot, -1.0, 1.0);
         float steep = 1.0 - smoothstep(0.52, 0.90, hillUp);
         float hillFlow = smoothstep(0.15, 0.72, -cover + 0.45 * (bed.x - 0.5)) * hillElev;
         color.rgb = mix(color.rgb, vec3(0.24, 0.34, 0.23) * (0.90 + 0.18 * bed.x), hillFlow * (1.0 - steep * 0.5) * 0.46);
@@ -457,13 +459,18 @@ void main()
     vec4 material = texture(texture0, fragUV);
     vec4 color = material * fragColor * colDiffuse;
 #endif
+#if !defined(MAP_SURFACE_TERRAIN) && !defined(MAP_SURFACE_REGION)
     vec3 px = dFdx(fragPosition), py = dFdy(fragPosition);
     vec3 face = cross(px, py);
     float area2 = dot(face, face);
     vec3 normal = area2 > 1e-24 ? face * inversesqrt(area2) : u_surfaceUpView;
+#endif
     vec3 toCam = normalize(-fragPosition);
-#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION)
-    vec3 litNormal = normalize(terrainNormal);
+#if defined(MAP_SURFACE_TERRAIN)
+    vec3 litNormal = terrainGeomN;
+#elif defined(MAP_SURFACE_REGION)
+    vec3 regionGeomN = normalize(terrainNormal);
+    vec3 litNormal = regionGeomN;
 #elif defined(MAP_SURFACE_TREE)
     vec3 litNormal = normalize(terrainNormal);
     if (dot(litNormal, toCam) < 0.0) litNormal = -litNormal;
@@ -622,8 +629,10 @@ void main()
     // Never flip a back-facing roof facet toward the sun (that pushes normal offset INWARD
     // and causes grazing curved-roof zebra acne). Back-facing facets have ndl == 0 and skip
     // shadow sampling altogether.
-#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION)
-    vec3 shadowNormal = normalize(terrainNormal);
+#if defined(MAP_SURFACE_TERRAIN)
+    vec3 shadowNormal = terrainGeomN;
+#elif defined(MAP_SURFACE_REGION)
+    vec3 shadowNormal = regionGeomN;
 #else
     vec3 shadowNormal = dot(normal, toCam) < 0.0 ? -normal : normal;
 #endif
@@ -702,7 +711,13 @@ void main()
         : 0.0;
 #endif
     float cloud = (visibility > 0.001 || u_surfaceDebug == 7)
+#if defined(MAP_SURFACE_REGION)
+        ? ((surfDistSq > 25600.0)
+            ? Environment_CloudVisibilityFast(u_cloudNoise, surfaceWorld)
+            : Environment_CloudVisibility(u_cloudNoise, surfaceWorld))
+#else
         ? Environment_CloudVisibility(u_cloudNoise, surfaceWorld)
+#endif
         : 1.0;
     float shadow = visibility * cloud;
     float ndl = max(dot(litNormal, u_surfaceLightDir), 0.0);

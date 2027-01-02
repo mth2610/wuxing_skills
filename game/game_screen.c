@@ -744,7 +744,10 @@ static void GameScreen_DrawLandscapeLayers(unsigned int supported, float frameMs
         return;
     }
 
-    if (WuxiaUI_DrawTagChip((Rectangle){right - 106.0f * s, top + 77.0f * s, 106.0f * s, 24.0f * s},
+    if (WuxiaUI_DrawTagChip((Rectangle){right - 178.0f * s, top + 77.0f * s, 82.0f * s, 24.0f * s},
+                            "Tắt tất cả", (hidden != supported) ? WUXIA_CRIMSON : WUXIA_TEXT_MUTED, false))
+        nextHidden = supported;
+    if (WuxiaUI_DrawTagChip((Rectangle){right - 90.0f * s, top + 77.0f * s, 90.0f * s, 24.0f * s},
                             "Hiện tất cả", hidden ? WUXIA_JADE : WUXIA_TEXT_MUTED, false))
         nextHidden = 0;
 
