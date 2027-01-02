@@ -1,4 +1,8 @@
 #version 330
+#ifdef GL_ES
+precision highp float;
+#endif
+
 in vec2 fragTexCoord;
 out vec4 finalColor;
 uniform sampler2D texture0;
@@ -6,6 +10,10 @@ uniform sampler2D u_fullResDepthTex;
 uniform vec2 u_lowResTexel;
 uniform float u_depthThreshold;
 uniform float u_depthFar;
+uniform float u_aerialEnabled;
+
+#define AERIAL_HAS_DEPTH_FAR
+#include "environment/shaders/aerial_perspective_common.glsl"
 
 // Fast 4-tap (2x2) depth-aware bilinear upsample for smooth, noise-free
 // FOG_MODE_HEIGHT / temporal volumetric output (56% fewer fetches than 3x3).
@@ -18,10 +26,7 @@ float DepthWeight(float a, float b) {
     return 1.0 - smoothstep(0.0, max(thresh, 0.001), abs(a - b));
 }
 
-void main() {
-    float depth = textureLod(u_fullResDepthTex, fragTexCoord, 0.0).r;
-    float farLimit = u_depthFar > 0.0 ? u_depthFar * 0.999999 : 999.99;
-    bool depthSky = !(depth > 0.001) || depth >= farLimit;
+vec4 SampleUpsampledFog(float depth, float farLimit, bool depthSky) {
     vec2 pos = fragTexCoord / max(u_lowResTexel, vec2(1e-6)) - 0.5;
     ivec2 size = textureSize(texture0, 0);
     ivec2 base = ivec2(floor(pos));
@@ -43,14 +48,12 @@ void main() {
     bool s01 = !(d01 > 0.001) || d01 >= farLimit;
     if (s00 == depthSky && s11 == depthSky && s10 == depthSky && s01 == depthSky) {
         if (depthSky) {
-            finalColor = textureLod(texture0, fragTexCoord, 0.0);
-            return;
+            return textureLod(texture0, fragTexCoord, 0.0);
         }
         float smoothTol = max(u_depthThreshold, depth * 0.14) * 0.45;
         if (abs(depth - d00) < smoothTol && abs(depth - d11) < smoothTol &&
             abs(depth - d10) < smoothTol && abs(depth - d01) < smoothTol) {
-            finalColor = textureLod(texture0, fragTexCoord, 0.0);
-            return;
+            return textureLod(texture0, fragTexCoord, 0.0);
         }
     }
 
@@ -84,10 +87,26 @@ void main() {
         }
     }
     if (totalWeight > 0.00001) {
-        finalColor = sum / totalWeight;
-    } else if (bestDiff < 1e19) {
-        finalColor = bestSample;
+        return sum / totalWeight;
+    }
+    if (bestDiff < 1e19) {
+        return bestSample;
+    }
+    return vec4(0.0);
+}
+
+void main() {
+    float depth = textureLod(u_fullResDepthTex, fragTexCoord, 0.0).r;
+    float farLimit = u_depthFar > 0.0 ? u_depthFar * 0.999999 : 999.99;
+    bool depthSky = !(depth > 0.001) || depth >= farLimit;
+    vec4 fog = SampleUpsampledFog(depth, farLimit, depthSky);
+
+    if (u_aerialEnabled > 0.5) {
+        vec4 aer = EvalAerialPerspectiveFromDepth(fragTexCoord, depth);
+        // Algebraically exact premultiplied-alpha composition of Fog (over) Aerial (over) Scene:
+        // out = (F.rgb + A.rgb * (1 - F.a)) + C_scene * (1 - A.a) * (1 - F.a)
+        finalColor = vec4(fog.rgb + aer.rgb * (1.0 - fog.a), aer.a + fog.a - aer.a * fog.a);
     } else {
-        finalColor = vec4(0.0);
+        finalColor = fog;
     }
 }

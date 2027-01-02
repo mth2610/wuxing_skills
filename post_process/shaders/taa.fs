@@ -126,11 +126,11 @@ struct Neighborhood {
 
 void AccumulateNeighbor(inout Neighborhood n, vec2 uv, vec2 offset)
 {
-    vec2 q = clamp(uv + offset * u_texelSize, vec2(0.0), vec2(1.0));
-    vec3 rgb = SafeColor(textureLod(texture0, q, 0.0).rgb, vec3(0.0));
+    // Hardware TEXTURE_WRAP_CLAMP already clamps out-of-bounds UVs; reuse sp in Compress.
+    vec3 rgb = SafeColor(textureLod(texture0, uv + offset * u_texelSize, 0.0).rgb, vec3(0.0));
     float sp = Peak(rgb);
     n.peak = max(n.peak, sp);
-    vec3 v = RGBToYCoCg(Compress(rgb));
+    vec3 v = RGBToYCoCg(rgb * (1.0 / (1.0 + 0.25 * sp)));
     float w = 1.0 / (1.0 + sp * 0.35);
     n.m1 += v * w;
     n.m2 += (v * v) * w;
@@ -319,8 +319,9 @@ void main()
 
     // 2. Neighborhood YCoCg statistics in Karis-weighted compressed HDR space
     //    (Karis SIGGRAPH 2014: suppresses isolated specular fireflies from expanding AABB).
-    vec3 centerComp = Compress(curr);
+    vec3 centerComp = curr * (1.0 / (1.0 + 0.25 * currPeak));
     vec3 center = RGBToYCoCg(centerComp);
+    vec3 histYCoCg = RGBToYCoCg(hist * (1.0 / (1.0 + 0.25 * histPeak)));
     float wCenter = 1.0 / (1.0 + currPeak * 0.35);
     vec3 m1 = center * wCenter, m2 = (center * center) * wCenter;
     float wSum = wCenter;
@@ -335,7 +336,7 @@ void main()
             vec3 sampleRGB = SafeColor(textureLod(texture0, srcUV + offsets[k] * u_texelSize, 0.0).rgb, curr);
             float sp = Peak(sampleRGB);
             neighborhoodPeak = max(neighborhoodPeak, sp);
-            vec3 v = RGBToYCoCg(Compress(sampleRGB));
+            vec3 v = RGBToYCoCg(sampleRGB * (1.0 / (1.0 + 0.25 * sp)));
             float w = 1.0 / (1.0 + sp * 0.35);
             m1 += v * w; m2 += (v * v) * w; wSum += w;
             crossLo = min(crossLo, v);
@@ -347,23 +348,34 @@ void main()
         roundHi = crossHi;
     } else {
         Neighborhood n = Neighborhood(m1, m2, wSum, currPeak, center, center, center, center);
-        AccumulateNeighbor(n, srcUV, vec2(-1.0, -1.0));
+        // Evaluate the 4 axial cross taps first. On smooth interior surfaces where history
+        // already sits inside the tighter 5-tap cross AABB with low local contrast and zero
+        // disocclusion, fetching the 4 diagonal taps cannot tighten clipping or change blending;
+        // every diagonal edge, foliage silhouette, or moving pixel still runs all 9 taps.
         AccumulateNeighbor(n, srcUV, vec2( 0.0, -1.0));
-        AccumulateNeighbor(n, srcUV, vec2( 1.0, -1.0));
         AccumulateNeighbor(n, srcUV, vec2(-1.0,  0.0));
         AccumulateNeighbor(n, srcUV, vec2( 1.0,  0.0));
-        AccumulateNeighbor(n, srcUV, vec2(-1.0,  1.0));
         AccumulateNeighbor(n, srcUV, vec2( 0.0,  1.0));
-        AccumulateNeighbor(n, srcUV, vec2( 1.0,  1.0));
+        vec3 crossSpan = n.crossHi - n.crossLo;
+        bool interiorHist = all(greaterThanEqual(histYCoCg, n.crossLo)) &&
+                            all(lessThanEqual(histYCoCg, n.crossHi)) &&
+                            max(crossSpan.x, max(crossSpan.y, crossSpan.z)) < 0.14 &&
+                            motionMag < 0.15 && depthReactive <= 0.001 && reactiveMask <= 0.001;
+        if (!interiorHist) {
+            AccumulateNeighbor(n, srcUV, vec2(-1.0, -1.0));
+            AccumulateNeighbor(n, srcUV, vec2( 1.0, -1.0));
+            AccumulateNeighbor(n, srcUV, vec2(-1.0,  1.0));
+            AccumulateNeighbor(n, srcUV, vec2( 1.0,  1.0));
+        }
         neighborhoodPeak = n.peak;
-        mean = n.m1 / max(n.weight, 1e-5);
-        sigma = sqrt(max(n.m2 / max(n.weight, 1e-5) - mean * mean, vec3(0.0)));
-        roundLo = 0.5 * (n.lo + n.crossLo);
-        roundHi = 0.5 * (n.hi + n.crossHi);
+        float invW = 1.0 / max(n.weight, 1e-5);
+        mean = n.m1 * invW;
+        sigma = sqrt(max(n.m2 * invW - mean * mean, vec3(0.0)));
+        roundLo = interiorHist ? n.crossLo : 0.5 * (n.lo + n.crossLo);
+        roundHi = interiorHist ? n.crossHi : 0.5 * (n.hi + n.crossHi);
     }
 
     // 3. Crisp variance-box ray clipping + anti-smear motion & un-vectored ghosting rejection
-    vec3 histYCoCg = RGBToYCoCg(Compress(hist));
     vec3 normDelta = abs(histYCoCg - mean) / max(sigma, vec3(0.022));
     float ldrReactive = smoothstep(2.0, 4.0, max(normDelta.x, max(normDelta.y, normDelta.z)));
     float hdrReactive = smoothstep(1.35, 3.6, max(currPeak, histPeak)) *

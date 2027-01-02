@@ -279,6 +279,7 @@ static MapWaterSurface s_pondWaterSurf;
 static Model s_approachModel;
 static MapFoliageGrid s_worldFoliage;
 static Texture2D s_terrainGrain;
+static Texture2D s_surfaceGrain;
 static MapRegionTerrain s_region;
 static MapWorldStream s_worldStream;
 static MapPatchVFS s_worldVfs;
@@ -1362,8 +1363,9 @@ static void BeginVillageReceiver(MapSurfaceShader receiver, bool batch)
 
 static void DrawVillageMesh(Model model, Color tint, Shader shader)
 {
-    const Texture2D overrideTex = (s_villageRegion.shader.id && shader.id == s_villageRegion.shader.id && s_terrainGrain.id)
-        ? s_terrainGrain : (Texture2D){0};
+    const Texture2D regTex = s_surfaceGrain.id ? s_surfaceGrain : s_terrainGrain;
+    const Texture2D overrideTex = (s_villageRegion.shader.id && shader.id == s_villageRegion.shader.id && regTex.id)
+        ? regTex : (Texture2D){0};
     MapSurface_DrawModel(model, tint, shader, overrideTex);
 }
 
@@ -3020,10 +3022,13 @@ void InitLamKinhMap(void)
             InitWorldFoliageGrid();
             MapFoliageGrid_Update(&s_worldFoliage, s_focus, 0);
         }
+        s_surfaceGrain = MapProp_LoadTerrainGrainTexture("assets/textures/grass_ground_diffuse.png");
         if (VillageTexObj(TEX_EARTH).id && s_terrain.materialCount > 0)
             SetMaterialTexture(&s_terrain.materials[0], MATERIAL_MAP_NORMAL, VillageTexObj(TEX_EARTH));
         if (s_terrainGrain.id && s_terrain.materialCount > 0)
             SetMaterialTexture(&s_terrain.materials[0], MATERIAL_MAP_DIFFUSE, s_terrainGrain);
+        if (s_surfaceGrain.id && s_terrain.materialCount > 0)
+            SetMaterialTexture(&s_terrain.materials[0], MATERIAL_MAP_EMISSION, s_surfaceGrain);
         Image image = GenImageGradientRadial(64, 64, 0.04f, WHITE, (Color){255, 255, 255, 0});
         if (image.data) {
             s_hazePuff = LoadTextureFromImage(image);
@@ -3317,6 +3322,7 @@ void DrawLamKinhMap(void)
         MapSurface_SetTerrainParams(s_villageTerrain, &terrainParams);
         const MapSurfaceRoadParams roadParams = MapProp_DefaultDirtRoadParams();
         MapSurface_SetRoadParams(s_villageTerrain, &roadParams);
+        MapSurface_SetSurfaceGrain(s_villageTerrain, s_surfaceGrain.id != 0);
         DrawVillageMesh(s_terrain, tint, s_villageTerrain.shader);
         if (s_villageTerrain.shader.id) EndShaderMode();
     }
@@ -3347,8 +3353,9 @@ void DrawLamKinhMap(void)
     }
     if (s_region.tileCount && !(hidden & MAP_DEV_LAYER_TERRAIN)) {
         BeginVillageReceiver(s_villageRegion, false);
-        MapProp_DrawRegionTiles(&s_region, eye, 7800.0f, tint, s_villageRegion.shader, s_terrainGrain);
-        MapWorldStream_DrawTerrainPatches(&s_worldStream, eye, 7800.0f, tint, s_villageRegion.shader, s_terrainGrain);
+        const Texture2D regGrain = s_surfaceGrain.id ? s_surfaceGrain : s_terrainGrain;
+        MapProp_DrawRegionTiles(&s_region, eye, 7800.0f, tint, s_villageRegion.shader, regGrain);
+        MapWorldStream_DrawTerrainPatches(&s_worldStream, eye, 7800.0f, tint, s_villageRegion.shader, regGrain);
         if (s_villageRegion.shader.id) EndShaderMode();
     }
     MapProfile_Mark("map_region");
@@ -3423,6 +3430,8 @@ void UnloadLamKinhMap(void)
         MapProp_UnloadLandmarkTree(&s_landmarks[i]);
     if (s_terrainGrain.id != 0) UnloadTexture(s_terrainGrain);
     s_terrainGrain = (Texture2D){0};
+    if (s_surfaceGrain.id != 0) UnloadTexture(s_surfaceGrain);
+    s_surfaceGrain = (Texture2D){0};
     MapProp_UnloadFloraSystem(&s_flora);
     MapProp_UnloadMeadow(&s_rice);
     if (s_riceDikes.meshCount) UnloadModel(s_riceDikes);

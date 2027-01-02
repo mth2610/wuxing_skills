@@ -19,6 +19,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(__GNUC__) || defined(__clang__)
+extern void rlvkPassMark(const char *label) __attribute__((weak));
+#define POSTFX_PASS_MARK(label) do { if (rlvkPassMark) rlvkPassMark(label); } while (0)
+#else
+#define POSTFX_PASS_MARK(label) ((void)0)
+#endif
+
 static RenderTexture2D mainRenderTex;
 static RenderTexture2D bloomTex; // bright-pass output + final upsampled result (1/4)
 /* Composite lands here instead of the swapchain when FXAA is on, so the AA pass has
@@ -988,6 +995,7 @@ void PostFX_Draw(const PostFXConfig *config)
   // Color texels and any spatial AA must instead follow the TAA output grid.
   const int sceneW = width, sceneH = height;
   Texture2D resolved = TAA_Resolve(srcTex);
+  POSTFX_PASS_MARK("post_taa");
   bool taaActive = PostFX_ValidTexture(resolved) && resolved.id != srcTex.id &&
                    resolved.width >= sceneW && resolved.height >= sceneH;
   if (taaActive) {
@@ -1020,6 +1028,7 @@ void PostFX_Draw(const PostFXConfig *config)
       gtaoTex = GTAO_RenderEx(depth, gbNorm, aoCamera, s_mapProfile.gtaoRadius);
     }
   }
+  POSTFX_PASS_MARK("post_gtao");
 
   // Allocate lazy targets BEFORE opening any fullscreen pass; allocation/priming
   // changes the active framebuffer and raylib's viewport/matrix state.
@@ -1146,6 +1155,7 @@ void PostFX_Draw(const PostFXConfig *config)
       prevH = dstH;
     }
   }
+  POSTFX_PASS_MARK("post_bloom");
 
   // PASS 6: Composite → screen (hoặc ldrTex nếu dùng SMAA / FXAA)
   if (useLdrPass)
@@ -1395,8 +1405,11 @@ void PostFX_SetCamera(Camera3D camera)
 {
   s_taaCamera = camera;
   if (PostFX_UsesGTAO(camera)) {
-    if (s_mapProfile.gtaoRadius > 0.0f) SceneTargets_RequestFullResolutionDepth();
-    else SceneTargets_RequestDepth();
+    // GTAO runs at quarter-res (HalfSize(HalfSize(w))) and snaps UVs to quarter-res
+    // centers, so half-res linear depth is identical for GTAO while cutting depth_copy
+    // by 4x when Aerial Perspective is not active (AtmosphereLUT_PreFrame still requests
+    // full-res depth independently whenever aerial/fog is active).
+    SceneTargets_RequestDepth();
   } else if (s_initialized && !GfxDebug_BypassPostGrading() &&
              (DoF_IsEnabled() || MotionBlur_IsEnabled())) {
     // Cinematic effects still need linear depth with AO and TAA switched off.

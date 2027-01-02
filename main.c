@@ -3368,6 +3368,7 @@ int main(int argc, char **argv) {
     Net_PumpSubFrame();
     SceneTargets_CaptureBackgroundLuma(); // no-op if already captured mid-frame for VFX
     SceneTargets_SnapshotDepth(); // soft particles: snapshot this frame's depth for next frame's sampling
+    PASS_MARK("depth_snap");
     {
         const GfxDebugView dbgView = GfxDebug_Get()->view;
         const bool inspectVelocity = dbgView == GFX_DEBUG_VELOCITY || dbgView == GFX_DEBUG_REPROJ_HISTORY;

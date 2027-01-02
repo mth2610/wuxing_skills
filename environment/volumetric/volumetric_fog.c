@@ -4,6 +4,7 @@
 #include "environment/volumetric/volumetric_render_internal.h"
 #include "environment/volumetric/fog_blue_noise.h"
 #include "environment/environment_system.h"
+#include "environment/atmosphere_lut.h"
 #include "environment/env_shadow.h"
 #include "post_process/scene_targets.h"
 #include "core/gfx_quality.h"
@@ -46,6 +47,11 @@ static Shader          s_compositeShader;
 static Shader          s_heightFogCompositeShader;
 static Shader          s_heightFogShader;
 static int             s_locHfCompDepthFar, s_locHfCompFullDepth, s_locHfCompLowTexel, s_locHfCompDepthThreshold;
+static int             s_locHfCompAerialEnabled;
+static int             s_locHfCompSkyLut, s_locHfCompBakedSky, s_locHfCompHasSkyLut, s_locHfCompHasBakedSky;
+static int             s_locHfCompInvVP, s_locHfCompCamPos, s_locHfCompViewFwd, s_locHfCompOrtho;
+static int             s_locHfCompSunDir, s_locHfCompSunColor, s_locHfCompSkyAmb, s_locHfCompHaze;
+static int             s_locHfCompAtmoParams, s_locHfCompAerialRange;
 static Texture2D       s_jitterTex;
 
 // Uniform locations — height fog
@@ -351,6 +357,21 @@ void VolumetricFog_Init(int width, int height) {
     s_locHfCompFullDepth = FogShaderLocation(s_heightFogCompositeShader, "u_fullResDepthTex");
     s_locHfCompLowTexel = FogShaderLocation(s_heightFogCompositeShader, "u_lowResTexel");
     s_locHfCompDepthThreshold = FogShaderLocation(s_heightFogCompositeShader, "u_depthThreshold");
+    s_locHfCompAerialEnabled = FogShaderLocation(s_heightFogCompositeShader, "u_aerialEnabled");
+    s_locHfCompSkyLut        = FogShaderLocation(s_heightFogCompositeShader, "u_skyViewLut");
+    s_locHfCompBakedSky      = FogShaderLocation(s_heightFogCompositeShader, "u_bakedSkyTex");
+    s_locHfCompHasSkyLut     = FogShaderLocation(s_heightFogCompositeShader, "u_hasSkyViewLut");
+    s_locHfCompHasBakedSky   = FogShaderLocation(s_heightFogCompositeShader, "u_hasBakedSky");
+    s_locHfCompInvVP         = FogShaderLocation(s_heightFogCompositeShader, "u_invViewProj");
+    s_locHfCompCamPos        = FogShaderLocation(s_heightFogCompositeShader, "u_camPos");
+    s_locHfCompViewFwd       = FogShaderLocation(s_heightFogCompositeShader, "u_viewForward");
+    s_locHfCompOrtho         = FogShaderLocation(s_heightFogCompositeShader, "u_orthographic");
+    s_locHfCompSunDir        = FogShaderLocation(s_heightFogCompositeShader, "u_sunDir");
+    s_locHfCompSunColor      = FogShaderLocation(s_heightFogCompositeShader, "u_sunColor");
+    s_locHfCompSkyAmb        = FogShaderLocation(s_heightFogCompositeShader, "u_skyAmbient");
+    s_locHfCompHaze          = FogShaderLocation(s_heightFogCompositeShader, "u_hazeColor");
+    s_locHfCompAtmoParams    = FogShaderLocation(s_heightFogCompositeShader, "u_atmoParams");
+    s_locHfCompAerialRange   = FogShaderLocation(s_heightFogCompositeShader, "u_aerialRange");
 
     const char *heightFogFs =
 #ifdef __ANDROID__
@@ -513,6 +534,35 @@ void VolumetricFog_PreFrame(void) {
     if (!hasGlobal && activeVols == 0) { s_volHistoryValid = false; return; }
     int w=SceneTargets_GetWidth(), h=SceneTargets_GetHeight();
     if (w>0 && h>0) SceneTargets_RequestSoftDepthRegion((Rectangle){0,0,(float)w,(float)h});
+}
+
+static void FogBindFusedAerialUniforms(Shader sh, const AtmosphereAerialParams *ap) {
+    Texture2D fallback = { rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+    float aerialOn = ap ? 1.0f : 0.0f;
+    if (s_locHfCompAerialEnabled >= 0)
+        SetShaderValue(sh, s_locHfCompAerialEnabled, &aerialOn, SHADER_UNIFORM_FLOAT);
+    if (ap) {
+        if (s_locHfCompInvVP >= 0)       SetShaderValueMatrix(sh, s_locHfCompInvVP, ap->invViewProj);
+        if (s_locHfCompCamPos >= 0)      SetShaderValue(sh, s_locHfCompCamPos, &ap->camPos, SHADER_UNIFORM_VEC3);
+        if (s_locHfCompViewFwd >= 0)     SetShaderValue(sh, s_locHfCompViewFwd, &ap->viewForward, SHADER_UNIFORM_VEC3);
+        if (s_locHfCompOrtho >= 0)       SetShaderValue(sh, s_locHfCompOrtho, &ap->orthographic, SHADER_UNIFORM_FLOAT);
+        if (s_locHfCompSunDir >= 0)      SetShaderValue(sh, s_locHfCompSunDir, &ap->sunDir, SHADER_UNIFORM_VEC3);
+        if (s_locHfCompSunColor >= 0)    SetShaderValue(sh, s_locHfCompSunColor, &ap->sunColor, SHADER_UNIFORM_VEC3);
+        if (s_locHfCompSkyAmb >= 0)      SetShaderValue(sh, s_locHfCompSkyAmb, &ap->skyAmbient, SHADER_UNIFORM_VEC3);
+        if (s_locHfCompHaze >= 0)        SetShaderValue(sh, s_locHfCompHaze, &ap->hazeColor, SHADER_UNIFORM_VEC3);
+        if (s_locHfCompAtmoParams >= 0)  SetShaderValue(sh, s_locHfCompAtmoParams, ap->atmoParams, SHADER_UNIFORM_VEC4);
+        if (s_locHfCompAerialRange >= 0) SetShaderValue(sh, s_locHfCompAerialRange, ap->aerialRange, SHADER_UNIFORM_VEC4);
+        if (s_locHfCompHasSkyLut >= 0)   SetShaderValue(sh, s_locHfCompHasSkyLut, &ap->hasSkyViewLut, SHADER_UNIFORM_FLOAT);
+        if (s_locHfCompHasBakedSky >= 0) SetShaderValue(sh, s_locHfCompHasBakedSky, &ap->hasBakedSky, SHADER_UNIFORM_FLOAT);
+        if (s_locHfCompSkyLut >= 0)      SetShaderValueTexture(sh, s_locHfCompSkyLut, ap->hasSkyViewLut > 0.5f ? ap->skyViewLut : fallback);
+        if (s_locHfCompBakedSky >= 0)    SetShaderValueTexture(sh, s_locHfCompBakedSky, ap->hasBakedSky > 0.5f ? ap->bakedSkyTex : fallback);
+    } else {
+        float zero = 0.0f;
+        if (s_locHfCompHasSkyLut >= 0)   SetShaderValue(sh, s_locHfCompHasSkyLut, &zero, SHADER_UNIFORM_FLOAT);
+        if (s_locHfCompHasBakedSky >= 0) SetShaderValue(sh, s_locHfCompHasBakedSky, &zero, SHADER_UNIFORM_FLOAT);
+        if (s_locHfCompSkyLut >= 0)      SetShaderValueTexture(sh, s_locHfCompSkyLut, fallback);
+        if (s_locHfCompBakedSky >= 0)    SetShaderValueTexture(sh, s_locHfCompBakedSky, fallback);
+    }
 }
 
 void VolumetricFog_RenderWithPreComposite(Camera3D camera, void (*preCompositeFn)(Camera3D)) {
@@ -843,7 +893,11 @@ void VolumetricFog_RenderWithPreComposite(Camera3D camera, void (*preCompositeFn
             EndShaderMode();
             rlEnableColorBlend();
             EndTextureMode();
-            if (preCompositeFn) preCompositeFn(camera);
+            AtmosphereAerialParams fusedAp;
+            const bool fuseAerial = useFastComp && s_locHfCompAerialEnabled >= 0 &&
+                                    preCompositeFn == AtmosphereLUT_RenderAerialPerspective &&
+                                    AtmosphereLUT_GetAerialParams(camera, &fusedAp);
+            if (preCompositeFn && !fuseAerial) preCompositeFn(camera);
             SceneTargets_BeginVFXBody();
             rlDrawRenderBatchActive();
             rlViewport(0, 0, SceneTargets_GetWidth(), SceneTargets_GetHeight());
@@ -862,6 +916,7 @@ void VolumetricFog_RenderWithPreComposite(Camera3D camera, void (*preCompositeFn
             SetShaderValue(compSh, locDepthThresh, &depthThreshold, SHADER_UNIFORM_FLOAT);
             SetShaderValue(compSh, locDepthFar, &depthFar, SHADER_UNIFORM_FLOAT);
             SetShaderValueTexture(compSh, locFullDepth, sceneDepth);
+            if (useFastComp) FogBindFusedAerialUniforms(compSh, fuseAerial ? &fusedAp : NULL);
             Rectangle volSrcRect = { 0.0f, 0.0f, (float)s_lowWidth, -(float)s_lowHeight };
             Rectangle fullDstRect = { 0.0f, 0.0f, (float)SceneTargets_GetWidth(), (float)SceneTargets_GetHeight() };
             DrawTexturePro(s_volumetricTarget[0].texture, volSrcRect, fullDstRect, (Vector2){ 0, 0 }, 0.0f, WHITE);
@@ -1001,9 +1056,15 @@ void VolumetricFog_RenderWithPreComposite(Camera3D camera, void (*preCompositeFn
     s_volHistoryValid = s_temporalEnabled && (s_volumetricTarget[1].id != 0);
     PASS_MARK("fog_raymarch");
 
-    // Run pre-composite (e.g. aerial perspective) before opening the HDR scene target so
-    // aerial + volumetric fog share a single Vulkan render pass on fb=1.
-    if (preCompositeFn) preCompositeFn(camera);
+    const bool useFastVolComp = useTemporal && FogShaderValid(s_heightFogCompositeShader);
+    AtmosphereAerialParams fusedVolAp;
+    const bool fuseVolAerial = useFastVolComp && s_locHfCompAerialEnabled >= 0 &&
+                               preCompositeFn == AtmosphereLUT_RenderAerialPerspective &&
+                               AtmosphereLUT_GetAerialParams(camera, &fusedVolAp);
+
+    // Run pre-composite (e.g. aerial perspective) before opening the HDR scene target when
+    // not fused into the fog composite pass so both still share a single render pass on fb=1.
+    if (preCompositeFn && !fuseVolAerial) preCompositeFn(camera);
 
     // --- PASS 2: Depth-Aware Bilateral Upsample & Composite into Scene Target ---
     SceneTargets_BeginVFXBody();
@@ -1021,7 +1082,6 @@ void VolumetricFog_RenderWithPreComposite(Camera3D camera, void (*preCompositeFn
     BeginBlendMode(BLEND_ALPHA_PREMULTIPLY);
     // Temporal accumulation already denoises blue-noise jitter across frames, so the
     // 4-tap (2x2) depth-aware bilateral upsample preserves silhouettes at 56% fewer taps.
-    const bool useFastVolComp = useTemporal && FogShaderValid(s_heightFogCompositeShader);
     Shader volCompSh = useFastVolComp ? s_heightFogCompositeShader : s_compositeShader;
     const int locCompTexel  = useFastVolComp ? s_locHfCompLowTexel       : s_locCompLowTexel;
     const int locCompThresh = useFastVolComp ? s_locHfCompDepthThreshold : s_locCompDepthThreshold;
@@ -1036,6 +1096,7 @@ void VolumetricFog_RenderWithPreComposite(Camera3D camera, void (*preCompositeFn
     SetShaderValue(volCompSh, locCompFar, &depthFar, SHADER_UNIFORM_FLOAT);
 
     SetShaderValueTexture(volCompSh, locCompDepth, sceneDepth);
+    if (useFastVolComp) FogBindFusedAerialUniforms(volCompSh, fuseVolAerial ? &fusedVolAp : NULL);
 
     Rectangle volSrcRect = { 0.0f, 0.0f, (float)s_lowWidth, -(float)s_lowHeight };
     /* Match actual SceneTargets dimensions under adaptive render scale. */

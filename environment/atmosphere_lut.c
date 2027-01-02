@@ -354,21 +354,21 @@ void AtmosphereLUT_Update(Camera3D camera)
 #endif
 }
 
-void AtmosphereLUT_RenderAerialPerspective(Camera3D camera)
+bool AtmosphereLUT_GetAerialParams(Camera3D camera, AtmosphereAerialParams *out)
 {
-    if (!SceneTargets_CanRunPostPass()) return;
-    if (!Atmo_AerialShaderValid()) return;
-    if (GfxDebug_GetView() != GFX_DEBUG_NONE) return;
+    if (!out) return false;
+    if (!SceneTargets_CanRunPostPass()) return false;
+    if (GfxDebug_GetView() != GFX_DEBUG_NONE) return false;
     EnvFogConfig fog = Environment_GetFogConfig();
     if (!s_hasSkyDomeThisFrame && !(fog.enabled && fog.density > 0.0001f) &&
         !(SceneTargets_GetFarPlane() > 1500.0f))
-        return;
+        return false;
 
     Texture2D sceneDepth = SceneTargets_GetCurrentDepthTexture();
     int sw = SceneTargets_GetWidth();
     int sh = SceneTargets_GetHeight();
     if (!sceneDepth.id || sceneDepth.width <= 0 || sceneDepth.height <= 0 || sw <= 0 || sh <= 0)
-        return;
+        return false;
 
     SceneDepthCamera depthCam;
     bool exactCam = SceneTargets_GetCurrentDepthCamera(&depthCam);
@@ -379,7 +379,7 @@ void AtmosphereLUT_RenderAerialPerspective(Camera3D camera)
     float nearP = SceneTargets_GetNearPlane();
 
     Vector3 viewForward = Vector3Normalize(Vector3Subtract(camera.target, camera.position));
-    if (Vector3LengthSqr(viewForward) < 0.5f) return;
+    if (Vector3LengthSqr(viewForward) < 0.5f) return false;
 
     Matrix invVP;
     float ortho = (camera.projection == CAMERA_ORTHOGRAPHIC) ? 1.0f : 0.0f;
@@ -404,7 +404,6 @@ void AtmosphereLUT_RenderAerialPerspective(Camera3D camera)
     Vector3 hazeCol  = { lighting.atmosphere.color.r * inv255, lighting.atmosphere.color.g * inv255, lighting.atmosphere.color.b * inv255 };
 
     float night = fmaxf(Environment_GetNightFactor(), s_hasSkyDomeThisFrame ? s_activeSkyNightFloor : 0.0f);
-    // Calibrate aerial density from map fog density (0.0054 morning -> ~1.0; 0.0085 dawn -> ~1.35; clear -> 0.72)
     float densityScale = 0.85f;
     if (lighting.atmosphere.enabled && isfinite(lighting.atmosphere.density.baseDensity)) {
         float d = lighting.atmosphere.density.baseDensity;
@@ -414,15 +413,47 @@ void AtmosphereLUT_RenderAerialPerspective(Camera3D camera)
     float baseAlt = isfinite(lighting.atmosphere.density.baseAltitude) ? lighting.atmosphere.density.baseAltitude : 0.0f;
     float mieG = isfinite(lighting.atmosphere.optics.mieAnisotropy) ? Clamp(lighting.atmosphere.optics.mieAnisotropy, 0.45f, 0.85f) : 0.76f;
 
-    float atmoParams[4] = { night, densityScale, heightFalloff, baseAlt };
     float startDist = (farP > 1500.0f) ? 55.0f : 48.0f;
     float fadeStartFrac = (farP > 1500.0f) ? 0.68f : 0.78f;
-    float aerialRange[4] = { startDist, farP, fadeStartFrac, mieG };
 
-    Texture2D fallback = { rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
     Texture2D skyLut = AtmosphereLUT_GetSkyViewLUT();
     float hasSkyLut = (AtmosphereLUT_IsReady() && skyLut.id != 0) ? 1.0f : 0.0f;
     float hasBaked = (s_hasSkyDomeThisFrame && s_hasActiveBakedSky && s_activeBakedSky.id != 0 && night <= 0.05f) ? 1.0f : 0.0f;
+
+    out->invViewProj = invVP;
+    out->camPos = camera.position;
+    out->viewForward = viewForward;
+    out->orthographic = ortho;
+    out->depthFar = farP;
+    out->sunDir = sunToLight;
+    out->sunColor = sunColor;
+    out->skyAmbient = skyAmb;
+    out->hazeColor = hazeCol;
+    out->atmoParams[0] = night;
+    out->atmoParams[1] = densityScale;
+    out->atmoParams[2] = heightFalloff;
+    out->atmoParams[3] = baseAlt;
+    out->aerialRange[0] = startDist;
+    out->aerialRange[1] = farP;
+    out->aerialRange[2] = fadeStartFrac;
+    out->aerialRange[3] = mieG;
+    out->skyViewLut = skyLut;
+    out->bakedSkyTex = s_activeBakedSky;
+    out->hasSkyViewLut = hasSkyLut;
+    out->hasBakedSky = hasBaked;
+    return true;
+}
+
+void AtmosphereLUT_RenderAerialPerspective(Camera3D camera)
+{
+    if (!Atmo_AerialShaderValid()) return;
+    AtmosphereAerialParams ap;
+    if (!AtmosphereLUT_GetAerialParams(camera, &ap)) return;
+
+    Texture2D sceneDepth = SceneTargets_GetCurrentDepthTexture();
+    int sw = SceneTargets_GetWidth();
+    int sh = SceneTargets_GetHeight();
+    Texture2D fallback = { rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
 
     SceneTargets_BeginVFXBody();
     rlDrawRenderBatchActive();
@@ -437,21 +468,21 @@ void AtmosphereLUT_RenderAerialPerspective(Camera3D camera)
     BeginBlendMode(BLEND_ALPHA_PREMULTIPLY);
     BeginShaderMode(s_aerialShader);
 
-    if (s_locApInvVP >= 0)      SetShaderValueMatrix(s_aerialShader, s_locApInvVP, invVP);
-    if (s_locApCamPos >= 0)     SetShaderValue(s_aerialShader, s_locApCamPos, &camera.position, SHADER_UNIFORM_VEC3);
-    if (s_locApViewFwd >= 0)    SetShaderValue(s_aerialShader, s_locApViewFwd, &viewForward, SHADER_UNIFORM_VEC3);
-    if (s_locApOrtho >= 0)      SetShaderValue(s_aerialShader, s_locApOrtho, &ortho, SHADER_UNIFORM_FLOAT);
-    if (s_locApDepthFar >= 0)   SetShaderValue(s_aerialShader, s_locApDepthFar, &farP, SHADER_UNIFORM_FLOAT);
-    if (s_locApSunDir >= 0)     SetShaderValue(s_aerialShader, s_locApSunDir, &sunToLight, SHADER_UNIFORM_VEC3);
-    if (s_locApSunColor >= 0)   SetShaderValue(s_aerialShader, s_locApSunColor, &sunColor, SHADER_UNIFORM_VEC3);
-    if (s_locApSkyAmb >= 0)     SetShaderValue(s_aerialShader, s_locApSkyAmb, &skyAmb, SHADER_UNIFORM_VEC3);
-    if (s_locApHaze >= 0)       SetShaderValue(s_aerialShader, s_locApHaze, &hazeCol, SHADER_UNIFORM_VEC3);
-    if (s_locApAtmoParams >= 0) SetShaderValue(s_aerialShader, s_locApAtmoParams, atmoParams, SHADER_UNIFORM_VEC4);
-    if (s_locApRange >= 0)      SetShaderValue(s_aerialShader, s_locApRange, aerialRange, SHADER_UNIFORM_VEC4);
-    if (s_locApHasSkyLut >= 0)  SetShaderValue(s_aerialShader, s_locApHasSkyLut, &hasSkyLut, SHADER_UNIFORM_FLOAT);
-    if (s_locApHasBakedSky >= 0) SetShaderValue(s_aerialShader, s_locApHasBakedSky, &hasBaked, SHADER_UNIFORM_FLOAT);
-    if (s_locApSkyLut >= 0)     SetShaderValueTexture(s_aerialShader, s_locApSkyLut, hasSkyLut > 0.5f ? skyLut : fallback);
-    if (s_locApBakedSky >= 0)   SetShaderValueTexture(s_aerialShader, s_locApBakedSky, hasBaked > 0.5f ? s_activeBakedSky : fallback);
+    if (s_locApInvVP >= 0)      SetShaderValueMatrix(s_aerialShader, s_locApInvVP, ap.invViewProj);
+    if (s_locApCamPos >= 0)     SetShaderValue(s_aerialShader, s_locApCamPos, &ap.camPos, SHADER_UNIFORM_VEC3);
+    if (s_locApViewFwd >= 0)    SetShaderValue(s_aerialShader, s_locApViewFwd, &ap.viewForward, SHADER_UNIFORM_VEC3);
+    if (s_locApOrtho >= 0)      SetShaderValue(s_aerialShader, s_locApOrtho, &ap.orthographic, SHADER_UNIFORM_FLOAT);
+    if (s_locApDepthFar >= 0)   SetShaderValue(s_aerialShader, s_locApDepthFar, &ap.depthFar, SHADER_UNIFORM_FLOAT);
+    if (s_locApSunDir >= 0)     SetShaderValue(s_aerialShader, s_locApSunDir, &ap.sunDir, SHADER_UNIFORM_VEC3);
+    if (s_locApSunColor >= 0)   SetShaderValue(s_aerialShader, s_locApSunColor, &ap.sunColor, SHADER_UNIFORM_VEC3);
+    if (s_locApSkyAmb >= 0)     SetShaderValue(s_aerialShader, s_locApSkyAmb, &ap.skyAmbient, SHADER_UNIFORM_VEC3);
+    if (s_locApHaze >= 0)       SetShaderValue(s_aerialShader, s_locApHaze, &ap.hazeColor, SHADER_UNIFORM_VEC3);
+    if (s_locApAtmoParams >= 0) SetShaderValue(s_aerialShader, s_locApAtmoParams, ap.atmoParams, SHADER_UNIFORM_VEC4);
+    if (s_locApRange >= 0)      SetShaderValue(s_aerialShader, s_locApRange, ap.aerialRange, SHADER_UNIFORM_VEC4);
+    if (s_locApHasSkyLut >= 0)  SetShaderValue(s_aerialShader, s_locApHasSkyLut, &ap.hasSkyViewLut, SHADER_UNIFORM_FLOAT);
+    if (s_locApHasBakedSky >= 0) SetShaderValue(s_aerialShader, s_locApHasBakedSky, &ap.hasBakedSky, SHADER_UNIFORM_FLOAT);
+    if (s_locApSkyLut >= 0)     SetShaderValueTexture(s_aerialShader, s_locApSkyLut, ap.hasSkyViewLut > 0.5f ? ap.skyViewLut : fallback);
+    if (s_locApBakedSky >= 0)   SetShaderValueTexture(s_aerialShader, s_locApBakedSky, ap.hasBakedSky > 0.5f ? ap.bakedSkyTex : fallback);
 
     Rectangle srcRect = { 0.0f, 0.0f, (float)sceneDepth.width, -(float)sceneDepth.height };
     Rectangle dstRect = { 0.0f, 0.0f, (float)sw, (float)sh };

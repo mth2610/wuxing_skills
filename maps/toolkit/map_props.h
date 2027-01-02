@@ -2075,6 +2075,7 @@ typedef struct
     int sunColor, skyAmbient, groundAmbient, upView;
     int cloud, worldFromView, debug, gfxDebugView, gfxDebugFlags, night, haze, aerialSkip, lamp;
     int regionMacroTex, regionMacroBounds, hasRegionMacro;
+    int surfaceGrain, hasSurfaceGrain;
     int stoneWeather; // village/batch only: 0 off, <1 fired brick, 1 dressed stone (rock_weathering field)
     int surfaceBounds, streamWave, streamRange, paddyRect, paddyGrid, paddyGridNS;
     int clayGradient, clayColorA, clayColorB;
@@ -2158,9 +2159,11 @@ void MapSurface_SetLamp(MapSurfaceShader receiver, Vector4 lamp);
 // Shares the rock-system world-space field (rock_weathering.glsl, scale 0.62) so
 // village paving/lanterns/wells age continuously with nearby prop_lit boulders.
 void MapSurface_SetStoneWeather(MapSurfaceShader receiver, float strength);
+void MapSurface_SetSurfaceGrain(MapSurfaceShader receiver, bool enabled);
 void MapSurface_DrawModel(Model model, Color tint, Shader shader, Texture2D diffuseOverride);
 void MapSurface_DrawModelEx(Model model, Matrix worldTransform, Color tint, Shader shader, Shader depthCaster);
 Texture2D MapProp_BakeTerrainMaskTexture(const MapTerrainMaskBakeConfig *cfg);
+Texture2D MapProp_LoadTerrainGrainTexture(const char *grainImagePath);
 Model MapProp_CreateRoadRibbon(const MapSurfacePathSegment *paths, int pathCount,
                                float (*sampleHeight)(float x, float z, void *ctx), void *ctx,
                                float stepMeters, float liftY, Color colorA, Color colorB,

@@ -250,49 +250,54 @@ void main() {
         smearPixels = length(smear / max(u_sceneTexel, vec2(1e-6)));
     }
     if (u_rcasSharpness > 0.001 && !chromaOn && smearPixels < 1.0) {
-        vec3 n = max(textureLod(texture0, uv - vec2(0.0, u_sceneTexel.y), 0.0).rgb, vec3(0.0));
-        vec3 s = max(textureLod(texture0, uv + vec2(0.0, u_sceneTexel.y), 0.0).rgb, vec3(0.0));
-        vec3 e = max(textureLod(texture0, uv + vec2(u_sceneTexel.x, 0.0), 0.0).rgb, vec3(0.0));
-        vec3 w = max(textureLod(texture0, uv - vec2(u_sceneTexel.x, 0.0), 0.0).rgb, vec3(0.0));
         vec3 c = max(sceneCol, vec3(0.0));
-
-        // Reversible rational perceptual luma domain T(l) = l / (0.5 + l) — avoids 5 SFU
-        // sqrt() calls per pixel while preserving exact RGB hue ratios on HDR input.
         float lc = dot(c, LUMA_COEFF);
-        float ln = dot(n, LUMA_COEFF);
-        float ls = dot(s, LUMA_COEFF);
-        float le = dot(e, LUMA_COEFF);
-        float lw = dot(w, LUMA_COEFF);
-
         float pc = lc / (0.5 + lc);
-        float pn = ln / (0.5 + ln);
-        float ps = ls / (0.5 + ls);
-        float pe = le / (0.5 + le);
-        float pw = lw / (0.5 + lw);
+        // Gate the 4 neighbor HDR fetches on center perceptual luma before sampling:
+        // identical to the pc > 0.03 && max(mx4, pc) < 0.86 condition below, skipping
+        // 4 full-res HDR taps on deep shadows, sky highlights, and incandescent cores.
+        if (pc > 0.03 && pc < 0.86) {
+            vec3 n = max(textureLod(texture0, uv - vec2(0.0, u_sceneTexel.y), 0.0).rgb, vec3(0.0));
+            vec3 s = max(textureLod(texture0, uv + vec2(0.0, u_sceneTexel.y), 0.0).rgb, vec3(0.0));
+            vec3 e = max(textureLod(texture0, uv + vec2(u_sceneTexel.x, 0.0), 0.0).rgb, vec3(0.0));
+            vec3 w = max(textureLod(texture0, uv - vec2(u_sceneTexel.x, 0.0), 0.0).rgb, vec3(0.0));
 
-        // True AMD FidelityFX RCAS adaptive ring-free lobe (limit = -3/16 = -0.1875).
-        // Do NOT clamp to [minN, maxN] — clamping to the 5-tap extrema cancels 100% of
-        // sharpening on every local peak/valley (thatch straw, grass blades, brick seams).
-        float mn4 = min(min(pn, ps), min(pe, pw));
-        float mx4 = max(max(pn, ps), max(pe, pw));
-        if (mx4 - mn4 > 0.004 && pc > 0.03 && max(mx4, pc) < 0.86) {
-            float hitMin = min(mn4, pc) / max(4.0 * mx4, 1e-4);
-            float hitMax = (1.0 - max(mx4, pc)) / min(4.0 * mn4 - 4.0, -1e-4);
-            float lobe = max(-hitMin, hitMax);
+            // Reversible rational perceptual luma domain T(l) = l / (0.5 + l) — avoids 5 SFU
+            // sqrt() calls per pixel while preserving exact RGB hue ratios on HDR input.
+            float ln = dot(n, LUMA_COEFF);
+            float ls = dot(s, LUMA_COEFF);
+            float le = dot(e, LUMA_COEFF);
+            float lw = dot(w, LUMA_COEFF);
 
-            float sharp = clamp(u_rcasSharpness, 0.0, 1.0);
-            // Dampen high-frequency micro-contrast (grass blades, fine bamboo) so RCAS sharpens
-            // broad architectural/rock edges instead of boosting sub-pixel foliage noise.
-            float edgeDamp = 1.0 - 0.90 * smoothstep(0.06, 0.24, mx4 - mn4);
-            // Reuse perceptual luma peak (luma 1.35 -> 0.73, luma 3.0 -> 0.857) instead of 5 RGB Peak() calls.
-            float hdrDamp = 1.0 - smoothstep(0.73, 0.86, max(mx4, pc));
-            float darkDamp = smoothstep(0.03, 0.10, pc);
-            lobe = clamp(lobe, -0.095 * sharp * edgeDamp * hdrDamp * darkDamp, 0.0);
+            float pn = ln / (0.5 + ln);
+            float ps = ls / (0.5 + ls);
+            float pe = le / (0.5 + le);
+            float pw = lw / (0.5 + lw);
 
-            float pOut = clamp((pc + lobe * (pn + ps + pe + pw)) / max(1.0 + 4.0 * lobe, 0.30), 0.0, 0.995);
-            float lOut = (0.5 * pOut) / max(1.0 - pOut, 1e-4);
-            float gain = (lc > 1e-5) ? clamp(lOut / lc, 0.84, 1.18) : 1.0;
-            sceneCol = c * mix(1.0, gain, 1.0 - smoothstep(0.25, 1.0, smearPixels));
+            // True AMD FidelityFX RCAS adaptive ring-free lobe (limit = -3/16 = -0.1875).
+            // Do NOT clamp to [minN, maxN] — clamping to the 5-tap extrema cancels 100% of
+            // sharpening on every local peak/valley (thatch straw, grass blades, brick seams).
+            float mn4 = min(min(pn, ps), min(pe, pw));
+            float mx4 = max(max(pn, ps), max(pe, pw));
+            if (mx4 - mn4 > 0.004 && mx4 < 0.86) {
+                float hitMin = min(mn4, pc) / max(4.0 * mx4, 1e-4);
+                float hitMax = (1.0 - max(mx4, pc)) / min(4.0 * mn4 - 4.0, -1e-4);
+                float lobe = max(-hitMin, hitMax);
+
+                float sharp = clamp(u_rcasSharpness, 0.0, 1.0);
+                // Dampen high-frequency micro-contrast (grass blades, fine bamboo) so RCAS sharpens
+                // broad architectural/rock edges instead of boosting sub-pixel foliage noise.
+                float edgeDamp = 1.0 - 0.90 * smoothstep(0.06, 0.24, mx4 - mn4);
+                // Reuse perceptual luma peak (luma 1.35 -> 0.73, luma 3.0 -> 0.857) instead of 5 RGB Peak() calls.
+                float hdrDamp = 1.0 - smoothstep(0.73, 0.86, max(mx4, pc));
+                float darkDamp = smoothstep(0.03, 0.10, pc);
+                lobe = clamp(lobe, -0.095 * sharp * edgeDamp * hdrDamp * darkDamp, 0.0);
+
+                float pOut = clamp((pc + lobe * (pn + ps + pe + pw)) / max(1.0 + 4.0 * lobe, 0.30), 0.0, 0.995);
+                float lOut = (0.5 * pOut) / max(1.0 - pOut, 1e-4);
+                float gain = (lc > 1e-5) ? clamp(lOut / lc, 0.84, 1.18) : 1.0;
+                sceneCol = c * mix(1.0, gain, 1.0 - smoothstep(0.25, 1.0, smearPixels));
+            }
         }
     }
     if (chromaOn) {

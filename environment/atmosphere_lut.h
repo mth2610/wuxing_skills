@@ -23,8 +23,27 @@ void      AtmosphereLUT_ForceRebuild(void);
 // full-screen Aerial Perspective pass matches sky_dome.fs bit-for-bit at the horizon.
 void      AtmosphereLUT_SetActiveSkyDome(Texture2D bakedSkyTex, bool hasBakedSky,
                                          float nightFloor, float moonVisibility);
+typedef struct {
+    Matrix    invViewProj;
+    Vector3   camPos;
+    Vector3   viewForward;
+    float     orthographic;
+    float     depthFar;
+    Vector3   sunDir;
+    Vector3   sunColor;
+    Vector3   skyAmbient;
+    Vector3   hazeColor;
+    float     atmoParams[4];
+    float     aerialRange[4];
+    Texture2D skyViewLut;
+    Texture2D bakedSkyTex;
+    float     hasSkyViewLut;
+    float     hasBakedSky;
+} AtmosphereAerialParams;
+
 void      AtmosphereLUT_PreFrame(void);
 void      AtmosphereLUT_RenderAerialPerspective(Camera3D camera);
+bool      AtmosphereLUT_GetAerialParams(Camera3D camera, AtmosphereAerialParams *out);
 bool      AtmosphereLUT_IsAerialPassActive(void);
 
 bool      AtmosphereLUT_IsReady(void);

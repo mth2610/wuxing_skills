@@ -160,6 +160,8 @@ uniform vec3 u_roadGravelLight;
 uniform vec3 u_roadVergeTint;
 #endif
 #ifdef MAP_SURFACE_TERRAIN
+uniform sampler2D u_surfaceGrain;
+uniform float u_hasSurfaceGrain;
 #ifdef TERRAIN_EARTH_TEXTURE
 uniform sampler2D u_earthGrain;
 #endif
@@ -173,7 +175,11 @@ void main()
     vec3 masks = texture(texture0, uv).rgb;
     float rooted = masks.b;
     masks.b = MapSurfaceStreamMask(p);
-    float grain = texture(texture0, p / vec2(4.8, 3.6)).a - 0.765;
+    // Sample compact native-res tiling grain texture (1 MB vs 16.8 MB mask) when bound,
+    // eliminating full-screen L2 cache thrashing while keeping identical grain values.
+    float grain = ((u_hasSurfaceGrain > 0.5)
+        ? texture(u_surfaceGrain, p / vec2(4.8, 3.6)).a
+        : texture(texture0, p / vec2(4.8, 3.6)).a) - 0.765;
     // Share one pair of world-XZ derivatives across footprint, earthGrain, and regional grain
     // instead of keeping 3 separate dFdx/dFdy pairs alive across the terrain body.
     vec2 pDx = dFdx(p), pDy = dFdy(p);

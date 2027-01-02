@@ -39,6 +39,10 @@ MapSurfaceShader MapSurface_LoadShader(const char *defines, bool batch)
         if (soil >= 0) shader.locs[SHADER_LOC_MAP_NORMAL] = soil;
         const int regMacro = GetShaderLocation(shader, "u_regionMacroTex");
         if (regMacro >= 0) shader.locs[SHADER_LOC_MAP_ROUGHNESS] = regMacro;
+        // MATERIAL_MAP_OCCLUSION (4) and MATERIAL_MAP_HEIGHT (6) are owned by
+        // MapShadow_ConfigureShader (shadowMap / staticShadowMap); use EMISSION (5).
+        const int surfGrain = GetShaderLocation(shader, "u_surfaceGrain");
+        if (surfGrain >= 0) shader.locs[SHADER_LOC_MAP_EMISSION] = surfGrain;
     }
     return (MapSurfaceShader){
         .shader = shader,
@@ -62,6 +66,8 @@ MapSurfaceShader MapSurface_LoadShader(const char *defines, bool batch)
         .regionMacroTex = GetShaderLocation(shader, "u_regionMacroTex"),
         .regionMacroBounds = GetShaderLocation(shader, "u_regionMacroBounds"),
         .hasRegionMacro = GetShaderLocation(shader, "u_hasRegionMacro"),
+        .surfaceGrain = GetShaderLocation(shader, "u_surfaceGrain"),
+        .hasSurfaceGrain = GetShaderLocation(shader, "u_hasSurfaceGrain"),
         .stoneWeather = GetShaderLocation(shader, "u_stoneWeather"),
         .surfaceBounds = GetShaderLocation(shader, "u_surfaceBounds"),
         .streamWave = GetShaderLocation(shader, "u_streamWave"),
@@ -267,12 +273,22 @@ void MapSurface_SetStoneWeather(MapSurfaceShader receiver, float strength)
         SetShaderValue(receiver.shader, receiver.stoneWeather, &strength, SHADER_UNIFORM_FLOAT);
 }
 
+void MapSurface_SetSurfaceGrain(MapSurfaceShader receiver, bool enabled)
+{
+    if (receiver.shader.id && receiver.hasSurfaceGrain >= 0) {
+        const float val = enabled ? 1.0f : 0.0f;
+        SetShaderValue(receiver.shader, receiver.hasSurfaceGrain, &val, SHADER_UNIFORM_FLOAT);
+    }
+}
+
 static void MapSurface_BindMaterialMaps(Material *material)
 {
+    const Texture2D fallback = {rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
     MapShadow_AttachMaterial(material);
     const Texture2D noise = Environment_GetCloudShadowFrame().noiseTexture;
-    material->maps[MATERIAL_MAP_METALNESS].texture = noise.id ? noise :
-        (Texture2D){rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+    material->maps[MATERIAL_MAP_METALNESS].texture = noise.id ? noise : fallback;
+    if (material->maps[MATERIAL_MAP_EMISSION].texture.id == 0)
+        material->maps[MATERIAL_MAP_EMISSION].texture = fallback;
 }
 
 void MapSurface_DrawModel(Model model, Color tint, Shader shader, Texture2D diffuseOverride)
@@ -430,6 +446,38 @@ Texture2D MapProp_BakeTerrainMaskTexture(const MapTerrainMaskBakeConfig *cfg)
 
     Texture2D texture = LoadTextureFromImage(field);
     UnloadImage(field);
+    if (texture.id) {
+        GenTextureMipmaps(&texture);
+        SetTextureFilter(texture, TEXTURE_FILTER_TRILINEAR);
+        SetTextureWrap(texture, TEXTURE_WRAP_REPEAT);
+    }
+    return texture;
+}
+
+Texture2D MapProp_LoadTerrainGrainTexture(const char *grainImagePath)
+{
+    if (!grainImagePath || !grainImagePath[0]) return (Texture2D){0};
+    Image src = LoadImage(grainImagePath);
+    if (!src.data || src.width < 8 || src.height < 8) {
+        if (src.data) UnloadImage(src);
+        return (Texture2D){0};
+    }
+    ImageFormat(&src, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+    const int W = src.width, H = src.height;
+    Color *pixels = (Color *)src.data;
+    if (!pixels) {
+        UnloadImage(src);
+        return (Texture2D){0};
+    }
+    double sum = 0.0;
+    for (int i = 0; i < W * H; ++i) sum += pixels[i].g;
+    const float mean = (float)(sum / (double)(W * H));
+    for (int i = 0; i < W * H; ++i) {
+        const unsigned char g = (unsigned char)Clamp(195.0f + 1.75f * ((float)pixels[i].g - mean), 98.0f, 255.0f);
+        pixels[i] = (Color){g, g, g, g};
+    }
+    Texture2D texture = LoadTextureFromImage(src);
+    UnloadImage(src);
     if (texture.id) {
         GenTextureMipmaps(&texture);
         SetTextureFilter(texture, TEXTURE_FILTER_TRILINEAR);

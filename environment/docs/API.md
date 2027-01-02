@@ -377,7 +377,8 @@ field using the Python standard library. It performs no runtime generation.
 
 - `AtmosphereLUT_SetActiveSkyDome(bakedSkyTex, hasBakedSky, nightFloor, moonVisibility)`: called by `MapProp_DrawSkyDome` so the full-screen aerial pass matches `sky_dome.fs` bit-for-bit at the horizon.
 - `AtmosphereLUT_PreFrame()`: arms full-resolution depth (`SceneTargets_RequestFullResolutionDepth`) so mountain/sky silhouettes stay 1-to-1 aligned with `sceneColor`.
-- `AtmosphereLUT_RenderAerialPerspective(camera)`: full-resolution premultiplied-alpha pass (`environment/shaders/aerial_perspective_pass.fs`) integrating stratified valley mist, Rayleigh mountain plane layering, Mie solar forward scatter, and 100% sky convergence before `farPlane`.
+- `AtmosphereLUT_RenderAerialPerspective(camera)`: full-resolution premultiplied-alpha pass (`environment/shaders/aerial_perspective_pass.fs` via `environment/shaders/aerial_perspective_common.glsl`) integrating stratified valley mist, Rayleigh mountain plane layering, Mie solar forward scatter, and 100% sky convergence before `farPlane`.
+- `AtmosphereLUT_GetAerialParams(camera, out)`: populates `AtmosphereAerialParams` for the current frame so `VolumetricFog_RenderWithPreComposite` can fuse aerial perspective directly into `height_fog_composite.fs` (single premultiplied HDR composite pass).
 - `AtmosphereLUT_IsAerialPassActive()`: queried by map surface/nature receivers during `MapManager_Draw()` to skip legacy mismatched per-shader haze when the unified pass is active.
 
 ## Patch Log
