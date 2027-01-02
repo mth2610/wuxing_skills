@@ -23,6 +23,10 @@ void VolumetricFog_PreFrame(void);
 // Density controls extinction independently. The 0.20 transmittance floor is
 // applied before in-scattering so premultiplied radiance and opacity agree.
 void VolumetricFog_Render(Camera3D camera);
+// Runs offscreen fog raymarch FIRST, invokes preCompositeFn (e.g. aerial perspective)
+// to open the scene HDR target once, then composites fog into the same open HDR pass
+// (eliminates an extra full-resolution HDR load/store render pass per frame).
+void VolumetricFog_RenderWithPreComposite(Camera3D camera, void (*preCompositeFn)(Camera3D));
 
 // Bật/tắt sương mù thể tích
 // Effective enable state, including tuning.cfg volumetric_fog_enabled (default 1).

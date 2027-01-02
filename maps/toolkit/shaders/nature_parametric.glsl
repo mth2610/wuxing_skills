@@ -244,9 +244,12 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
 #endif
     vec4 p0 = texelFetch(u_bladeParameters, baseCoord, 0);
     vec4 p1 = texelFetch(u_bladeParameters, baseCoord + ivec2(1, 0), 0);
-    bool needUpper = true;
-#ifdef NATURE_BLADE_POSITION_ONLY
-    needUpper = vertexPosition.y != 0.0;
+    // At root vertices (t == 0), Bezier position is p0.xyz and tangent is p1.xyz - p0.xyz;
+    // in 4-column packed mode p2 already carries both root/tip packed colors (.x/.y), so
+    // skip unpacking p2.xyz and p3.xyz (saves 6 bit-unpacks on 2/3 of LOD 2 vertices).
+    bool needUpper = (vertexPosition.y > 0.0);
+#ifndef NATURE_BLADE_POSITION_ONLY
+    if (columns != 4) needUpper = true;
 #endif
     vec4 p2 = (needUpper || columns == 4) ? texelFetch(u_bladeParameters, baseCoord + ivec2(2, 0), 0) : vec4(0.0);
     vec4 p3;
@@ -264,7 +267,8 @@ void NatureEvaluateBlade(out vec3 position, out vec3 normal,
             p3 = vec4(clump.xyz + vec3(e.y, f) * quantum, p2.y);
             p2 = vec4(clump.xyz + vec3(d, e.x) * quantum, p2.x);
         } else {
-            p2 = p3 = vec4(0.0);
+            p3 = vec4(0.0, 0.0, 0.0, p2.y);
+            p2 = vec4(0.0, 0.0, 0.0, p2.x);
         }
         p1.xyz = control1;
     } else {

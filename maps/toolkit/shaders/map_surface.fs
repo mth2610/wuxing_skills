@@ -93,15 +93,15 @@ vec3 MapSurfaceHillsideLod(vec2 p, float pxSize, out float relief)
 {
     vec2 q = mat2(0.80, -0.60, 0.60, 0.80) * p;
     float macroRidge = MapSurfaceFbm2Oct(q * 0.016);
-    float stand = (pxSize < 2.2)
-        ? ((pxSize < 0.45) ? fbm2(q * 0.053) : MapSurfaceFbm2Oct(q * 0.053))
+    float stand = (pxSize < 1.5)
+        ? MapSurfaceFbm2Oct(q * 0.053)
         : (0.500 * vnoise(q * 0.053) + 0.1875);
-    float canopyBump = (pxSize < 3.2) ? (vnoise(q * 0.14 + macroRidge * 2.5) - 0.5) : 0.0;
-    float brushVis = 1.0 - smoothstep(0.65, 2.2, pxSize);
+    float canopyBump = (pxSize < 2.4) ? (vnoise(q * 0.14 + macroRidge * 2.5) - 0.5) : 0.0;
+    float brushVis = 1.0 - smoothstep(0.45, 1.6, pxSize);
     float brush = 0.4375;
-    if (brushVis > 0.001) {
+    if (brushVis > 0.005) {
         vec2 bp = q * 0.38 + stand * 2.0;
-        float bRaw = (pxSize < 0.30) ? fbm2(bp) : MapSurfaceFbm2Oct(bp);
+        float bRaw = 0.500 * vnoise(bp) + 0.1875;
         brush = mix(0.4375, bRaw, brushVis);
     }
     float clump = smoothstep(0.22, 0.68, stand * 0.52 + brush * 0.22 + macroRidge * 0.26);
@@ -174,31 +174,15 @@ void main()
     float rooted = masks.b;
     masks.b = MapSurfaceStreamMask(p);
     float grain = texture(texture0, p / vec2(4.8, 3.6)).a - 0.765;
-    vec2 axes = vec2(length(dFdx(p)), length(dFdy(p)));
-    float footprint = max(axes.x, axes.y);
-    float fine = 1.0 - smoothstep(0.08, 0.32, footprint);
-    float cover = (footprint < 0.08) ? (fbm2(p * 0.13) - 0.5) : (MapSurfaceFbm2Oct(p * 0.13) - 0.5);
-    float speckle = (fine > 0.001) ? (vnoise(p * 3.4) - 0.5) : 0.0;
-    vec2 bed = TerrainSedimentLod(p, fine > 0.001 || masks.b > 0.001);
-    float grains = 1.0 - smoothstep(0.019, 0.069, max(0.25 * footprint, min(axes.x, axes.y)));
-    float dirt = 0.0;
-#ifdef TERRAIN_EARTH_TEXTURE
-    vec2 earthUV = p / 2.4;
-    vec2 earthDx = dFdx(earthUV), earthDy = dFdy(earthUV);
-    if (grains > 0.0)
-        dirt = TerrainGrain(u_earthGrain, earthUV, earthDx, earthDy,
-                            smoothstep(0.32, 0.68, bed.x)) * grains;
-#endif
-    float breakup = 0.42 * cover + 0.26 * speckle * fine + 0.16 * grain
-                  + 0.28 * (bed.y - 0.5) * fine + 0.30 * dirt;
-    float stream = smoothstep(0.09, 0.84, masks.b + breakup);
-    float road = smoothstep(0.10, 0.86, masks.r + breakup);
-    float rut = masks.g * smoothstep(0.12, 0.76, bed.x + cover * 0.65) * (1.0 - stream);
-    float bank = fragSurfaceData.x;
-    // Multi-band organic riverbank shore: dark glossy wet mud at waterline -> warm damp silt/pebbles -> dry loam
-    float shoreNoise = cover * 0.22 + (bed.x - 0.5) * 0.18;
-    float bankWet = bank * (1.0 - smoothstep(-0.22, 0.22, surfaceWorld.y + shoreNoise));
-    float bankDamp = bank * (1.0 - smoothstep(0.06, 0.52, surfaceWorld.y + shoreNoise));
+    // Share one pair of world-XZ derivatives across footprint, earthGrain, and regional grain
+    // instead of keeping 3 separate dFdx/dFdy pairs alive across the terrain body.
+    vec2 pDx = dFdx(p), pDy = dFdy(p);
+    float axX = length(pDx), axY = length(pDy);
+    float footprint = max(axX, axY);
+    float fine = 1.0 - smoothstep(0.06, 0.22, footprint);
+    float cover = MapSurfaceFbm2Oct(p * 0.13) - 0.5;
+    float speckle = (fine > 0.005) ? (vnoise(p * 3.4) - 0.5) : 0.0;
+    vec2 bed = TerrainSedimentLod(p, fine > 0.005 || masks.b > 0.001);
     float field = 0.0;
     if (u_paddyRect.y > u_paddyRect.x && u_paddyRect.w > u_paddyRect.z) {
         float pWarp = 0.55 * cover + 0.32 * (bed.x - 0.5);
@@ -207,89 +191,124 @@ void main()
               * smoothstep(u_paddyRect.z, u_paddyRect.z + 1.4, p.y + pWarp)
               * (1.0 - smoothstep(u_paddyRect.w - 2.0, u_paddyRect.w, p.y + pWarp));
     }
-    float parcel = field * (1.0 - road);
-    float furrow = 0.5;
-    float flooded = 0.0;
-    if (field > 0.0001 && u_paddyGrid.w > 0.01) {
-        furrow = 0.5 + 0.5 * cos((p.x - u_paddyGrid.x) * u_paddyGrid.y + cover * 1.08 + speckle * 0.36);
-        float row = mix(0.5, furrow, fine);
-        float pitch = u_paddyGrid.w;
-        float ridge = floor((p.y - u_paddyGrid.z + pitch * 0.5) / pitch);
-        float dike = abs(p.y - u_paddyGrid.z - ridge * pitch - 0.13 * sin(p.x * 0.53 + ridge));
-        // N-S bunds share the same wet/dry edge treatment as E-W ridges so mud
-        // darkening stays continuous at parcel corners (geometry covers the crown).
-        float dikeNS = 1.0;
-        if (u_paddyGridNS.y > 0.01) {
-            float pitchX = u_paddyGridNS.y;
-            float ridgeX = floor((p.x - u_paddyGridNS.x + pitchX * 0.5) / pitchX);
-            float distX = abs(p.x - u_paddyGridNS.x - ridgeX * pitchX - 0.10 * sin(p.y * 0.36 + ridgeX * 2.1));
-            dikeNS = smoothstep(0.28, 0.86, distX);
-        }
-        flooded = parcel * smoothstep(0.28, 0.86, dike) * dikeNS
-                * smoothstep(0.18, 0.62, 0.81 - 0.59 * row - cover + 0.48 * (bed.x - 0.5) + 0.12 * speckle * fine);
+    float dirt = 0.0;
+#ifdef TERRAIN_EARTH_TEXTURE
+    {
+        float grains = 1.0 - smoothstep(0.019, 0.069, max(0.25 * footprint, min(axX, axY)));
+        // Dense rooted turf away from roads/streams/paddies has near-zero exposed soil;
+        // skip the multi-tap TEX_EARTH micro-grain fetch there while keeping 100% fidelity on exposed earth.
+        if (grains > 0.005 && (masks.r > 0.001 || masks.b > 0.001 || field > 0.001 || rooted < 0.90))
+            dirt = TerrainGrain(u_earthGrain, p * (1.0 / 2.4), pDx * (1.0 / 2.4), pDy * (1.0 / 2.4),
+                                smoothstep(0.32, 0.68, bed.x)) * grains;
     }
-    bankWet = max(bankWet, parcel * 0.32 + flooded * 0.65);
+#endif
+    float stream = 0.0;
+    float road = 0.0;
+    if (masks.r > 0.001 || masks.b > 0.001) {
+        float breakup = 0.42 * cover + 0.26 * speckle * fine + 0.16 * grain
+                      + 0.28 * (bed.y - 0.5) * fine + 0.30 * dirt;
+        if (masks.b > 0.001)
+            stream = smoothstep(0.09, 0.84, masks.b + breakup * smoothstep(0.0, 0.18, masks.b));
+        if (masks.r > 0.001)
+            road = smoothstep(0.10, 0.86, masks.r + breakup * smoothstep(0.0, 0.18, masks.r));
+    }
+    float rut = masks.g * smoothstep(0.12, 0.76, bed.x + cover * 0.65) * (1.0 - stream);
+    float wet = 0.0;
+    float flooded = 0.0;
+    float parcel = field * (1.0 - road);
+    float relief = 0.0;
+    {
+        float bank = fragSurfaceData.x;
+        float shoreNoise = cover * 0.22 + (bed.x - 0.5) * 0.18;
+        wet = bank * (1.0 - smoothstep(-0.22, 0.22, surfaceWorld.y + shoreNoise));
+        float bankDamp = bank * (1.0 - smoothstep(0.06, 0.52, surfaceWorld.y + shoreNoise));
+        float furrow = 0.5;
+        if (field > 0.0001 && u_paddyGrid.w > 0.01) {
+            furrow = 0.5 + 0.5 * cos((p.x - u_paddyGrid.x) * u_paddyGrid.y + cover * 1.08 + speckle * 0.36);
+            float row = mix(0.5, furrow, fine);
+            float pitch = u_paddyGrid.w;
+            float ridge = floor((p.y - u_paddyGrid.z + pitch * 0.5) / pitch);
+            float dike = abs(p.y - u_paddyGrid.z - ridge * pitch - 0.13 * sin(p.x * 0.53 + ridge));
+            float dikeNS = 1.0;
+            if (u_paddyGridNS.y > 0.01) {
+                float pitchX = u_paddyGridNS.y;
+                float ridgeX = floor((p.x - u_paddyGridNS.x + pitchX * 0.5) / pitchX);
+                float distX = abs(p.x - u_paddyGridNS.x - ridgeX * pitchX - 0.10 * sin(p.y * 0.36 + ridgeX * 2.1));
+                dikeNS = smoothstep(0.28, 0.86, distX);
+            }
+            flooded = parcel * smoothstep(0.28, 0.86, dike) * dikeNS
+                    * smoothstep(0.18, 0.62, 0.81 - 0.59 * row - cover + 0.48 * (bed.x - 0.5) + 0.12 * speckle * fine);
+        }
+        wet = max(wet, parcel * 0.32 + flooded * 0.65);
+        relief = 0.023 * furrow * field * (1.0 - masks.r);
+        // Fold bankDamp immediately into soil below via wet/damp multiplier
+        masks.g = bankDamp;
+    }
     float regional = fragSurfaceData.y;
     vec3 soil = fragColor.rgb * (1.0 + grain * 0.68 + cover * 0.31);
-    float earth = max(parcel, (1.0 - rooted) * 0.48);
-    float loose = earth * (1.0 - 0.75 * flooded) * (1.0 - 0.48 * rut);
-    soil *= 1.0 - bankWet * 0.36 - bankDamp * 0.12;
-    soil = mix(soil, vec3(0.28, 0.25, 0.20) * (0.90 + 0.20 * bed.x), bankWet * 0.32);
+    float loose = max(parcel, (1.0 - rooted) * 0.48) * (1.0 - 0.75 * flooded) * (1.0 - 0.48 * rut);
+    soil *= 1.0 - wet * 0.36 - masks.g * 0.12;
+    soil = mix(soil, vec3(0.28, 0.25, 0.20) * (0.90 + 0.20 * bed.x), wet * 0.32);
     soil *= 1.0 + loose * (1.48 * dirt + (bed.y - 0.5) * 0.24 * fine + (bed.x - 0.5) * 0.30);
     soil = mix(soil, vec3(0.32, 0.245, 0.155) * (0.94 + 0.14 * bed.x), parcel * 0.56);
 
+    float nonCorridor = 1.0 - max(road, stream);
+    relief += (bed.x - 0.5) * 0.024 * loose * nonCorridor;
+    float micro = (0.009 * grain + 0.014 * speckle) * (1.0 - flooded) * nonCorridor
+                + loose * nonCorridor * (0.013 * dirt + 0.012 * (bed.y - 0.5));
     float chipDetail = 1.0 - smoothstep(0.018, 0.068, footprint);
-    float shoulder = 4.0 * road * (1.0 - road);
-    float roadMacroH = 0.0, roadMicroH = 0.0;
-    if (road > 0.001 && regional < 0.999) {
-        float clayBlend = (u_clayGradient.y > u_clayGradient.x)
-            ? smoothstep(u_clayGradient.x, u_clayGradient.y, p.y) : 0.0;
-        vec3 clay = mix(u_clayColorA, u_clayColorB, clayBlend);
-        clay *= 0.99 + grain * 0.56 + cover * 0.24 + speckle * 0.15 * fine - rut * 0.24;
-        if (u_roadDetail.w > 0.001) {
-            float roadChips = 0.0;
-            float roadWet = max(0.85, bankWet);
-            clay = TerrainShadeCorridor(clay, p, grain, bed, dirt, cover, speckle, fine,
-                                        chipDetail, 1.0, rut, shoulder, roadWet,
-                                        u_roadStyle, u_roadDetail, u_roadGravelDark, u_roadGravelLight,
-                                        roadChips, roadMacroH, roadMicroH);
-            float roadW = road * (1.0 - regional);
-            roadMacroH *= roadW;
-            roadMicroH *= roadW;
-        }
-        soil = mix(soil, clay, road * (1.0 - regional));
-    }
-
-    float streamMacroH = 0.0, streamMicroH = 0.0;
-    float streamWet = 0.0;
-    if (stream > 0.001 && regional < 0.999) {
-        float streamChips = 0.0;
-        streamWet = max(bankWet, smoothstep(0.12, 0.33, -cover) * 0.48);
-        vec3 streamBed = TerrainShadeCorridor(
-            soil, p, grain, bed, dirt, cover, speckle, fine, chipDetail,
-            1.0, 0.0, 0.0, streamWet,
-            vec4(1.0, 0.0, 1.0, 0.21), vec4(1.0, 0.0, 1.0, 1.0),
-            vec3(0.43, 0.37, 0.31), vec3(0.69, 0.61, 0.50),
-            streamChips, streamMacroH, streamMicroH);
+    {
+        float roadW = road * (1.0 - regional);
         float streamW = stream * (1.0 - regional);
-        streamMacroH *= streamW;
-        streamMicroH *= streamW;
-        soil = mix(soil, streamBed, streamW);
+        if (roadW > 0.001 || streamW > 0.001) {
+            float shoulder = 4.0 * road * (1.0 - road);
+            bool needRoadRock = (roadW > 0.025 && u_roadDetail.w > 0.001 && chipDetail > 0.01 &&
+                                 max(u_roadStyle.x, shoulder * u_roadStyle.y) > 0.005);
+            bool needStreamRock = (streamW > 0.025 && chipDetail > 0.01);
+            vec2 rock = (needRoadRock || needStreamRock) ? TerrainGravel(p) : vec2(0.0);
+            if (roadW > 0.001) {
+                float clayBlend = (u_clayGradient.y > u_clayGradient.x)
+                    ? smoothstep(u_clayGradient.x, u_clayGradient.y, p.y) : 0.0;
+                vec3 clay = mix(u_clayColorA, u_clayColorB, clayBlend);
+                clay *= 0.99 + grain * 0.56 + cover * 0.24 + speckle * 0.15 * fine - rut * 0.24;
+                if (u_roadDetail.w > 0.001) {
+                    float roadChips = 0.0, rMac = 0.0, rMic = 0.0;
+                    clay = TerrainShadeCorridorWithRock(
+                        clay, grain, bed, dirt, cover, speckle, fine,
+                        needRoadRock ? chipDetail : 0.0, 1.0, rut, shoulder, max(0.85, wet),
+                        u_roadStyle, u_roadDetail, u_roadGravelDark, u_roadGravelLight,
+                        rock, roadChips, rMac, rMic);
+                    float rwScale = roadW * (1.0 - stream);
+                    relief += rMac * rwScale;
+                    micro += rMic * rwScale;
+                }
+                soil = mix(soil, clay, roadW);
+            }
+            if (streamW > 0.001) {
+                float streamChips = 0.0, sMac = 0.0, sMic = 0.0;
+                float streamWet = max(wet, smoothstep(0.12, 0.33, -cover) * 0.48);
+                vec3 streamBed = TerrainShadeCorridorWithRock(
+                    soil, grain, bed, dirt, cover, speckle, fine, needStreamRock ? chipDetail : 0.0,
+                    1.0, 0.0, 0.0, streamWet,
+                    vec4(1.0, 0.0, 1.0, 0.21), vec4(1.0, 0.0, 1.0, 1.0),
+                    vec3(0.43, 0.37, 0.31), vec3(0.69, 0.61, 0.50),
+                    rock, streamChips, sMac, sMic);
+                relief += sMac * streamW;
+                micro += sMic * streamW;
+                soil = mix(soil, streamBed, streamW);
+                wet = max(wet, stream * streamWet);
+            }
+        }
     }
-    float wet = max(bankWet, stream * streamWet);
 
     float colony = textureLod(texture0, uv, 2.0).b;
     float eligible = (1.0 - road) * (1.0 - stream) * (1.0 - parcel);
     soil = MeadowGround(soil, MeadowCanopyColor(fragColor.a), rooted, colony,
                         eligible, length(fragPosition));
-    // Form gradients before branching. Only the blend zone uses hillside noise.
-    vec2 hillUV = p * 0.2;
-    vec2 hillDx = dFdx(hillUV), hillDy = dFdy(hillUV);
-    float hillsideHeight = 0.0;
-    float regionMicro = 0.0;
     if (regional > 0.0) {
+        float hillsideHeight = 0.0;
         vec3 hillside = MapSurfaceHillsideLod(p, footprint, hillsideHeight);
-        float hillGrain = textureGrad(texture0, hillUV, hillDx, hillDy).a;
+        float hillGrain = textureGrad(texture0, p * 0.2, pDx * 0.2, pDy * 0.2).a;
         float regFine = 1.0 - smoothstep(0.08, 0.35, footprint);
         vec3 farSoil = fragColor.rgb * hillside * (1.0 + (hillGrain - 0.765) * 0.80 + cover * 0.22 * regFine);
         // Match MAP_SURFACE_REGION's MeadowGround handoff so s_terrain -> s_region has zero border seam.
@@ -299,18 +318,27 @@ void main()
         vec3 farMeadow = MeadowGround(farSoil, farCanopy, farColony, farColony, farSlopeOk, length(fragPosition));
         farSoil = mix(farSoil, farMeadow, farSlopeOk * 0.88);
         soil = mix(soil, farSoil, regional);
-        regionMicro = (0.009 * (hillGrain - 0.765) + 0.014 * speckle) * regFine;
+        relief = mix(relief, hillsideHeight, regional);
+        micro = mix(micro, (0.009 * (hillGrain - 0.765) + 0.014 * speckle) * regFine, regional);
     }
-    float nonCorridor = 1.0 - max(road, stream);
-    float tracks = roadMacroH * (1.0 - stream) + streamMacroH
-                 + (bed.x - 0.5) * 0.024 * loose * nonCorridor;
-    float furrows = 0.023 * furrow * field * (1.0 - masks.r);
-    float relief = mix(tracks + furrows, hillsideHeight, regional);
-    float villageMicro = (0.009 * grain + 0.014 * speckle) * (1.0 - flooded) * nonCorridor
-                       + loose * nonCorridor * (0.013 * dirt + 0.012 * (bed.y - 0.5))
-                       + roadMicroH * (1.0 - stream) + streamMicroH;
-    float micro = mix(villageMicro, regionMicro, regional);
+    // Precompute scalar turf occlusion weight and foothill strata albedo factors now so
+    // grain/cover/bed/colony/eligible/p die BEFORE TerrainRelief, Shadows, Cloud, and SH9.
+    float terrainReliefWeight = chipDetail * (1.0 - regional);
+    float terrainTurfWeight = mix(colony * eligible,
+                                  smoothstep(0.50, 0.78, dot(normalize(terrainNormal), u_surfaceUpView)) * 0.65,
+                                  regional)
+                            * clamp(0.86 + 0.30 * (grain + 0.235) + 0.16 * cover, 0.70, 1.15);
     vec4 color = vec4(soil * colDiffuse.rgb, 1.0);
+    float hillElev = smoothstep(1.8, 7.5, surfaceWorld.y);
+    if (hillElev > 0.001) {
+        float hillUp = clamp(dot(normalize(terrainNormal), u_surfaceUpView), -1.0, 1.0);
+        float steep = 1.0 - smoothstep(0.52, 0.90, hillUp);
+        float hillFlow = smoothstep(0.15, 0.72, -cover + 0.45 * (bed.x - 0.5)) * hillElev;
+        color.rgb = mix(color.rgb, vec3(0.24, 0.34, 0.23) * (0.90 + 0.18 * bed.x), hillFlow * (1.0 - steep * 0.5) * 0.46);
+        float strataLine = 0.5 + 0.5 * sin(surfaceWorld.y * 1.85 + cover * 4.2 + p.x * 0.08);
+        vec3 strataCol = mix(vec3(0.32, 0.36, 0.34), vec3(0.52, 0.50, 0.44), clamp(0.45 + cover * 0.7 + strataLine * 0.28, 0.0, 1.0));
+        color.rgb = mix(color.rgb, strataCol * (0.90 + 0.18 * bed.x), steep * hillElev * 0.76);
+    }
 #elif defined(MAP_SURFACE_REGION)
     vec2 regP = surfaceWorld.xz;
     vec2 grainUV = fragUV * 1.08;
@@ -323,10 +351,10 @@ void main()
     // Medium-scale (2..20m) band-limited terrain detail tier: bridges near grass & far hillsides
     float regMedBand  = 1.0 - smoothstep(0.55, 4.2, pxSize);
     float regTuftBand = 1.0 - smoothstep(0.22, 1.8, pxSize);
-    float regCover = (regMedBand > 0.001) ? (MapSurfaceFbm2Oct(regP * 0.13) - 0.5) * regMedBand : 0.0;
-    float regMediumPatch = (regMedBand > 0.001) ? MapSurfaceFbm2Oct(regP * 0.095 + vec2(4.3, -2.7)) : 0.4375;
-    float regTuftGrain = (regTuftBand > 0.001) ? (vnoise(regP * 0.58) - 0.5) * regTuftBand : 0.0;
-    float regSpeckle = (regFine > 0.001) ? (vnoise(regP * 3.4) - 0.5) : 0.0;
+    float regMediumPatch = (regMedBand > 0.005) ? MapSurfaceFbm2Oct(regP * 0.095 + vec2(4.3, -2.7)) : 0.4375;
+    float regCover = (regMediumPatch - 0.4375) * (1.15 * regMedBand);
+    float regTuftGrain = (regTuftBand > 0.005) ? (vnoise(regP * 0.58) - 0.5) * regTuftBand : 0.0;
+    float regSpeckle = (regFine > 0.005) ? (vnoise(regP * 3.4) - 0.5) : 0.0;
     float relief;
     vec3 hillside = MapSurfaceHillsideLod(regP, pxSize, relief);
     float regMicro = (0.009 * (grain - 0.765) + 0.014 * regSpeckle) * regFine + regTuftGrain * 0.018;
@@ -442,7 +470,7 @@ void main()
     vec3 litNormal = dot(normal, toCam) < 0.0 ? -normal : normal;
 #endif
 #if defined(MAP_SURFACE_TERRAIN)
-    litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, micro), chipDetail * (1.0 - regional), 0.42);
+    litNormal = TerrainRelief(fragPosition, litNormal, vec2(relief, micro), terrainReliefWeight, 0.42);
 #elif defined(MAP_SURFACE_REGION)
     // Baked Regional DEM Macro Map: RG=smooth Sobel normal XZ, B=6km heightmap horizon self-shadow, A=canopy carpet
     float regCamDist = length(fragPosition);
@@ -471,9 +499,13 @@ void main()
     float cragFreqFade  = 1.0 - smoothstep(2.0, 11.0, pxSize);
     float regReliefFade = 1.0 - smoothstep(2.2, 12.0, pxSize);
     vec2 flowP = mat2(0.82, -0.57, 0.57, 0.82) * regP;
-    float ridgeF = mix(0.4375, MapSurfaceFbm2Oct(flowP * 0.032 + vec2(surfaceWorld.y * 0.014, -surfaceWorld.y * 0.011)),
-                       1.0 - smoothstep(6.0, 22.0, pxSize));
-    float gullyWave = mix(0.42, abs(sin(flowP.x * 0.068 + ridgeF * 2.8) * cos(flowP.y * 0.048 - ridgeF * 2.1)), gullyFreqFade);
+    float ridgeFade = 1.0 - smoothstep(6.0, 22.0, pxSize);
+    float ridgeF = (ridgeFade > 0.005)
+        ? mix(0.4375, MapSurfaceFbm2Oct(flowP * 0.032 + vec2(surfaceWorld.y * 0.014, -surfaceWorld.y * 0.011)), ridgeFade)
+        : 0.4375;
+    float gullyWave = (gullyFreqFade > 0.005)
+        ? mix(0.42, abs(sin(flowP.x * 0.068 + ridgeF * 2.8) * cos(flowP.y * 0.048 - ridgeF * 2.1)), gullyFreqFade)
+        : 0.42;
     float flowAccum = smoothstep(0.14, 0.66, 1.0 - gullyWave) * smoothstep(0.02, 0.22, slope);
     float concavity = clamp(flowAccum * 0.72 + (1.0 - ridgeF) * 0.36, 0.0, 1.0);
     float moisture = clamp(concavity * 0.68 + (1.0 - elevMask) * 0.32, 0.0, 1.0);
@@ -486,14 +518,20 @@ void main()
     float aboveWater = hasRiverLevel ? smoothstep(0.35, 3.2, waterHeight + shoreWarp * 0.65) : 1.0;
     float meadowSlopeOk = smoothstep(0.58, 0.86, regUp);
     float meadowElevOk = 1.0 - smoothstep(42.0, 125.0, surfaceWorld.y);
-    float regHabitat = MeadowHabitat(regP);
-    vec3 regCanopy = MeadowCanopyColor(regHabitat);
-    float regColony = clamp(0.62 + 0.38 * smoothstep(0.22, 0.74, regMediumPatch + moisture * 0.22), 0.28, 1.0);
     float regLiveTurf = meadowSlopeOk * meadowElevOk * aboveWater;
-    // Apply shared MeadowGround so regional soil under & past the grass fade-out matches live grass canopy!
-    vec3 meadowSoil = MeadowGround(color.rgb / max(colDiffuse.rgb, vec3(0.001)),
-                                   regCanopy, regColony, regColony, regLiveTurf, regCamDist) * colDiffuse.rgb;
-    color.rgb = mix(color.rgb, meadowSoil, clamp(regLiveTurf * 0.88, 0.0, 0.88));
+    bool nearRiverShore = hasRiverLevel && waterHeight < 5.5;
+    vec3 regCanopy = vec3(0.24, 0.34, 0.17);
+    if (regLiveTurf > 0.005 || nearRiverShore) {
+        float regHabitat = MeadowHabitat(regP);
+        regCanopy = MeadowCanopyColor(regHabitat);
+        if (regLiveTurf > 0.005) {
+            float regColony = clamp(0.62 + 0.38 * smoothstep(0.22, 0.74, regMediumPatch + moisture * 0.22), 0.28, 1.0);
+            // Apply shared MeadowGround so regional soil under & past the grass fade-out matches live grass canopy!
+            vec3 meadowSoil = MeadowGround(color.rgb / max(colDiffuse.rgb, vec3(0.001)),
+                                           regCanopy, regColony, regColony, regLiveTurf, regCamDist) * colDiffuse.rgb;
+            color.rgb = mix(color.rgb, meadowSoil, clamp(regLiveTurf * 0.88, 0.0, 0.88));
+        }
+    }
 
     // Medium-scale (2..20m) dry ridge earth & worn upland soil openings break up uniform green noise
     float dryCrest = clamp((1.0 - moisture) * (1.0 - flowAccum) * smoothstep(0.28, 0.72, ridgeF) * aboveWater, 0.0, 1.0);
@@ -540,12 +578,14 @@ void main()
     float karstRelief = -flowAccum * 3.2 * elevMask;
     if (slopeBand > 0.01 || elevMask > 0.05) {
         vec2 cragP = flowP * 0.046 + vec2(ridgeF * 1.65, -ridgeF * 1.15);
-        float cragMacro = mix(0.44, MapSurfaceFbm2Oct(cragP), 1.0 - smoothstep(4.0, 18.0, pxSize));
+        float cragMacroFade = 1.0 - smoothstep(4.0, 18.0, pxSize);
+        float cragMacro = (cragMacroFade > 0.005)
+            ? mix(0.44, 0.500 * vnoise(cragP) + 0.1875, cragMacroFade) : 0.44;
         float cragRidged = (cragFreqFade > 0.01)
-            ? mix(0.50, 1.0 - abs(2.0 * MapSurfaceFbm2Oct(cragP * 1.75 + vec2(0.4, 1.1)) - 1.0), cragFreqFade)
+            ? mix(0.50, 1.0 - abs(2.0 * vnoise(cragP * 1.75 + vec2(0.4, 1.1)) - 1.0), cragFreqFade)
             : 0.50;
         float strata = (cragFreqFade > 0.01)
-            ? mix(0.44, MapSurfaceFbm2Oct(vec2(flowP.x * 0.036 + flowP.y * 0.024, surfaceWorld.y * 0.065 + ridgeF * 1.8)), cragFreqFade)
+            ? mix(0.44, 0.500 * vnoise(vec2(flowP.x * 0.036 + flowP.y * 0.024, surfaceWorld.y * 0.065 + ridgeF * 1.8)) + 0.1875, cragFreqFade)
             : 0.44;
         float convexSpur = clamp(1.0 - concavity * 0.85, 0.0, 1.0);
         float rockMask = clamp(slopeBand * smoothstep(0.16, 0.60, strata * 0.58 + slope * 1.45 + convexSpur * 0.42), 0.0, 0.90);
@@ -603,13 +643,9 @@ void main()
         if (grassBladeVis > 0.001) {
             float sunUp = max(dot(u_surfaceLightDir, u_surfaceUpView), 0.25);
             float turfAngle = clamp(0.65 / sunUp, 0.72, 1.35);
-            float turfMicro = clamp(0.86 + 0.30 * (grain + 0.235) + 0.16 * cover, 0.70, 1.15);
-            float turfRoot = colony * eligible;
-            float slopeFlat = smoothstep(0.50, 0.78, dot(shadowNormal, u_surfaceUpView));
-            float turfCover = mix(turfRoot, slopeFlat * 0.65, regional);
             // Modulate analytical turf occlusion by sunlit visibility so tree shadows are never double-darkened.
             float sunlitWeight = smoothstep(0.15, 0.85, visibility);
-            float turfOcc = (1.0 - grassCasterCov) * turfCover * grassBladeVis * sunlitWeight * (0.16 * turfAngle * turfMicro);
+            float turfOcc = (1.0 - grassCasterCov) * terrainTurfWeight * grassBladeVis * sunlitWeight * (0.16 * turfAngle);
             visibility *= clamp(1.0 - turfOcc, 0.84, 1.0);
         }
     }
@@ -745,14 +781,6 @@ void main()
         sheen = flooded * (0.09 + 0.61 * (g2 * g2));
         reflectedSky = u_surfaceHaze * mix(0.77, 0.26, u_surfaceNight);
     }
-    float steep = 1.0 - smoothstep(0.52, 0.90, up);
-    float hillElev = smoothstep(1.8, 7.5, surfaceWorld.y);
-    float hillFlow = smoothstep(0.15, 0.72, -cover + 0.45 * (bed.x - 0.5)) * hillElev;
-    // Concave foothill drainage gullies stay moist & mossy; steep convex spurs expose karst strata.
-    color.rgb = mix(color.rgb, vec3(0.24, 0.34, 0.23) * (0.90 + 0.18 * bed.x), hillFlow * (1.0 - steep * 0.5) * 0.46);
-    float strataLine = 0.5 + 0.5 * sin(surfaceWorld.y * 1.85 + cover * 4.2 + p.x * 0.08);
-    vec3 strataCol = mix(vec3(0.32, 0.36, 0.34), vec3(0.52, 0.50, 0.44), clamp(0.45 + cover * 0.7 + strataLine * 0.28, 0.0, 1.0));
-    color.rgb = mix(color.rgb, strataCol * (0.90 + 0.18 * bed.x), steep * hillElev * 0.76);
 #elif defined(MAP_SURFACE_REGION)
     if (regWet > 0.001) {
         float grazing = 1.0 - clamp(dot(litNormal, toCam), 0.0, 1.0);

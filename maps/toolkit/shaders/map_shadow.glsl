@@ -233,21 +233,26 @@ float MapShadowComparePCSS(highp sampler2D mapTexture, vec2 uv,
     float penumbraRatio = clamp((compareDepth - avgBlocker) * 42.0, 0.0, 1.0);
     float filterRadius = mix(texelSize * 1.45, texelSize * 3.8 * max(radiusScale, 0.85), penumbraRatio);
 
-    // Single sin/cos per pixel + 8-tap IGN-rotated Vogel disk PCF on shadow-edge pixels
-    // (smooth even under SMAA/FXAA without temporal TAA accumulation; ~85% pixels early-out above).
+    // Adaptive IGN-rotated Vogel disk PCF on shadow-edge pixels (zero local array
+    // indexing to avoid register spills on Intel Gen8/MoltenVK):
+    // Tight contact shadows (penumbraRatio < 0.22) use 4 taps anchored by the 5-tap probe;
+    // wider overhead canopy penumbrae use all 8 taps.
     float phi = MapShadowIGN(gl_FragCoord.xy) * 6.2831853;
     vec2 rotDir = vec2(cos(phi), sin(phi));
     const float cosGA = -0.73736888;
     const float sinGA =  0.67549029;
-    const float kR8[8] = float[8](0.250000, 0.433013, 0.559017, 0.661438,
-                                  0.750000, 0.829156, 0.901388, 0.968246);
+    bool contactTight = (penumbraRatio < 0.22);
+    int taps = contactTight ? 4 : 8;
+    float invTaps = contactTight ? 0.25 : 0.125;
     float vis = 0.0;
     for (int i = 0; i < 8; ++i) {
-        vec2 off = rotDir * (kR8[i] * filterRadius);
+        if (i >= taps) break;
+        float r = sqrt((float(i) + 0.5) * invTaps);
+        vec2 off = rotDir * (r * filterRadius);
         vis += MapShadowCompare(mapTexture, clamp(uv + off, vec2(0.001), vec2(0.999)), compareDepth);
         rotDir = vec2(rotDir.x * cosGA - rotDir.y * sinGA, rotDir.x * sinGA + rotDir.y * cosGA);
     }
-    vis *= 0.125;
+    vis = contactTight ? ((vis + pSum * 0.25) * (1.0 / 5.25)) : (vis * 0.125);
     // Gentle center-texel anchor gated by thinFeatureBoost so slender casters stay grounded
     // without freezing single-texel low-sun grass streaks into hard barcode stripes.
     float contactAnchor = (1.0 - smoothstep(0.02, 0.24, penumbraRatio)) * (0.04 + 0.10 * clamp(thinFeatureBoost, 0.0, 1.0));

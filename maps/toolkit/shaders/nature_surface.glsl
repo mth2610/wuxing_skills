@@ -460,7 +460,9 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
     vec3 dbgDirectDiffuse = vec3(0.0);
     vec3 dbgSpecular = vec3(0.0);
     if (shadow > 0.001 && (u_gfxDebugFlags & 2) == 0) {
-        float cloudVis = Environment_CloudVisibility(u_cloudNoise, worldPosition);
+        float cloudVis = (distToCam < 28.0)
+            ? Environment_CloudVisibility(u_cloudNoise, worldPosition)
+            : Environment_CloudVisibilityFast(u_cloudNoise, worldPosition);
         float sunVis = shadow * cloudVis;
         if (sunVis > 0.001) {
             float lightSunY = max(lightDir.y, 0.0);
@@ -541,7 +543,7 @@ vec3 GrassShade(vec3 baseColor, vec3 worldPosition, vec3 worldNormal,
     }
 
     lit += emberGlow;
-    if (distSq < 1225.0) {
+    if (distSq < 1225.0 && (u_vfxLightCount > 0 || u_vfxLightDebug > 0.5)) {
         lit += VFXLights_Accumulate(worldPosition, n, baseColor);
     }
 #ifdef NATURE_NO_DEBUG

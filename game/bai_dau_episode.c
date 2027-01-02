@@ -526,6 +526,7 @@ typedef struct {
     Vector3 player;
     Vector3 companion;
     Vector3 cameraPosition;
+    Camera3D camera;
     Camera3D openWorldCamera;
     bool hasOpenWorldCamera;
     float characterFrameDt;
@@ -1695,7 +1696,10 @@ static void AdvanceEpisode(Camera3D *camera, Vector3 *openWorldPlayer, float dt,
         UpdateEpisodeCamera(camera);
     }
     s.hasCamera = camera != NULL;
-    if (camera) s.cameraPosition = camera->position;
+    if (camera) {
+        s.cameraPosition = camera->position;
+        s.camera = *camera;
+    }
     s.characterFrameDt = dt;
     UpdateCastAnimation(dt, s.guideDistance > previousGuideDistance);
 }
@@ -1785,9 +1789,40 @@ static Vector2 FacingToward(Vector3 at, Vector3 target)
     return Vector2LengthSqr(delta) > 0.0001f ? Vector2Normalize(delta) : (Vector2){ 0, 1 };
 }
 
+static bool CastSphereVisible(Vector3 center, float radius)
+{
+    if (!s.hasCamera || s.camera.projection != CAMERA_PERSPECTIVE) return true;
+    Vector3 toCenter = Vector3Subtract(center, s.camera.position);
+    Vector3 fwd = Vector3Subtract(s.camera.target, s.camera.position);
+    float fwdLenSq = Vector3LengthSqr(fwd);
+    if (fwdLenSq <= 1e-8f) return true;
+    fwd = Vector3Scale(fwd, 1.0f / sqrtf(fwdLenSq));
+    float depth = Vector3DotProduct(toCenter, fwd);
+    if (depth < -radius) return false;
+    Vector3 right = Vector3CrossProduct(fwd, s.camera.up);
+    float rightLenSq = Vector3LengthSqr(right);
+    if (rightLenSq <= 1e-8f) return true;
+    right = Vector3Scale(right, 1.0f / sqrtf(rightLenSq));
+    Vector3 up = Vector3CrossProduct(right, fwd);
+    float tanHalfV = tanf(Clamp(s.camera.fovy, 10.0f, 170.0f) * 0.5f * DEG2RAD);
+    int sw = GetScreenWidth(), sh = GetScreenHeight();
+    float aspect = (sw > 0 && sh > 0) ? ((float)sw / (float)sh) : (16.0f / 9.0f);
+    float tanHalfH = tanHalfV * fmaxf(aspect, 1.0f);
+    float x = fabsf(Vector3DotProduct(toCenter, right));
+    float y = fabsf(Vector3DotProduct(toCenter, up));
+    float secH = sqrtf(1.0f + tanHalfH * tanHalfH);
+    float secV = sqrtf(1.0f + tanHalfV * tanHalfV);
+    if (x > fmaxf(depth, 0.0f) * tanHalfH + radius * secH) return false;
+    if (y > fmaxf(depth, 0.0f) * tanHalfV + radius * secV) return false;
+    return true;
+}
+
 static void DrawCast(CastId id, Vector3 at, Vector2 facing, float gait, float attack, float tilt)
 {
-    if (s.hasCamera && PlanarDistance(at, s.cameraPosition) > 48.0f) return;
+    if (s.hasCamera) {
+        if (PlanarDistance(at, s.cameraPosition) > 48.0f) return;
+        if (!CastSphereVisible((Vector3){ at.x, at.y + 0.9f, at.z }, 2.2f)) return;
+    }
 
     const CastDef *def = &s_castDefs[id];
     CastMember *member = &s_assets.cast[id];
@@ -1802,7 +1837,8 @@ static void DrawCast(CastId id, Vector3 at, Vector2 facing, float gait, float at
     figure->position = at;
     figure->yaw = yaw;
     figure->scale = scale;
-    ModularInstance_UpdateCloth(figure, s.characterFrameDt);
+    // ModularInstance_DrawWithState already calls ModularInstance_UpdateCloth;
+    // calling it here ran cloth physics twice per villager per frame.
     if (tilt != 0.0f) CharacterModel_SetBodyTilt(tilt, 0.0f, 0.85f);
     ModularInstance_DrawWithState(figure, &figure->animState, at, yaw, scale, SceneTint(WHITE));
     if (tilt != 0.0f) CharacterModel_SetBodyTilt(0.0f, 0.0f, 0.0f);

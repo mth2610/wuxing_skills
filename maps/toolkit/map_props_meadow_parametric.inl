@@ -1044,12 +1044,12 @@ static bool NatureParametric_Create(MapMeadowSurface *meadow,
         style.bladesPerClump,
         style.bladesPerClump >= 4 ? 3 : style.bladesPerClump,
         style.bladesPerClump >= 3 ? 2 : style.bladesPerClump,
-        style.bladesPerClump >= 4 ? 3 : style.bladesPerClump};
+        style.bladesPerClump >= 2 ? 2 : style.bladesPerClump};
     const int segments[4] = {
         (style.bladeSegments >= 4) ? 4 : style.bladeSegments,
         style.bladeSegments >= 2 ? 2 : 1,
         1,
-        style.bladeSegments >= 2 ? 2 : 1};
+        1};
 
     const float baseBlades = (float)(blades[0] > 0 ? blades[0] : 1);
     const float widths[4] = {
@@ -2039,6 +2039,9 @@ static void NatureParametric_DrawVelocity(const NatureVelMeadowEntry *entry,
 
     MapMeadowSurface *meadow = entry->meadow;
     NatureParametricMeadow *data = meadow->parametric;
+    if (entry->bandBatched && data->canonical &&
+        data->bandCount[0] <= 0 && data->bandCount[NATURE_CURVE_BAND] <= 0)
+        return;
 
     Nature_BeginInstanceReceiver(shader);
     Nature_UpdateShader(shader, entry->time, entry->windDirection, entry->windStrength,
@@ -2128,7 +2131,7 @@ static void NatureParametric_DrawVelocity(const NatureVelMeadowEntry *entry,
             if (s_natureVelGeomLodLoc >= 0) SetShaderValue(shader, s_natureVelGeomLodLoc, &lod, SHADER_UNIFORM_INT);
             if (s_natureVelWindDetailLoc >= 0)
             {
-                int wd = (lod == 0 && GfxQuality_Get() >= GFX_MED) ? 1 : 0;
+                int wd = 0;
                 SetShaderValue(shader, s_natureVelWindDetailLoc, &wd, SHADER_UNIFORM_INT);
             }
             int bandBase = data->bandBase[band];

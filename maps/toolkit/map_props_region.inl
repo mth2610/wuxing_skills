@@ -183,6 +183,26 @@ bool MapProp_SampleRegionSurface(const MapRegionTerrain *region,
     return true;
 }
 
+static int MapRegion_DecimateAxis(const float *src, int srcCount, float minStep,
+                                  float *dst, int dstCap)
+{
+    if (srcCount <= 2 || dstCap < 2) {
+        for (int i = 0; i < srcCount && i < dstCap; ++i) dst[i] = src[i];
+        return srcCount < dstCap ? srcCount : dstCap;
+    }
+    int n = 0;
+    dst[n++] = src[0];
+    float last = src[0];
+    for (int i = 1; i < srcCount - 1 && n < dstCap - 1; ++i) {
+        if (src[i] - last >= minStep && src[srcCount - 1] - src[i] >= minStep * 0.5f) {
+            dst[n++] = src[i];
+            last = src[i];
+        }
+    }
+    dst[n++] = src[srcCount - 1];
+    return n;
+}
+
 bool MapProp_BuildRegionTiles(MapRegionTerrain *region,
                               float localMinX, float localMinZ, float localStep,
                               int localCols, int localRows, int tileCells,
@@ -205,6 +225,11 @@ bool MapProp_BuildRegionTiles(MapRegionTerrain *region,
     if (!region->tiles) return false;
     region->tileCount = 0;
 
+    float *coarseX = (float *)MemAlloc((unsigned int)(tileCells + 2) * sizeof(float));
+    float *coarseZ = (float *)MemAlloc((unsigned int)(tileCells + 2) * sizeof(float));
+    const float coarseMinX = fmaxf(region->stepX * 0.95f, 24.0f);
+    const float coarseMinZ = fmaxf(region->stepZ * 0.95f, 24.0f);
+
     for (int r = 0; r < region->meshRows - 1; r += tileCells) {
         for (int c = 0; c < region->meshCols - 1; c += tileCells) {
             const int width = (int)fminf((float)(tileCells + 1), (float)(region->meshCols - c));
@@ -216,16 +241,42 @@ bool MapProp_BuildRegionTiles(MapRegionTerrain *region,
                 xs[width - 1] >= localMinX && xs[width - 1] <= localMaxX &&
                 zs[height - 1] >= localMinZ && zs[height - 1] <= localMaxZ;
             if (insideLocal) continue;
+            // Tiles outside the near-village refined collar inherit 2.5m/7.5m stitched lines
+            // along one axis from the global grid, producing long sub-pixel sliver triangles
+            // at mountain ranges. Build a coarse 30m/60m distant LOD model for tiles beyond
+            // 380m from the camera (retaining exact tile corner/outer extents).
+            const bool touchesLocal =
+                xs[width - 1] >= localMinX - 1.0f && xs[0] <= localMaxX + 1.0f &&
+                zs[height - 1] >= localMinZ - 1.0f && zs[0] <= localMaxZ + 1.0f;
             Model model = buildMeshFn(xs, width, zs, height, ctx);
-            if (model.meshCount == 0) return false;
+            if (model.meshCount == 0) {
+                MemFree(coarseX);
+                MemFree(coarseZ);
+                return false;
+            }
+            Model coarseModel = {0};
+            if (!touchesLocal && coarseX && coarseZ) {
+                const float spanX = xs[width - 1] - xs[0];
+                const float spanZ = zs[height - 1] - zs[0];
+                const float stepGoalX = (spanX > 600.0f) ? fmaxf(coarseMinX * 2.0f, 60.0f) : coarseMinX;
+                const float stepGoalZ = (spanZ > 600.0f) ? fmaxf(coarseMinZ * 2.0f, 60.0f) : coarseMinZ;
+                const int cw = MapRegion_DecimateAxis(xs, width, stepGoalX, coarseX, tileCells + 2);
+                const int ch = MapRegion_DecimateAxis(zs, height, stepGoalZ, coarseZ, tileCells + 2);
+                if (cw * ch * 2 < width * height) {
+                    coarseModel = buildMeshFn(coarseX, cw, coarseZ, ch, ctx);
+                }
+            }
             region->tiles[region->tileCount++] = (MapRegionTile){
                 .model = model,
+                .coarseModel = coarseModel,
                 .minX = xs[0], .minZ = zs[0],
                 .maxX = xs[width - 1], .maxZ = zs[height - 1],
                 .bounds = GetMeshBoundingBox(model.meshes[0]),
             };
         }
     }
+    MemFree(coarseX);
+    MemFree(coarseZ);
     return true;
 }
 
@@ -434,10 +485,15 @@ void MapProp_DrawRegionTiles(const MapRegionTerrain *region, Vector3 eye, float 
         dists[pos] = d2;
         order[pos] = i;
     }
+    const float coarseDistSq = 320.0f * 320.0f;
     if (visCount > 0) {
         if (!shader.id) {
-            for (int v = 0; v < visCount; ++v)
-                DrawModel(region->tiles[order[v]].model, (Vector3){0}, 1.0f, tint);
+            for (int v = 0; v < visCount; ++v) {
+                const MapRegionTile *tile = &region->tiles[order[v]];
+                const Model model = (dists[v] > coarseDistSq && tile->coarseModel.meshCount > 0)
+                                        ? tile->coarseModel : tile->model;
+                DrawModel(model, (Vector3){0}, 1.0f, tint);
+            }
         } else {
             if (s_regionMacroLocShaderId != shader.id) {
                 s_regionMacroLocBounds = GetShaderLocation(shader, "u_regionMacroBounds");
@@ -472,7 +528,9 @@ void MapProp_DrawRegionTiles(const MapRegionTerrain *region, Vector3 eye, float 
                 maps[MATERIAL_MAP_METALNESS].texture = cloudNoise;
             maps[MATERIAL_MAP_ROUGHNESS].texture = hasMacro ? region->macroTex : fallback;
             for (int v = 0; v < visCount; ++v) {
-                const Model model = region->tiles[order[v]].model;
+                const MapRegionTile *tile = &region->tiles[order[v]];
+                const Model model = (dists[v] > coarseDistSq && tile->coarseModel.meshCount > 0)
+                                        ? tile->coarseModel : tile->model;
                 for (int m = 0; m < model.meshCount; ++m) {
                     if (!diffuseOverride.id) {
                         const Material src = model.materials[model.meshMaterial[m]];
@@ -498,6 +556,8 @@ void MapProp_UnloadRegionTerrain(MapRegionTerrain *region)
     for (int i = 0; i < region->tileCount; ++i) {
         if (region->tiles[i].model.meshCount > 0)
             UnloadModel(region->tiles[i].model);
+        if (region->tiles[i].coarseModel.meshCount > 0)
+            UnloadModel(region->tiles[i].coarseModel);
     }
     MemFree(region->tiles);
     MemFree(region->meshX);

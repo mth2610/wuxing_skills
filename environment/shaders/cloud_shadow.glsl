@@ -35,4 +35,16 @@ float Environment_CloudVisibility(sampler2D cloudNoise, vec3 worldPosition) {
     return 1.0 - u_cloudUV.w * shadow;
 }
 
+// Single-tap cloud shadow field for distant sub-pixel foliage (>28 m) where
+// high-frequency billow/wisp edge ripples are invisible on 1-2 px blades.
+float Environment_CloudVisibilityFast(sampler2D cloudNoise, vec3 worldPosition) {
+    if (u_cloudUV.w <= 0.0) return 1.0;
+    vec2 planeXZ = worldPosition.xz - max(u_cloudShape.z - worldPosition.y, 0.0) * u_cloudProjection;
+    vec2 uv = planeXZ * u_cloudUV.x - u_cloudUV.yz;
+    float field = textureLod(cloudNoise, uv, 0.0).r;
+    float threshold = 1.0 - u_cloudShape.x;
+    float soft = u_cloudShape.y;
+    return 1.0 - u_cloudUV.w * smoothstep(threshold - soft, threshold + soft, field);
+}
+
 #endif

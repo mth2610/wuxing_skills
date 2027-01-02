@@ -281,7 +281,7 @@ Texture2D GTAO_RenderEx(Texture2D linearDepth, Texture2D gbufferNormalRM, Camera
         SetShaderValue(s_gtaoShader,s_locContactRadius,&contactRadius,SHADER_UNIFORM_FLOAT);
     SetShaderValue(s_gtaoShader,s_locBias,&bias,SHADER_UNIFORM_FLOAT);
     if (s_locMaxSteps >= 0) {
-        float maxSteps = (GfxQuality_Get() >= GFX_ULTRA) ? 4.0f : 3.0f;
+        float maxSteps = 3.0f;
         SetShaderValue(s_gtaoShader,s_locMaxSteps,&maxSteps,SHADER_UNIFORM_FLOAT);
     }
     if (s_locHasGBufferNormals >= 0)

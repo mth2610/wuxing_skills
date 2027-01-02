@@ -4507,7 +4507,16 @@ void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDi
     rlDisableTexture();
     rlEnableBackfaceCulling();
 
-    if (s_velTreeCount < TREE_VEL_MAX_SYSTEMS)
+    bool hasLod0Trees = false;
+    for (int a = 0; a < MAP_TREE_ARCHETYPE_COUNT; ++a)
+    {
+        if (sys->modelLoaded[a] && sys->instanceCounts[a] > 0 && sys->lodCounts[a][0] > 0)
+        {
+            hasLod0Trees = true;
+            break;
+        }
+    }
+    if (hasLod0Trees && s_velTreeCount < TREE_VEL_MAX_SYSTEMS)
     {
         float prevTime = Nature_ResolveVelPrevTime(sys, time);
         s_velTreeQueue[s_velTreeCount++] = (TreeVelEntry){
@@ -4578,7 +4587,9 @@ static void Tree_DrawDynamicVelocityPass(Matrix currViewProjNoJitter, Matrix pre
         if (s_treeVelLocGlobalScorch >= 0)
             SetShaderValue(sh, s_treeVelLocGlobalScorch, &gSco, SHADER_UNIFORM_FLOAT);
 
-        for (int lod = 0; lod < 2; ++lod)
+        // Only near hero LOD 0 trees exhibit multi-pixel branch/leaf wind sway;
+        // mid/far LOD 1 trees have sub-pixel sway handled by TAA camera reprojection + YCoCg clamp.
+        const int lod = 0;
         {
             for (int a = 0; a < MAP_TREE_ARCHETYPE_COUNT; ++a)
             {

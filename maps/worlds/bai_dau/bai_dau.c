@@ -3166,33 +3166,40 @@ void UpdateLamKinhMap(float dt)
         MapProp_UpdateRegionHorizonShadow(&s_region, sunToLight);
     }
     SyncBaiDauAtmosphere();
+    const unsigned int hidden = MapManager_GetDevHiddenLayers();
+    const unsigned int vegLayers = MAP_DEV_LAYER_GRASS | MAP_DEV_LAYER_REEDS |
+                                   MAP_DEV_LAYER_FLOWERS | MAP_DEV_LAYER_SHRUBS |
+                                   MAP_DEV_LAYER_TREES;
     MapProp_ResetNatureRenderStats();
-    MapProp_BeginNatureInteraction(s_focus, dt);
-    MapProp_AddNatureWindVorticles(s_time);
-    MapProp_AddNatureInteractor(s_focus, 1.25f, 1.35f);
-    if (fabsf(s_focus.x) <= 255.0f && fabsf(s_focus.z) <= 235.0f)
-        MapProp_UpdateFloraSystem(&s_flora, s_focus, dt);
-    MapProp_EndNatureInteraction();
+    if ((hidden & vegLayers) != vegLayers) {
+        MapProp_BeginNatureInteraction(s_focus, dt);
+        MapProp_AddNatureWindVorticles(s_time);
+        MapProp_AddNatureInteractor(s_focus, 1.25f, 1.35f);
+        if (fabsf(s_focus.x) <= 255.0f && fabsf(s_focus.z) <= 235.0f)
+            MapProp_UpdateFloraSystem(&s_flora, s_focus, dt);
+        MapProp_EndNatureInteraction();
+    }
     MapWorldStream_Update(&s_worldStream, dt, s_focus);
     if (fabsf(s_focus.x) > 255.0f || fabsf(s_focus.z) > 235.0f) return;
-    const unsigned int hidden = MapManager_GetDevHiddenLayers();
     if (s_rice.ready && !(hidden & MAP_DEV_LAYER_GRASS)) MapProp_PrepareMeadow(&s_rice, (Vector3){0});
-    if (s_pondWaterSurf.ready) {
-        const Vector3 pc = s_pondWaterSurf.config.center;
-        const float pr = fmaxf(s_pondWaterSurf.config.radiusX, s_pondWaterSurf.config.radiusZ) + 12.0f;
-        const float dx = s_focus.x - pc.x, dz = s_focus.z - pc.z;
-        if (dx * dx + dz * dz <= pr * pr) {
-            MapProp_UpdateWaterSurface(&s_pondWaterSurf, dt);
-            if (!(hidden & MAP_DEV_LAYER_WATER)) MapProp_PrepareWaterSurface(&s_pondWaterSurf);
+    if (!(hidden & MAP_DEV_LAYER_WATER)) {
+        if (s_pondWaterSurf.ready) {
+            const Vector3 pc = s_pondWaterSurf.config.center;
+            const float pr = fmaxf(s_pondWaterSurf.config.radiusX, s_pondWaterSurf.config.radiusZ) + 12.0f;
+            const float dx = s_focus.x - pc.x, dz = s_focus.z - pc.z;
+            if (dx * dx + dz * dz <= pr * pr) {
+                MapProp_UpdateWaterSurface(&s_pondWaterSurf, dt);
+                MapProp_PrepareWaterSurface(&s_pondWaterSurf);
+            }
         }
-    }
-    for (int f = 0; f < RICE_FIELDS; ++f) {
-        if (!s_riceWaterSurf[f].ready) continue;
-        const Vector3 rc = s_riceWaterSurf[f].config.center;
-        if (fabsf(s_focus.x - rc.x) <= s_riceWaterSurf[f].config.radiusX + 10.0f &&
-            fabsf(s_focus.z - rc.z) <= s_riceWaterSurf[f].config.radiusZ + 10.0f) {
-            MapProp_UpdateWaterSurface(&s_riceWaterSurf[f], dt);
-            if (!(hidden & MAP_DEV_LAYER_WATER)) MapProp_PrepareWaterSurface(&s_riceWaterSurf[f]);
+        for (int f = 0; f < RICE_FIELDS; ++f) {
+            if (!s_riceWaterSurf[f].ready) continue;
+            const Vector3 rc = s_riceWaterSurf[f].config.center;
+            if (fabsf(s_focus.x - rc.x) <= s_riceWaterSurf[f].config.radiusX + 10.0f &&
+                fabsf(s_focus.z - rc.z) <= s_riceWaterSurf[f].config.radiusZ + 10.0f) {
+                MapProp_UpdateWaterSurface(&s_riceWaterSurf[f], dt);
+                MapProp_PrepareWaterSurface(&s_riceWaterSurf[f]);
+            }
         }
     }
 }

@@ -3407,23 +3407,26 @@ int main(int argc, char **argv) {
             s_ssPrevCamTgt = camera.target;
             s_ssHasPrevCam = true;
             const unsigned int slot = s_ssInterleave & 3u;
-            const bool ultraTier = (GfxQuality_Get() >= GFX_ULTRA);
-            const bool runSsrThisFrame = !SSR_HasValidHistory() ||
-                                         (ssCamMoved ? ((slot & 1u) == 0u) : (slot == 0u));
-            const bool runCsThisFrame = ContactShadows_IsEnabled() &&
+            const bool needSsr = (gbufNrm.id != 0 || MapProp_HadVisibleWaterThisFrame());
+            const bool runSsrThisFrame = needSsr && (!SSR_HasValidHistory() ||
+                                         (ssCamMoved ? ((slot & 1u) == 0u) : (slot == 0u)));
+            const bool allowContactShadows = ContactShadows_IsEnabled() && EnvShadow_IsEnabled() &&
+                                             !(MapManager_GetDevHiddenLayers() & MAP_DEV_LAYER_SHADOWS);
+            const bool runCsThisFrame = allowContactShadows &&
                                         (!ContactShadows_HasValidResult() ||
-                                         ultraTier ||
                                          (ssCamMoved ? ((slot & 1u) == 1u) : (slot == 1u)));
             s_ssInterleave++;
             if (runSsrThisFrame) {
                 SSR_Render(curColor, curLinearDepth, gbufNrm, gbufVel, camera);
-            } else {
+            } else if (needSsr) {
                 SSR_KeepActiveFromHistory();
+            } else {
+                SSR_InvalidateHistory();
             }
             if (runCsThisFrame) {
                 Vector3 sunToLight = Vector3Negate(Vector3Normalize(Environment_GetSunDirection()));
                 ContactShadows_Build(curLinearDepth, camera, sunToLight);
-            } else if (ContactShadows_HasValidResult()) {
+            } else if (allowContactShadows && ContactShadows_HasValidResult()) {
                 ContactShadows_KeepActiveFromHistory();
             }
 #if defined(GRAPHICS_API_VULKAN) || defined(WUXING_USE_VULKAN)
@@ -3478,8 +3481,7 @@ int main(int argc, char **argv) {
     if (benchmarkVisible) profileTime[6] = GetTime();
     PASS_MARK("transparent");
     if (renderLandscapeFog) {
-        AtmosphereLUT_RenderAerialPerspective(camera);
-        VolumetricFog_Render(camera);
+        VolumetricFog_RenderWithPreComposite(camera, AtmosphereLUT_RenderAerialPerspective);
     }
     if (benchmarkVisible) profileTime[7] = GetTime();
     PASS_MARK("fog");

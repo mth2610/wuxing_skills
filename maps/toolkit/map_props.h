@@ -750,6 +750,9 @@ bool MapProp_IsBoxVisible(BoundingBox bounds);
 bool MapProp_IsBoxInLight(BoundingBox bounds, Matrix lightVP);
 void MapProp_ResetNatureRenderStats(void);
 MapNatureRenderStats MapProp_GetNatureRenderStats(void);
+// True if any MapWaterSurface overlay passed frustum culling and rendered this frame.
+// Used by the SSR pass to avoid full-screen mirror raymarching when no water or G-Buffer exists.
+bool MapProp_HadVisibleWaterThisFrame(void);
 void MapProp_PrepareMeadow(MapMeadowSurface *meadow, Vector3 worldOffset);
 void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float time,
                         Vector2 windDirection, float windStrength);
@@ -2265,6 +2268,7 @@ int MapPaddyLayout_GenerateRice(const MapPaddyLayout *layout,
 typedef struct
 {
     Model model;
+    Model coarseModel;
     float minX, minZ, maxX, maxZ;
     BoundingBox bounds;
 } MapRegionTile;

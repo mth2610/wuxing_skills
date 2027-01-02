@@ -2572,7 +2572,23 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
         SetShaderValue(shader, s_natureTuftLodCameraLoc, &camera.position, SHADER_UNIFORM_VEC3);
         const Vector2 fadeRange = {view.drawDistance * 0.66f, view.drawDistance};
         SetShaderValue(shader, s_natureTuftFadeRangeLoc, &fadeRange, SHADER_UNIFORM_VEC2);
-        if (s_velMeadowCount < NATURE_VEL_MAX_MEADOWS)
+        const NatureParametricMeadow *pm = (const NatureParametricMeadow *)meadow->parametric;
+        bool hasNearVel = true;
+        if (bandBatched && pm->canonical) {
+            hasNearVel = (pm->bandCount[0] > 0 ||
+                          pm->bandCount[NATURE_CURVE_BAND] > 0);
+        } else if (compactNow) {
+            hasNearVel = false;
+            for (int c = 0; c < meadow->chunkCount; ++c) {
+                if (!meadow->chunks[c].visibleThisFrame) continue;
+                if (pm->ranges[c].visibleCount[0] > 0 ||
+                    pm->ranges[c].visibleCount[1] > 0) {
+                    hasNearVel = true;
+                    break;
+                }
+            }
+        }
+        if (hasNearVel && s_velMeadowCount < NATURE_VEL_MAX_MEADOWS)
         {
             s_velMeadowQueue[s_velMeadowCount++] = (NatureVelMeadowEntry){
                 .meadow = meadow,

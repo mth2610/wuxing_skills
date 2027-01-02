@@ -238,7 +238,7 @@ void SSR_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
 
     int outSize[2] = { s_width, s_height };
     int hasGbuf = (gbufferNormalTex.id != 0) ? 1 : 0;
-    int maxSteps = (GfxQuality_Get() >= GFX_ULTRA) ? 28 : 20;
+    int maxSteps = (hasGbuf && GfxQuality_Get() >= GFX_ULTRA) ? 28 : 20;
     int paramsI[4] = { maxSteps, hizLevel, hasGbuf, (int)(s_frameCounter & 1023u) };
 
     // Pass 1: Hi-Z VNDF Stochastic Raymarch -> s_hitTex (xy = hitUV, z = hitDist, w = confidence)

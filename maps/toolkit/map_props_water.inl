@@ -2414,6 +2414,7 @@ void MapProp_DrawWaterOverlay(const MapWaterSurface *water, float time)
             return;
     }
 
+    s_hadVisibleWaterThisFrame = true;
     Water_UploadWaveField((MapWaterSurface *)water);
     Water_UploadFlowField((MapWaterSurface *)water);
     Water_RefreshFrameLightingCache();

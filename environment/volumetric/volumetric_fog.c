@@ -515,37 +515,69 @@ void VolumetricFog_PreFrame(void) {
     if (w>0 && h>0) SceneTargets_RequestSoftDepthRegion((Rectangle){0,0,(float)w,(float)h});
 }
 
-void VolumetricFog_Render(Camera3D camera) {
+void VolumetricFog_RenderWithPreComposite(Camera3D camera, void (*preCompositeFn)(Camera3D)) {
     bool historyWasValid = s_volHistoryValid;
-    if (!s_ready || !VolumetricFog_IsEnabled()) { s_volHistoryValid = false; return; }
-    if (s_fogRenderMode == FOG_MODE_OFF) { s_volHistoryValid = false; return; }
+    if (!s_ready || !VolumetricFog_IsEnabled()) {
+        s_volHistoryValid = false;
+        if (preCompositeFn) preCompositeFn(camera);
+        return;
+    }
+    if (s_fogRenderMode == FOG_MODE_OFF) {
+        s_volHistoryValid = false;
+        if (preCompositeFn) preCompositeFn(camera);
+        return;
+    }
 
     GfxQuality tier = GfxQuality_Get();
     FogRenderMode renderMode = FogResolveAvailable(tier);
-    if (renderMode == FOG_MODE_OFF) { s_volHistoryValid = false; return; }
+    if (renderMode == FOG_MODE_OFF) {
+        s_volHistoryValid = false;
+        if (preCompositeFn) preCompositeFn(camera);
+        return;
+    }
 
     AtmosphereProfile atmos = Environment_GetAtmosphereProfile();
     bool hasGlobal = atmos.enabled && (atmos.density.baseDensity > 0.0f) && !(atmos.start > 3.0f && s_distantCoverage <= 0.0f);
     int activeVols = FogVolume_GetActiveCount();
     float visibleRange = isfinite(atmos.end) && atmos.end > 0.0f ? atmos.end : 120.0f;
-    if (!hasGlobal && activeVols == 0) { s_volHistoryValid = false; return; }
+    if (!hasGlobal && activeVols == 0) {
+        s_volHistoryValid = false;
+        if (preCompositeFn) preCompositeFn(camera);
+        return;
+    }
 
-    if (!SceneTargets_CanRunPostPass()) { s_volHistoryValid = false; return; }
+    if (!SceneTargets_CanRunPostPass()) {
+        s_volHistoryValid = false;
+        if (preCompositeFn) preCompositeFn(camera);
+        return;
+    }
     Texture2D sceneDepth = SceneTargets_GetCurrentDepthTexture();
     SceneDepthCamera depthCamera;
     bool exactCamera=SceneTargets_GetCurrentDepthCamera(&depthCamera);
     if (exactCamera) camera=depthCamera.camera;
-    if (!hasGlobal && !FogHasVisibleLocalVolume(camera, visibleRange)) { s_volHistoryValid = false; return; }
+    if (!hasGlobal && !FogHasVisibleLocalVolume(camera, visibleRange)) {
+        s_volHistoryValid = false;
+        if (preCompositeFn) preCompositeFn(camera);
+        return;
+    }
     float depthFar=exactCamera?depthCamera.farPlane:0.0f;
     int sceneWidth=SceneTargets_GetWidth(), sceneHeight=SceneTargets_GetHeight();
-    if (!sceneDepth.id || sceneDepth.width<=0 || sceneDepth.height<=0 || sceneWidth<=0 || sceneHeight<=0) { s_volHistoryValid = false; return; }
+    if (!sceneDepth.id || sceneDepth.width<=0 || sceneDepth.height<=0 || sceneWidth<=0 || sceneHeight<=0) {
+        s_volHistoryValid = false;
+        if (preCompositeFn) preCompositeFn(camera);
+        return;
+    }
     // Volumetric raymarch runs at 1/4 res (320x180 at 720p) with P2.4 temporal accumulation
     // and depth-aware bilateral upsample so foreground silhouettes stay razor-sharp.
     const bool nativeMist = tier >= GFX_HIGH && sceneDepth.width == sceneWidth &&
                             sceneDepth.height == sceneHeight;
     const int raymarchDivisor = (sceneWidth >= 960) ? 4 : 2;
     if (renderMode == FOG_MODE_VOLUMETRIC && !FogEnsureTarget(sceneWidth, sceneHeight, raymarchDivisor)) {
-        if (!FogShaderValid(s_heightFogShader)) { s_volHistoryValid = false; return; }
+        if (!FogShaderValid(s_heightFogShader)) {
+            s_volHistoryValid = false;
+            if (preCompositeFn) preCompositeFn(camera);
+            return;
+        }
         renderMode=FOG_MODE_HEIGHT;
     }
     Texture2D shadowMap={0}, staticShadowMap={0};
@@ -744,6 +776,7 @@ void VolumetricFog_Render(Camera3D camera) {
             BeginTextureMode(s_volumetricTarget[0]);
             rlDisableColorBlend();
         } else {
+            if (preCompositeFn) preCompositeFn(camera);
             SceneTargets_BeginVFXBody();
             rlDrawRenderBatchActive();
             rlViewport(0, 0, SceneTargets_GetWidth(), SceneTargets_GetHeight());
@@ -810,6 +843,7 @@ void VolumetricFog_Render(Camera3D camera) {
             EndShaderMode();
             rlEnableColorBlend();
             EndTextureMode();
+            if (preCompositeFn) preCompositeFn(camera);
             SceneTargets_BeginVFXBody();
             rlDrawRenderBatchActive();
             rlViewport(0, 0, SceneTargets_GetWidth(), SceneTargets_GetHeight());
@@ -967,6 +1001,10 @@ void VolumetricFog_Render(Camera3D camera) {
     s_volHistoryValid = s_temporalEnabled && (s_volumetricTarget[1].id != 0);
     PASS_MARK("fog_raymarch");
 
+    // Run pre-composite (e.g. aerial perspective) before opening the HDR scene target so
+    // aerial + volumetric fog share a single Vulkan render pass on fb=1.
+    if (preCompositeFn) preCompositeFn(camera);
+
     // --- PASS 2: Depth-Aware Bilateral Upsample & Composite into Scene Target ---
     SceneTargets_BeginVFXBody();
 
@@ -1013,4 +1051,9 @@ void VolumetricFog_Render(Camera3D camera) {
     rlMatrixMode(RL_MODELVIEW);
     rlPopMatrix();
     SceneTargets_EndVFXLayer();
+}
+
+void VolumetricFog_Render(Camera3D camera)
+{
+    VolumetricFog_RenderWithPreComposite(camera, NULL);
 }

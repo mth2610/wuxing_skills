@@ -358,15 +358,13 @@ void MapFoliageGrid_Update(MapFoliageGrid *grid, Vector3 focus, int maxBuildsPer
     }
 
     // 4. Prepare visible resident cells for GPU instancing.
-    const float prepDist = (grid->cfg.style.drawDistance > 0.0f ? grid->cfg.style.drawDistance : 110.0f) + cellSize;
+    const float prepDist = (grid->cfg.style.drawDistance > 0.0f ? grid->cfg.style.drawDistance : 110.0f) * 1.17f + 2.0f;
     const float prepDistSq = prepDist * prepDist;
     for (int i = 0; i < MAP_FOLIAGE_GRID_MAX_CELLS; ++i) {
         MapFoliageCell *c = &grid->cells[i];
-        if (!c->occupied || !c->hasMeadow) continue;
-        const float midX = ((float)c->cx + 0.5f) * cellSize;
-        const float midZ = ((float)c->cz + 0.5f) * cellSize;
-        const float dx = focus.x - midX;
-        const float dz = focus.z - midZ;
+        if (!c->occupied || !c->hasMeadow || c->tuftCount <= 0) continue;
+        const float dx = focus.x - Clamp(focus.x, c->bounds.min.x, c->bounds.max.x);
+        const float dz = focus.z - Clamp(focus.z, c->bounds.min.z, c->bounds.max.z);
         if (dx * dx + dz * dz <= prepDistSq) {
             MapProp_PrepareMeadow(&c->meadow, (Vector3){0});
         }
@@ -377,13 +375,14 @@ void MapFoliageGrid_Draw(MapFoliageGrid *grid, Vector3 eye, float timeSec,
                          Vector2 windDir, float windStrength)
 {
     if (!grid || !grid->initialized) return;
-    const float cellSize = grid->cfg.cellSize;
-    const float maxDist = (grid->cfg.style.drawDistance > 0.0f ? grid->cfg.style.drawDistance : 110.0f) + cellSize;
+    // dx/dz measures exact distance to the cell's closest AABB corner; only pad for the +/-14%
+    // macro distance warp in NatureHybridDist (no extra +cellSize overshoot that dispatches empty cells).
+    const float maxDist = (grid->cfg.style.drawDistance > 0.0f ? grid->cfg.style.drawDistance : 110.0f) * 1.17f + 2.0f;
     const float maxDistSq = maxDist * maxDist;
 
     for (int i = 0; i < MAP_FOLIAGE_GRID_MAX_CELLS; ++i) {
         MapFoliageCell *c = &grid->cells[i];
-        if (!c->occupied || !c->hasMeadow) continue;
+        if (!c->occupied || !c->hasMeadow || c->tuftCount <= 0) continue;
         const float dx = eye.x - Clamp(eye.x, c->bounds.min.x, c->bounds.max.x);
         const float dz = eye.z - Clamp(eye.z, c->bounds.min.z, c->bounds.max.z);
         if (dx * dx + dz * dz > maxDistSq) continue;

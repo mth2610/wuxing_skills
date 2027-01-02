@@ -217,7 +217,8 @@ static unsigned int s_natureGrassStateVersion = 1;
 // Chu kỳ lấy mẫu gió vĩ mô (20 Hz High / 15 Hz Med / 12 Hz Low)
 #define NATURE_MACRO_RESOLUTION 32
 static const float kNatureMacroWorldSize = 64.0f;
-static const float kNatureMacroInterval = 1.0f / 20.0f;
+static const float kNatureMacroInterval = 1.0f / 10.0f;
+static bool s_hadVisibleWaterThisFrame = false;
 static Vector2 s_natureMacroTimeRange = {0};
 static WindMacroConfig s_natureMacroCachedConfig = {0};
 static Texture2D s_natureMacroTexture = {0};
@@ -824,9 +825,15 @@ static void Nature_EndWindReceiverShader(void)
 void MapProp_ResetNatureRenderStats(void)
 {
     s_natureRenderStats = (MapNatureRenderStats){0};
+    s_hadVisibleWaterThisFrame = false;
     s_natureRenderFrameId++;
     if (s_natureRenderFrameId == 0)
         s_natureRenderFrameId = 1;
+}
+
+bool MapProp_HadVisibleWaterThisFrame(void)
+{
+    return s_hadVisibleWaterThisFrame;
 }
 
 MapNatureRenderStats MapProp_GetNatureRenderStats(void)

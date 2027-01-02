@@ -66,7 +66,11 @@ void MapManager_SetDevHiddenLayers(unsigned int mask)
 void MapManager_SetDevLandscapeLayers(unsigned int mask)
 {
     s_devLandscapeLayers = mask;
-    s_devHiddenLayers &= mask;
+    const char *env = mask ? getenv("WUXING_DEV_HIDDEN_LAYERS") : NULL;
+    if (env && env[0])
+        s_devHiddenLayers = (unsigned int)strtoul(env, NULL, 0) & mask;
+    else
+        s_devHiddenLayers &= mask;
 }
 
 void MapManager_SetGrassEditSource(MapFloraSystem *flora, MapFoliageGrid *grid)

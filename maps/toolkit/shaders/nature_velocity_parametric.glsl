@@ -37,7 +37,7 @@ vec3 ExpandRibbonForBend(vec3 spineCenter, vec2 windBend, float dispLen, float h
 {
     // Ribbon tips are at the center of the spine for both motion samples.
     if (vertexPosition.x == 0.0) return spineCenter;
-    if (u_geometryLod < 2) {
+    if (u_geometryLod == 0 && dispLen > 0.025) {
         float dMaskDh = 0.42 + 1.16 * h;
         vec3 rawBentTan = s_cachedTangent + vec3(windBend.x * dMaskDh, -dispLen * 0.40, windBend.y * dMaskDh);
         vec3 bentTangent = rawBentTan * inversesqrt(max(dot(rawBentTan, rawBentTan), 1e-8));
@@ -107,7 +107,9 @@ void main()
         MeadowBendAt(prevSpine, rootLocal, rootWorld, bladeWindUV,
                      u_prevTime, u_prevInteractionMap, u_prevInteractionCenter, u_prevInteractionEnabled,
                      prevBend, prevDisp, prevMax, prevShim);
-        prevLocal = ExpandRibbonForBend(prevSpine, prevBend, prevDisp, h);
+        // Frame-to-frame ribbon cross-section twist is sub-millimeter; reuse curr ribbon offset
+        // to eliminate a second Gram-Schmidt + camera-assist orthonormalization per vertex.
+        prevLocal = prevSpine + (currLocal - currSpine);
     }
 
     vec3 currWorld = currLocal + u_worldOffset;
