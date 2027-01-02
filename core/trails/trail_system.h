@@ -12,7 +12,7 @@
 
 #define MAX_TRAIL_PARTICLES 500
 #define TRAIL_HISTORY_COUNT 60
-#define MAX_TRAIL_RENDER_GROUPS 128
+#define MAX_TRAIL_RENDER_GROUPS MAX_TRAIL_PARTICLES
 
 #define TRAIL_PROJECTILE_TAPER_POWER 1.2f
 #define TRAIL_PROJECTILE_OUTER_WIDTH_MUL 1.3f
@@ -350,6 +350,7 @@ typedef struct
     float nodeHomeSpring;
     float nodeHomeMaxDev;
     float nodeOrderFrac;
+    // Used when spacingMeters == 0, or by an explicitly timed volume wake.
     float sampleHz;
     float teleportSpeed;
     // Per-node air drag / friction rate in s^-1 [0.0 = frictionless, >0 = slows down nodes over time]
@@ -679,7 +680,7 @@ typedef struct TrailEntity
     float nodeHomeMaxDev;
     float nodeOrderFrac;
     float sampleHz;
-    float sampleAcc;
+    float sampleAcc; // metres when distance sampling, seconds otherwise
     float teleportSpeed;
     float nodeDrag;
     float idleSpeed;

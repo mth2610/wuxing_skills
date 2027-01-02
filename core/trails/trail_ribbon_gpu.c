@@ -16,7 +16,9 @@ static Shader s_draw;
 static TrailRibbonGpuParams s_slots[TRAIL_RIBBON_GPU_CAPACITY];
 static MotionGpuScene s_sceneSnapshot;
 static float s_time, s_updateDt;
-static bool s_updatePending;
+static bool s_updatePending, s_terrainInitialized;
+static bool s_terrainPresent;
+static bool s_staged[TRAIL_RIBBON_GPU_CAPACITY];
 static unsigned int s_terrainVersion;
 static int s_computeDt, s_computeTime, s_computeSlot;
 static int s_drawMvp, s_drawCamera, s_drawRight, s_drawSlot, s_drawCount, s_drawWidth, s_drawColor;
@@ -49,14 +51,21 @@ bool TrailRibbonGpu_IsAvailable(void) {
     s_terrain = rlLoadShaderBuffer(sizeof(WindTerrainGPU), NULL, RL_DYNAMIC_DRAW);
     const float quad[] = {-1, -1, 0,  1, -1, 0,  1, 1, 0,  -1, -1, 0,  1, 1, 0,  -1, 1, 0};
     s_vao = rlLoadVertexArray();
+    if (!RibbonBufferValid(s_vao)) {
+        TrailRibbonGpu_Unload();
+        s_attempted = true;
+        return false;
+    }
     rlEnableVertexArray(s_vao);
     s_vbo = rlLoadVertexBuffer(quad, sizeof(quad), false);
-    rlSetVertexAttribute(0, 3, RL_FLOAT, false, 0, 0);
-    rlEnableVertexAttribute(0);
+    if (RibbonBufferValid(s_vbo)) {
+        rlSetVertexAttribute(0, 3, RL_FLOAT, false, 0, 0);
+        rlEnableVertexAttribute(0);
+    }
     rlDisableVertexArray();
     rlDisableVertexBuffer();
     if (!RibbonBufferValid(s_nodes) || !RibbonBufferValid(s_params) || !RibbonBufferValid(s_bodies) ||
-        !RibbonBufferValid(s_scene) || !RibbonBufferValid(s_wind) || !RibbonBufferValid(s_terrain) || !s_vao || !s_vbo) {
+        !RibbonBufferValid(s_scene) || !RibbonBufferValid(s_wind) || !RibbonBufferValid(s_terrain) || !RibbonBufferValid(s_vbo)) {
         TrailRibbonGpu_Unload();
         s_attempted = true;
         return false;
@@ -77,6 +86,7 @@ bool TrailRibbonGpu_IsAvailable(void) {
         s_attempted = true;
         return false;
     }
+    s_terrainInitialized = false;
     s_terrainVersion = ~0u;
     s_ready = true;
     return true;
@@ -87,16 +97,19 @@ int TrailRibbonGpu_Spawn(const TrailRibbonState *state, const TrailRibbonMateria
         return -1;
     for (int slot = 0; slot < TRAIL_RIBBON_GPU_CAPACITY; slot++) {
         if (!s_slots[slot].meta[3]) {
-            TrailRibbonGpuNode nodes[TRAIL_RIBBON_MAX_NODES] = {0};
-            MotionGpuBody bodies[TRAIL_RIBBON_MAX_NODES] = {0};
+            TrailRibbonGpuNode nodes[TRAIL_RIBBON_MAX_NODES];
+            MotionGpuBody bodies[TRAIL_RIBBON_MAX_NODES];
             unsigned int receiverMask = material->receiverMask ? material->receiverMask : MOTION_RECEIVER_TRAIL;
             MotionGpuBody baseBody = MotionGpu_PackBodyForReceiver(&material->body, (Vector3){0}, (Vector3){0}, true, 0, receiverMask);
+            float arc = 0.0f;
             for (int i = 0; i < state->count; i++) {
+                if (i) arc += Vector3Distance(state->position[i-1], state->position[i]);
                 nodes[i].positionRest = MotionGpu_V4(state->position[i], state->restLength[i]);
                 nodes[i].velocity = MotionGpu_V4(state->velocity[i], i == 0 ? state->accumulator : 0.0f);
-                nodes[i].previous = MotionGpu_V4(state->position[i], 0.0f);
+                nodes[i].previous = MotionGpu_V4(state->position[i], arc);
                 bodies[i] = baseBody;
             }
+            nodes[0].previous.w = arc;
             TrailRibbonGpuParams p = {0};
             p.meta[0] = (unsigned int)state->count;
             p.meta[1] = (unsigned int)(material->constraintIterations < 1 ? 1 : (material->constraintIterations > 32 ? 32 : material->constraintIterations));
@@ -104,8 +117,9 @@ int TrailRibbonGpu_Spawn(const TrailRibbonState *state, const TrailRibbonMateria
             p.meta[3] = 1u;
             p.compliance = (Vector4){material->stretchCompliance, material->bendCompliance, 0.0f, 0.0f};
             s_slots[slot] = p;
-            rlUpdateShaderBuffer(s_nodes, nodes, sizeof(nodes), slot * sizeof(nodes));
-            rlUpdateShaderBuffer(s_bodies, bodies, sizeof(bodies), slot * sizeof(bodies));
+            s_staged[slot] = false;
+            rlUpdateShaderBuffer(s_nodes, nodes, state->count * sizeof(nodes[0]), slot * sizeof(nodes));
+            rlUpdateShaderBuffer(s_bodies, bodies, state->count * sizeof(bodies[0]), slot * sizeof(bodies));
             rlUpdateShaderBuffer(s_params, &p, sizeof(p), slot * sizeof(p));
             return slot;
         }
@@ -117,6 +131,7 @@ void TrailRibbonGpu_BeginUpdate(float dt, float time) {
     s_updatePending = false;
     s_updateDt = 0.0f;
     if (!s_ready || !isfinite(dt) || dt <= 0.0f || !isfinite(time)) return;
+    memset(s_staged, 0, sizeof s_staged);
     s_time = time;
     s_updateDt = dt;
 }
@@ -129,6 +144,7 @@ void TrailRibbonGpu_Update(int slot, float dt, const TrailRibbonAnchor *anchor) 
     p->anchor = anchor ? MotionGpu_V4(anchor->position, anchor->valid ? 1.0f : 0.0f) : (Vector4){0};
     if (p->compliance.z < 0.5f)
         p->anchorVelocity = anchor ? MotionGpu_V4(anchor->velocity, anchor->discontinuity ? 1.0f : 0.0f) : (Vector4){0};
+    s_staged[slot] = true;
     s_updatePending = true;
 }
 
@@ -141,6 +157,7 @@ void TrailRibbonGpu_SetPathTransport(int slot, const MotionPathTransport *transp
     p->anchorVelocity.w = transport->speedMps;
     p->compliance.w = distanceM;
     p->anchor = MotionGpu_V4(transport->laneOffset, 0.0f);
+    s_staged[slot] = true;
     s_updatePending = true;
 }
 
@@ -148,7 +165,7 @@ void TrailRibbonGpu_EndUpdate(void) {
     if (!s_ready || !s_updatePending || s_updateDt <= 0.0f) return;
     s_updatePending = false;
     int count = TRAIL_RIBBON_GPU_CAPACITY;
-    while (count > 0 && !s_slots[count - 1].meta[3]) --count;
+    while (count > 0 && !s_staged[count - 1]) --count;
     if (!count) return;
 
     /* Upload scene, wind, and terrain buffers lazily only when a dispatch actually runs */
@@ -159,14 +176,25 @@ void TrailRibbonGpu_EndUpdate(void) {
     MotionGpu_PackWind(&wind);
     rlUpdateShaderBuffer(s_wind, &wind, sizeof(wind), 0);
     const WindTerrainGrid *grid = Wind_GetTerrainGrid();
-    if (grid && grid->version != s_terrainVersion) {
-        WindTerrainGPU terrain;
-        MotionGpu_PackWindTerrain(grid, &terrain);
+    if (!s_terrainInitialized || (grid != NULL) != s_terrainPresent ||
+        (grid && grid->version != s_terrainVersion)) {
+        static WindTerrainGPU terrain;
+        if (grid) MotionGpu_PackWindTerrain(grid, &terrain);
+        else memset(&terrain, 0, sizeof terrain);
         rlUpdateShaderBuffer(s_terrain, &terrain, sizeof(terrain), 0);
-        s_terrainVersion = grid->version;
+        s_terrainInitialized = true;
+        s_terrainPresent = grid != NULL;
+        s_terrainVersion = grid ? grid->version : 0;
     }
 
-    rlUpdateShaderBuffer(s_params, s_slots, (unsigned int)(count * sizeof(s_slots[0])), 0);
+    // A callback can reuse a slot after BeginUpdate. Only integrate the
+    // generations staged this frame, preserving pending releases on others.
+    static TrailRibbonGpuParams dispatch[TRAIL_RIBBON_GPU_CAPACITY];
+    for (int i = 0; i < count; ++i) {
+        if (s_staged[i]) dispatch[i] = s_slots[i];
+        else dispatch[i].meta[3] = 0;
+    }
+    rlUpdateShaderBuffer(s_params, dispatch, (unsigned int)(count * sizeof(dispatch[0])), 0);
     int allSlots = -1;
     rlEnableShader(s_compute);
     rlSetUniform(s_computeDt, &s_updateDt, RL_SHADER_UNIFORM_FLOAT, 1);
@@ -180,11 +208,11 @@ void TrailRibbonGpu_EndUpdate(void) {
     rlBindShaderBuffer(s_bodies, 6);
     rlComputeShaderDispatch((unsigned int)count, 1, 1);
     rlDisableShader();
-    for (int i = 0; i < count; i++) s_slots[i].compliance.z = 0.0f;
+    for (int i = 0; i < count; i++) if (s_staged[i]) s_slots[i].compliance.z = 0.0f;
 }
 
 void TrailRibbonGpu_Release(int slot, const TrailRibbonAnchor *anchor) {
-    if (slot >= 0 && slot < TRAIL_RIBBON_GPU_CAPACITY) {
+    if (slot >= 0 && slot < TRAIL_RIBBON_GPU_CAPACITY && s_slots[slot].meta[2]) {
         s_slots[slot].meta[2] = 0;
         if (anchor && anchor->valid) {
             s_slots[slot].anchorVelocity = MotionGpu_V4(anchor->velocity, 0.0f);
@@ -194,8 +222,10 @@ void TrailRibbonGpu_Release(int slot, const TrailRibbonAnchor *anchor) {
 }
 
 void TrailRibbonGpu_Kill(int slot) {
-    if (slot >= 0 && slot < TRAIL_RIBBON_GPU_CAPACITY)
+    if (slot >= 0 && slot < TRAIL_RIBBON_GPU_CAPACITY) {
+        s_staged[slot] = false;
         s_slots[slot] = (TrailRibbonGpuParams){0};
+    }
 }
 
 void TrailRibbonGpu_Draw(int slot, Camera3D camera, float width, Color color, Texture2D texture) {
@@ -236,20 +266,34 @@ void TrailRibbonGpu_Draw(int slot, Camera3D camera, float width, Color color, Te
 
 static Shader s_appearanceShader;
 static int s_appearanceLocs[11];
+static bool s_appearanceAttempted;
+
+bool TrailRibbonGpu_AppearanceAvailable(void) {
+    if (!TrailRibbonGpu_IsAvailable()) return false;
+    if (s_appearanceAttempted) return s_appearanceShader.id != 0;
+    s_appearanceAttempted = true;
+    Shader sh = ResourceManager_LoadShader(
+        "core/trails/shaders/trail_ribbon_material_gpu.vs", "core/trails/shaders/trail_deform.fs");
+    if (!RibbonBufferValid(sh.id) || sh.id == rlGetShaderIdDefault()) return false;
+    const char *names[] = {"mvp", "u_camera", "u_right", "u_slot", "u_count", "u_width", "u_nodeArc",
+                           "u_ribbonMode", "u_fixedNormal", "u_nodeColor", "u_nodeWidth"};
+    for (int i = 0; i < 11; i++) {
+        int loc = GetShaderLocation(sh, names[i]);
+        if (loc < 0 && i == 9) loc = GetShaderLocation(sh, "u_nodeColor[0]");
+        if (loc < 0 && i == 10) loc = GetShaderLocation(sh, "u_nodeWidth[0]");
+        if (loc < 0) return false;
+        s_appearanceLocs[i] = loc;
+    }
+    s_appearanceShader = sh;
+    return true;
+}
 
 void TrailRibbonGpu_DrawAppearance(int slot, Camera3D camera, float width, Texture2D texture,
     const TrailEntity *trail, int layerFilter, const Vector4 *colors, const float *widths) {
     if (!s_ready || slot < 0 || slot >= TRAIL_RIBBON_GPU_CAPACITY || !s_slots[slot].meta[3] || !trail) return;
     int count = (int)s_slots[slot].meta[0];
     if (count < 2) return;
-    if (!s_appearanceShader.id) {
-        s_appearanceShader = ResourceManager_LoadShader(
-            "core/trails/shaders/trail_ribbon_material_gpu.vs", "core/trails/shaders/trail_deform.fs");
-        const char *names[] = {"mvp", "u_camera", "u_right", "u_slot", "u_count", "u_width", "u_nodeArc", "u_ribbonMode", "u_fixedNormal", "u_nodeColor", "u_nodeWidth"};
-        for (int i = 0; i < 11; i++) s_appearanceLocs[i] = GetShaderLocation(s_appearanceShader, names[i]);
-        if (s_appearanceLocs[9] < 0) s_appearanceLocs[9] = GetShaderLocation(s_appearanceShader, "u_nodeColor[0]");
-        if (s_appearanceLocs[10] < 0) s_appearanceLocs[10] = GetShaderLocation(s_appearanceShader, "u_nodeWidth[0]");
-    }
+    if (!colors || !widths || !TrailRibbonGpu_AppearanceAvailable()) return;
     Shader sh = s_appearanceShader;
     if (!sh.id) return;
     rlDrawRenderBatchActive();
@@ -289,23 +333,26 @@ void TrailRibbonGpu_DrawAppearance(int slot, Camera3D camera, float width, Textu
 }
 
 void TrailRibbonGpu_Unload(void) {
+    s_appearanceAttempted = false;
     s_appearanceShader = (Shader){0};
     s_draw = (Shader){0};
     unsigned int buffers[] = {s_nodes, s_params, s_bodies, s_scene, s_wind, s_terrain};
     for (int i = 0; i < 6; i++) if (RibbonBufferValid(buffers[i])) rlUnloadShaderBuffer(buffers[i]);
-    if (s_vao) rlUnloadVertexArray(s_vao);
-    if (s_vbo) rlUnloadVertexBuffer(s_vbo);
-    if (s_compute) rlUnloadShaderProgram(s_compute);
+    if (RibbonBufferValid(s_vao)) rlUnloadVertexArray(s_vao);
+    if (RibbonBufferValid(s_vbo)) rlUnloadVertexBuffer(s_vbo);
+    if (RibbonBufferValid(s_compute)) rlUnloadShaderProgram(s_compute);
     s_nodes = s_params = s_bodies = s_scene = s_wind = s_terrain = s_compute = s_vao = s_vbo = 0;
     memset(s_slots, 0, sizeof(s_slots));
     s_ready = false;
     s_attempted = false;
     s_updatePending = false;
     s_updateDt = 0.0f;
+    s_terrainInitialized = false;
     s_terrainVersion = ~0u;
 }
 #else
 bool TrailRibbonGpu_IsAvailable(void) {return false;}
+bool TrailRibbonGpu_AppearanceAvailable(void) {return false;}
 int TrailRibbonGpu_Spawn(const TrailRibbonState *s,const TrailRibbonMaterial *m) {(void)s;(void)m;return -1;}
 void TrailRibbonGpu_BeginUpdate(float dt,float time) {(void)dt;(void)time;}
 void TrailRibbonGpu_Update(int slot,float dt,const TrailRibbonAnchor *a) {(void)slot;(void)dt;(void)a;}

@@ -20,13 +20,16 @@
 #include "rlgl.h"
 #include <math.h>
 #include <stddef.h>
+#include <string.h>
 
 static void KillTrailInternal(int id);
 static TrailEntity trailPool[MAX_TRAIL_PARTICLES];
-static int freeListHead = 0;
+static int freeListHead = -1;
 static int activeCount = 0;
 static int s_activeIds[MAX_TRAIL_PARTICLES];
 static int s_slotListIndex[MAX_TRAIL_PARTICLES];
+static unsigned int s_generation[MAX_TRAIL_PARTICLES];
+static bool s_unloading;
 
 typedef struct
 {
@@ -476,7 +479,7 @@ static float ComputeWidthEnvelopeFast(const TrailEntity *t, float segRatio, floa
 {
     if (t->widthCurve)
     {
-        return SkillCurve_Eval(t->widthCurve, segRatio);
+        return fmaxf(0.0f, SkillCurve_Eval(t->widthCurve, segRatio));
     }
     switch (t->widthEnvelope)
     {
@@ -617,10 +620,30 @@ static inline Vector3 GetHistoryKnot(const TrailEntity *t, int k, int N)
     return t->history[GetHistoryNodeIndex(t, k)];
 }
 
+// The texture follows the same fractional tail as the spline. Nearest-node
+// UVs produce stationary blocks and a visible jump every time a knot is laid.
+static float TrailPathMetres(const TrailEntity *t, float ratio)
+{
+    int n = t->historyCount;
+    if (n < 2) return t->laidDist;
+    if (t->spacingMeters > 0.0f && t->hasSpacingAnchor && n >= 3) {
+        int cap = t->trailLength > 0.0f ? (int)t->trailLength : TRAIL_HISTORY_COUNT;
+        float span = (float)(n - 2) * t->spacingMeters + (n < cap ? t->sampleAcc : 0.0f);
+        return t->nodeUV[t->historyHead] - (1.0f - ratio) * span;
+    }
+    float x = Clamp(ratio, 0.0f, 1.0f) * (n - 1);
+    int i = (int)x;
+    if (i >= n - 1) return t->nodeUV[t->historyHead];
+    float a = t->nodeUV[GetHistoryNodeIndex(t, i)];
+    float b = t->nodeUV[GetHistoryNodeIndex(t, i+1)];
+    return a + (b - a) * (x - i);
+}
+
 static Vector3 GetInterpolatedPosition(const TrailEntity *t, float segRatio)
 {
     if (t->historyCount < 1)
         return (Vector3){0, 0, 0};
+    if (segRatio >= 1.0f) return t->history[GetHistoryNodeIndex(t, t->historyCount - 1)];
     if (t->historyCount == 1)
         return t->history[GetHistoryNodeIndex(t, 0)];
 
@@ -630,7 +653,7 @@ static Vector3 GetInterpolatedPosition(const TrailEntity *t, float segRatio)
         int maxNodes = (t->trailLength > 0.0f) ? (int)t->trailLength : TRAIL_HISTORY_COUNT;
         if (maxNodes > TRAIL_HISTORY_COUNT)
             maxNodes = TRAIL_HISTORY_COUNT;
-        float residual = t->nodeUV[t->historyHead] - t->laidDist;
+        float residual = t->sampleAcc;
         float fHead = Clamp(residual / t->spacingMeters, 0.0f, 1.0f);
         float iHead = (float)(N - 2) + fHead;
         float iTail = (N >= maxNodes) ? fHead : 0.0f;
@@ -714,7 +737,7 @@ static Vector3 ApplyAnchoredHelix(const TrailEntity *t, Vector3 pos, float segRa
 
 // [TỐI ƯU PERFORMANCE & FIX PORTAL/LONG-TRAIL CULLING]
 // Tính hình cầu bao (Bounding Sphere) từ cả head và tail, đồng thời hỗ trợ TRAIL_TYPE_PORTAL
-static inline bool IsTrailVisible(const TrailEntity *t, Camera3D camera)
+static inline bool IsTrailVisible(const TrailEntity *t, Camera3D camera, Vector3 forward)
 {
     Vector3 center;
     float radius = (t->length > t->thickness) ? t->length : t->thickness;
@@ -756,17 +779,22 @@ static inline bool IsTrailVisible(const TrailEntity *t, Camera3D camera)
     Vector3 camToCenter = Vector3Subtract(center, camera.position);
     float distSqr = Vector3LengthSqr(camToCenter);
 
-    // Culling nếu tâm vệt cách xa quá (500m + radius)
     float maxDist = 500.0f + radius;
-    if (distSqr > maxDist * maxDist)
-        return false;
-
-    Vector3 camFwd = Vector3Normalize(Vector3Subtract(camera.target, camera.position));
-    float proj = Vector3DotProduct(camToCenter, camFwd);
-
-    // Culling nếu toàn bộ hình cầu bao nằm phía sau Camera
-    if (proj < -radius)
-        return false;
+    float proj = Vector3DotProduct(camToCenter, forward);
+    if ((distSqr > maxDist * maxDist || proj < -radius) &&
+        t->type != TRAIL_TYPE_PORTAL && !t->tubeVolumeShading && t->historyCount > 2) {
+        // Only pay for an exact knot bound on a tentative rejection. A curved
+        // path may pass the camera even if both endpoints are behind it.
+        float farthest = 0.0f;
+        for (int k = 1; k < t->historyCount-1; ++k) {
+            int index = GetHistoryNodeIndex(t, k);
+            farthest = fmaxf(farthest, Vector3DistanceSqr(center, t->history[index]));
+        }
+        radius = fmaxf(radius, sqrtf(farthest) + t->thickness +
+                       fabsf(t->helixRadius) + fabsf(t->distortionStrength) + 1.5f);
+        maxDist = 500.0f + radius;
+    }
+    if (distSqr > maxDist * maxDist || proj < -radius) return false;
 
     return true;
 }
@@ -788,6 +816,16 @@ static inline int CalculateDrawCount(const TrailEntity *t)
     if (distSqr < 0.0025f && hc < 4)
         return hc;
 
+    // Preserve authored procedural detail. Short, plain splines need only
+    // four subdivisions per interval, not a full history buffer.
+    if (!TrailUsesDeformShader(t) && !t->tubeVolumeShading &&
+        t->helixRadius <= 0.0f && t->distortionStrength <= 0.0f &&
+        !t->widthCurve && !t->alphaCurve && !t->gradient &&
+        t->widthEnvelope == TRAIL_WIDTH_ENVELOPE_UNIFORM) {
+        int samples = (hc - 1) * 4 + 1;
+        if (samples < 13) samples = 13;
+        if (samples < TRAIL_HISTORY_COUNT) return samples;
+    }
     return TRAIL_HISTORY_COUNT;
 }
 
@@ -916,7 +954,12 @@ static void UpdateProjectilePhysics(int id, TrailEntity *t, float dt, float time
         GrowHistoryTowardMaxNodes(t);
     }
 
-    t->history[t->historyHead] = spawnPos;
+    if (t->historyCount > 1) {
+        int prev = (t->historyHead + TRAIL_HISTORY_COUNT - 1) % TRAIL_HISTORY_COUNT;
+        t->laidDist = t->nodeUV[prev] + Vector3Distance(t->history[prev], spawnPos);
+    }
+    t->nodeUV[t->historyHead] = t->laidDist;
+    t->history[t->historyHead] = t->nodeHome[t->historyHead] = spawnPos;
     t->wobblePhase += dt * TRAIL_PROJECTILE_WOBBLE_FREQ;
     Vector3 posBeforeMove = t->position;
 
@@ -1009,7 +1052,9 @@ static void UpdateProjectilePhysics(int id, TrailEntity *t, float dt, float time
     bool isHit = (closestDistSqr < TRAIL_PROJECTILE_HIT_DIST_SQR);
     if (!isHit && t->collisionCheck != NULL)
     {
+        unsigned int generation = s_generation[id];
         isHit = t->collisionCheck(id, t->position);
+        if (!t->active || generation != s_generation[id]) return;
     }
 
     if (isHit)
@@ -1031,6 +1076,7 @@ static void UpdateWispPhysics(TrailEntity *t, float dt, float time)
         return;
     float viscDamp = t->forceField ? ForceField_GetViscosityDamping(t->forceField, dt) : 1.0f;
     float restLen = t->nodeRestLen;
+    if (t->nodeDrag > 0.0f) viscDamp *= expf(-t->nodeDrag * dt);
 
     for (int h = 0; h < t->historyCount; h++)
     {
@@ -1064,15 +1110,10 @@ static void UpdateWispPhysics(TrailEntity *t, float dt, float time)
                 acc.z += (mfSample.accelerationMps2.z + mfSample.forceNewtons.z) * 0.35f;
             }
         }
-        float nodeDamp = viscDamp;
-        if (t->nodeDrag > 0.0f && dt > 0.0f)
-        {
-            nodeDamp *= expf(-t->nodeDrag * dt);
-        }
         t->nodeVelocity[h] = (Vector3){
-            (t->nodeVelocity[h].x + acc.x * dt) * nodeDamp,
-            (t->nodeVelocity[h].y + acc.y * dt) * nodeDamp,
-            (t->nodeVelocity[h].z + acc.z * dt) * nodeDamp};
+            (t->nodeVelocity[h].x + acc.x * dt) * viscDamp,
+            (t->nodeVelocity[h].y + acc.y * dt) * viscDamp,
+            (t->nodeVelocity[h].z + acc.z * dt) * viscDamp};
         scratchNodePrevPos[h] = t->history[h];
         t->history[h] = (Vector3){
             t->history[h].x + t->nodeVelocity[h].x * dt,
@@ -1148,18 +1189,18 @@ static void ClampFollowerDeviation(TrailEntity *t, int idx, int h)
     }
 }
 
-static void UpdateFollowerPhysics(int i, TrailEntity *t, float dt, float time)
+static void UpdateFollowerPhysics(int i, TrailEntity *t, float dt, float time, bool fed)
 {
     // A static diagnostic path is intentionally not fed by a transform. Do not
     // treat that as an idle trail which should drain away.
     if (t->frozen)
         return;
 
-    t->timeSinceLastFollowerUpdate += dt;
+    if (!fed) t->timeSinceLastFollowerUpdate += dt;
     if (t->timeSinceLastFollowerUpdate > TRAIL_FOLLOWER_IDLE_FADE_TIME)
     {
         t->fadeAccumulator += TRAIL_FOLLOWER_FADE_RATE_PER_SEC * dt;
-        int fadeCount = (int)t->fadeAccumulator;
+        int fadeCount = (int)fminf(t->fadeAccumulator, (float)TRAIL_HISTORY_COUNT);
         if (fadeCount > 0)
         {
             t->historyCount -= fadeCount;
@@ -1173,9 +1214,10 @@ static void UpdateFollowerPhysics(int i, TrailEntity *t, float dt, float time)
     }
 
     const bool windActive = WindZone_IsActive();
-    if ((!t->forceField && !windActive) || t->historyCount < 2)
+    if ((!t->forceField && !windActive && t->nodeHomeSpring <= 0.0f && t->nodeDrag <= 0.0f) || t->historyCount < 2)
         return;
     float viscDamp = t->forceField ? ForceField_GetViscosityDamping(t->forceField, dt) : 1.0f;
+    if (t->nodeDrag > 0.0f) viscDamp *= expf(-t->nodeDrag * dt);
     int hStart = (t->spacingMeters > 0.0f && t->hasSpacingAnchor && t->historyCount > 2) ? 2 : 1;
 
     for (int h = hStart; h < t->historyCount; h++)
@@ -1283,9 +1325,11 @@ TrailEntity *GetTrail(int id) { return (id < 0 || id >= MAX_TRAIL_PARTICLES) ? N
 
 static void KillTrailInternal(int id)
 {
+    if (!trailPool[id].active) return;
+    TrailDeathCallback death = trailPool[id].onDeath;
+    Vector3 position = trailPool[id].position;
+    float scale = trailPool[id].scale;
     TrailRibbonSystem_Kill(id);
-    if (trailPool[id].onDeath)
-        trailPool[id].onDeath(trailPool[id].position, trailPool[id].scale);
     trailPool[id].active = false;
     int listIdx = s_slotListIndex[id];
     int lastId = s_activeIds[activeCount - 1];
@@ -1293,6 +1337,9 @@ static void KillTrailInternal(int id)
     s_slotListIndex[lastId] = listIdx;
     s_slotListIndex[id] = -1;
     activeCount--;
+    // Remove before notifying. Keep the slot reserved through the callback so
+    // nested spawns cannot overwrite this entity or steal an eviction slot.
+    if (death) death(position, scale);
     trailPool[id].nextFree = freeListHead;
     freeListHead = id;
 }
@@ -1329,12 +1376,18 @@ static bool EvictLowestPriorityTrail(VFXPriority incomingPriority)
 
 int SpawnTrailEntity(TrailConfig config)
 {
+    if (s_unloading) return -1;
     TrailConfig_Unify(&config);
+    if (!Field_FiniteVector(config.pos) || !Field_FiniteVector(config.vel) ||
+        !isfinite(config.life) || !isfinite(config.trailLength) ||
+        !isfinite(config.spacingMeters) || !isfinite(config.sampleHz)) return -1;
+    if (config.trailLength > TRAIL_HISTORY_COUNT) config.trailLength = TRAIL_HISTORY_COUNT;
     if (freeListHead < 0 || freeListHead >= MAX_TRAIL_PARTICLES)
         if (!EvictLowestPriorityTrail(config.priority))
             return -1;
 
     int index = freeListHead;
+    ++s_generation[index];
     freeListHead = trailPool[index].nextFree;
     TrailEntity *t = &trailPool[index];
 
@@ -1399,11 +1452,13 @@ int SpawnTrailEntity(TrailConfig config)
     t->fixedNormal = config.fixedNormal;
 
     t->layers = config.layers;
-    t->layerCount = (config.layerCount > TRAIL_MAX_LAYERS) ? TRAIL_MAX_LAYERS : config.layerCount;
+    t->layerCount = config.layerCount < 0 ? 0 :
+        (config.layerCount > TRAIL_MAX_LAYERS ? TRAIL_MAX_LAYERS : config.layerCount);
     if (t->layers == NULL)
         t->layerCount = 0;
     t->uvMetresPerTile = config.uvMetresPerTile;
-    t->spacingMeters = config.spacingMeters;
+    // Match the minimum rest length used by the follower constraints.
+    t->spacingMeters = config.spacingMeters > 0.0f ? fmaxf(1e-4f, config.spacingMeters) : 0.0f;
     t->laidDist = 0.0f;
     t->hasSpacingAnchor = false;
     t->nodeHomeSpring = config.nodeHomeSpring;
@@ -1447,7 +1502,7 @@ int SpawnTrailEntity(TrailConfig config)
     t->flowSpeed = config.flowSpeed;
     t->flowStrength = config.flowStrength;
     t->flowTiling = (config.flowTiling != 0.0f) ? config.flowTiling : 1.0f;
-    t->useFlowMap = config.useFlowMap || (t->flowMap.id > 0);
+    t->useFlowMap = config.useFlowMap || t->flowMap.id > 0;
     t->noiseMask = (config.noiseMask != NULL) ? *config.noiseMask : (Texture2D){0};
     t->dissolve = config.dissolve;
     t->maskTiling = (config.maskTiling > 0.0f) ? config.maskTiling : 1.0f;
@@ -1539,6 +1594,7 @@ void UpdateFollowerPosition(int id, Vector3 newTipPos)
     if (id < 0 || id >= MAX_TRAIL_PARTICLES || !trailPool[id].active || trailPool[id].type != TRAIL_TYPE_FOLLOWER)
         return;
     TrailEntity *t = &trailPool[id];
+    if (!Field_FiniteVector(newTipPos)) return;
 
     if (t->historyCount == 0)
     {
@@ -1584,7 +1640,8 @@ void UpdateFollowerPosition(int id, Vector3 newTipPos)
         if (step < 1e-4f)
             step = 1e-4f;
         t->nodeRest[t->historyHead] = step;
-        t->nodeUV[t->historyHead] = t->nodeUV[prevAnchor] + step;
+        t->laidDist = t->nodeUV[prevAnchor] + step;
+        t->nodeUV[t->historyHead] = t->laidDist;
     }
 
     t->history[t->historyHead] = newTipPos;
@@ -1595,74 +1652,66 @@ void UpdateFollowerPosition(int id, Vector3 newTipPos)
     t->fadeAccumulator = 0.0f;
 }
 
-/* Distance, never frames, owns follower density. The newest retained node is
- * the fractional carry: if a frame only travels 0.03 m of a 0.10 m spacing it
- * stays put, and the next segment completes the 0.10 m interval. */
+/* Distance sampling owns sampleAcc in metres. It takes precedence over
+ * sampling in seconds. The last slot is always the exact live tip. */
 static void MotionRibbon_SampleFollower(int id, Vector3 newTipPos)
 {
     TrailEntity *t = &trailPool[id];
-    if (t->spacingMeters <= 0.0f || t->historyCount == 0)
-    {
+    if (t->spacingMeters <= 0.0f || t->historyCount == 0) {
         UpdateFollowerPosition(id, newTipPos);
         return;
     }
 
-    if (!t->hasSpacingAnchor)
-    {
+    if (!t->hasSpacingAnchor) {
         t->spacingAnchor = t->history[t->historyHead];
+        t->position = t->spacingAnchor;
         t->hasSpacingAnchor = true;
         t->historyHead = (t->historyHead + 1) % TRAIL_HISTORY_COUNT;
         GrowHistoryTowardMaxNodes(t);
-        t->history[t->historyHead] = t->spacingAnchor;
-        t->nodeHome[t->historyHead] = t->spacingAnchor;
-        t->nodeVelocity[t->historyHead] = (Vector3){0, 0, 0};
-        t->nodeRest[t->historyHead] = 1e-4f;
-        t->nodeUV[t->historyHead] = t->laidDist;
         t->sampleAcc = 0.0f;
-        t->position = newTipPos;
     }
 
-    float stepDist = Vector3Distance(t->position, newTipPos);
-    if (stepDist >= 1e-6f)
-    {
-        Vector3 fromPos = t->position;
-        float remainingStep = stepDist;
-        while (t->sampleAcc + remainingStep + 1e-5f >= t->spacingMeters)
-        {
-            float needed = t->spacingMeters - t->sampleAcc;
-            float frac = (stepDist > 1e-6f) ? Clamp((stepDist - remainingStep + needed) / stepDist, 0.0f, 1.0f) : 1.0f;
-            Vector3 spaced = Vector3Lerp(fromPos, newTipPos, frac);
-
-            t->history[t->historyHead] = spaced;
-            t->nodeHome[t->historyHead] = spaced;
-            t->nodeVelocity[t->historyHead] = (Vector3){0, 0, 0};
-            t->nodeRest[t->historyHead] = t->spacingMeters;
-            t->laidDist += t->spacingMeters;
-            t->nodeUV[t->historyHead] = t->laidDist;
-            t->spacingAnchor = spaced;
-
-            t->historyHead = (t->historyHead + 1) % TRAIL_HISTORY_COUNT;
+    const Vector3 from = t->position;
+    const float distance = Vector3Distance(from, newTipPos);
+    if (!isfinite(distance)) {
+        t->hasPrevAttach = false;
+        return;
+    }
+    const double spacing = t->spacingMeters;
+    const double total = (double)t->sampleAcc + distance;
+    if (total >= spacing && distance > 0.0f) {
+        // Drop knots that the ring would immediately overwrite. Avoid a
+        // float subtraction loop that can stall on large displacements.
+        const double crossed = floor(total / spacing);
+        const double remainderM = fmod(total, spacing);
+        int keep = (int)fmin(crossed, (double)TRAIL_HISTORY_COUNT);
+        double end = (double)t->laidDist + (total - remainderM);
+        for (int k = keep - 1; k >= 0; --k) {
+            double offset = remainderM + (double)k * spacing;
+            float f = Clamp((float)(1.0 - offset / distance), 0.0f, 1.0f);
+            int h = t->historyHead;
+            t->spacingAnchor = Vector3Lerp(from, newTipPos, f);
+            t->history[h] = t->nodeHome[h] = t->spacingAnchor;
+            t->nodeVelocity[h] = (Vector3){0};
+            t->nodeRest[h] = t->spacingMeters;
+            t->nodeUV[h] = (float)(end - (double)k * spacing);
+            t->historyHead = (h + 1) % TRAIL_HISTORY_COUNT;
             GrowHistoryTowardMaxNodes(t);
-
-            remainingStep -= needed;
-            t->sampleAcc = 0.0f;
         }
-        t->sampleAcc += remainingStep;
+        t->laidDist = (float)end;
+        t->sampleAcc = (float)remainderM;
+    } else {
+        t->sampleAcc = (float)total;
     }
 
     t->position = newTipPos;
     t->timeSinceLastFollowerUpdate = 0.0f;
     t->fadeAccumulator = 0.0f;
-    // LIVE HEAD: the drawn strip ends at the true tip every frame in the
-    // dedicated live-head slot above spacingAnchor.
-    {
-        float residual = t->sampleAcc;
-        t->history[t->historyHead] = newTipPos;
-        t->nodeHome[t->historyHead] = newTipPos;
-        t->nodeVelocity[t->historyHead] = (Vector3){0, 0, 0};
-        t->nodeUV[t->historyHead] = t->laidDist + residual;
-        t->nodeRest[t->historyHead] = (residual > 1e-4f) ? residual : 1e-4f;
-    }
+    int h = t->historyHead;
+    t->history[h] = t->nodeHome[h] = newTipPos;
+    t->nodeVelocity[h] = (Vector3){0};
+    t->nodeUV[h] = t->laidDist + t->sampleAcc;
+    t->nodeRest[h] = fmaxf(t->sampleAcc, 1e-4f);
 }
 
 static void FollowerCut(TrailEntity *t, Vector3 tip)
@@ -1674,7 +1723,10 @@ static void FollowerCut(TrailEntity *t, Vector3 tip)
     t->nodeVelocity[0] = (Vector3){0, 0, 0};
     t->nodeRest[0] = (t->spacingMeters > 1e-4f) ? t->spacingMeters : 1e-4f;
     t->nodeUV[0] = t->laidDist; // preserve odometer phase across cuts
+    t->position = tip;
     t->prevAttachPos = tip;
+    t->timeSinceLastFollowerUpdate = 0.0f;
+    t->fadeAccumulator = 0.0f;
     t->sampleAcc = 0.0f;
     t->hasSpacingAnchor = false;
 }
@@ -1701,7 +1753,7 @@ void Trail_SetFrozen(int id, bool frozen)
 
 void Trail_SetHdrGain(int id, float gain)
 {
-    if (id < 0 || id >= MAX_TRAIL_PARTICLES || !trailPool[id].active)
+    if (id < 0 || id >= MAX_TRAIL_PARTICLES || !trailPool[id].active || !isfinite(gain))
         return;
     if (gain < 0.0f)
         gain = 0.0f;
@@ -1714,7 +1766,7 @@ void Trail_SetStaticPath(int id, Vector3 tail, Vector3 head, int nodeCount)
         return;
 
     TrailEntity *t = &trailPool[id];
-    if (t->type != TRAIL_TYPE_FOLLOWER)
+    if (t->type != TRAIL_TYPE_FOLLOWER || !Field_FiniteVector(tail) || !Field_FiniteVector(head))
         return;
     if (nodeCount < 2)
         nodeCount = 2;
@@ -1776,14 +1828,24 @@ void Trail_SetFollowerOrbit(int id, float radius, float speed, Vector3 axis, flo
 
 void UpdateTrailSystem(float dt)
 {
+    if (!isfinite(dt) || dt <= 0.0f || s_unloading) return;
     float time = TimeFX_Elapsed();
     TrailRibbonSystem_BeginUpdate(dt, time);
 
-    for (int a = 0; a < activeCount;)
+    // A callback can kill any id and spawn a new trail at the same index.
+    // Process each original generation at most once, even on swap removal.
+    struct { int id; unsigned int generation; } frame[MAX_TRAIL_PARTICLES];
+    const int count = activeCount;
+    for (int a = 0; a < count; ++a) {
+        int id = s_activeIds[a];
+        frame[a].id = id;
+        frame[a].generation = s_generation[id];
+    }
+    for (int a = 0; a < count; ++a)
     {
-        int i = s_activeIds[a];
+        int i = frame[a].id;
         TrailEntity *t = &trailPool[i];
-
+        if (!t->active || s_generation[i] != frame[a].generation) continue;
         t->lifetime -= dt;
         if (t->lifetime <= 0.0f)
         {
@@ -1791,11 +1853,7 @@ void UpdateTrailSystem(float dt)
             continue;
         }
 
-        if (TrailRibbonSystem_Update(i, dt))
-        {
-            a++;
-            continue;
-        }
+        if (TrailRibbonSystem_Update(i, dt)) continue;
 
         if (t->useFlowMap)
         {
@@ -1803,7 +1861,7 @@ void UpdateTrailSystem(float dt)
         }
         t->uvScrollOffset += t->uvScrollSpeed * dt;
 
-        if (t->volumeWake)
+        if (t->volumeWake && !t->frozen)
             TrailVolume_UpdateWake(i, t, dt);
 
         if (t->tubeShapeConfig != NULL && t->tubeShapeConfig->noiseWavelength > 0.0f &&
@@ -1829,8 +1887,10 @@ void UpdateTrailSystem(float dt)
             }
         }
 
+        bool fed = false;
         if (!t->volumeWake && t->type == TRAIL_TYPE_FOLLOWER && t->attachedTransform != NULL)
         {
+            fed = true;
             Vector3 localPos = t->attachLocalOffset;
             if (t->orbitRadius > 0.0f)
             {
@@ -1847,14 +1907,21 @@ void UpdateTrailSystem(float dt)
             }
             Vector3 tip = Vector3Transform(localPos, *t->attachedTransform);
             tip = Vector3Add(tip, t->lateralOffset);
-            if (!t->hasPrevAttach)
-            {
+            bool finite = Field_FiniteVector(tip);
+            float moved = finite && t->hasPrevAttach ? Vector3Distance(tip, t->prevAttachPos) : 0.0f;
+            if (!finite) {
+                t->hasPrevAttach = false;
+                t->timeSinceLastFollowerUpdate = 0.0f;
+            }
+            else if (t->frozen) {
                 t->prevAttachPos = tip;
+                t->timeSinceLastFollowerUpdate = 0.0f;
+            }
+            else if (!t->hasPrevAttach || !isfinite(moved)) {
+                FollowerCut(t, tip);
                 t->hasPrevAttach = true;
             }
-
-            float moved = Vector3Distance(tip, t->prevAttachPos);
-            if (t->teleportSpeed > 0.0f && moved > t->teleportSpeed * dt)
+            else if (t->teleportSpeed > 0.0f && moved > t->teleportSpeed * dt)
             {
                 TraceLog(LOG_INFO,
                          "TRAIL: follower %d cut — transform jumped %.2f m "
@@ -1862,33 +1929,27 @@ void UpdateTrailSystem(float dt)
                          i, moved, t->teleportSpeed, dt, t->laidDist);
                 FollowerCut(t, tip);
             }
-            else if (t->frozen)
-            {
-                t->prevAttachPos = tip;
-                t->timeSinceLastFollowerUpdate = 0.0f;
-            }
             else if (t->spacingMeters <= 0.0f && t->idleSpeed > 0.0f &&
                      dt > 1e-6f && (moved / dt) <= t->idleSpeed)
             {
+                fed = false;
                 t->prevAttachPos = tip;
             }
-            else if (t->sampleHz > 0.0f)
+            else if (t->spacingMeters <= 0.0f && t->sampleHz > 0.0f)
             {
-                float sampleDt = 1.0f / t->sampleHz;
-                t->sampleAcc += dt;
-                int steps = (int)(t->sampleAcc / sampleDt);
-                if (steps > TRAIL_SAMPLE_STEPS_MAX)
-                {
-                    steps = TRAIL_SAMPLE_STEPS_MAX;
-                    t->sampleAcc = 0.0f;
+                // Reconstruct the true sampling instants including carry
+                // from the preceding frame. On hitches keep newest samples.
+                double interval = 1.0 / t->sampleHz;
+                double elapsed = (double)t->sampleAcc + dt;
+                int steps = (int)fmin(floor(elapsed / interval), TRAIL_SAMPLE_STEPS_MAX);
+                double remainderSec = steps ? fmod(elapsed, interval) : elapsed;
+                t->sampleAcc = (float)remainderSec;
+                for (int n = steps - 1; n >= 0; --n) {
+                    float f = Clamp((float)(1.0 - (remainderSec + n * interval) / dt), 0.0f, 1.0f);
+                    UpdateFollowerPosition(i, Vector3Lerp(t->prevAttachPos, tip, f));
                 }
-                else
-                {
-                    t->sampleAcc -= (float)steps * sampleDt;
-                }
-                for (int n = 1; n <= steps; n++)
-                    MotionRibbon_SampleFollower(i, Vector3Lerp(t->prevAttachPos, tip, (float)n / (float)steps));
                 t->prevAttachPos = tip;
+                t->timeSinceLastFollowerUpdate = 0.0f;
             }
             else
             {
@@ -1909,13 +1970,12 @@ void UpdateTrailSystem(float dt)
             t->angle += TRAIL_PORTAL_SPIN_DEG_PER_SEC * dt;
             break;
         case TRAIL_TYPE_FOLLOWER:
-            if (!t->volumeWake) UpdateFollowerPhysics(i, t, dt, time);
+            if (!t->volumeWake) UpdateFollowerPhysics(i, t, dt, time, fed);
             break;
         }
 
-        if (t->active && t->onUpdate)
+        if (t->active && s_generation[i] == frame[a].generation && t->onUpdate)
             t->onUpdate(i, dt);
-        a++;
     }
     TrailRibbonSystem_EndUpdate();
 }
@@ -1932,8 +1992,11 @@ static float TrailLayerPassAlphaMul(const TrailEntity *t, const TrailLayer *ly)
 float TrailRibbon_LayerAlpha(const TrailEntity *t, const TrailLayer *ly, int layerFilter)
 {
     float a = ly->alphaMul > 0 ? ly->alphaMul : 1;
-    if (layerFilter == 0 && TrailUsesAdditiveBlend(t) && t->material.bodyOpacity > 0)
-        return fminf(t->material.bodyOpacity, 1);
+    if (layerFilter == 0 && TrailUsesAdditiveBlend(t) && t->material.bodyOpacity > 0) {
+        // The deform shader multiplies coverage by bodyOpacity itself.
+        if (!TrailUsesVolumeShader(t) && TrailUsesDeformShader(t)) return 1.0f;
+        return fminf(t->material.bodyOpacity, 1.0f);
+    }
     return a;
 }
 
@@ -2002,6 +2065,7 @@ static void DrawLayeredTube(const TrailEntity *t, int drawCount, Texture2D fallb
         radial = TUBE_MESH_MAX_RADIAL;
     int segs = (t->tubeGeomSegs > 0) ? t->tubeGeomSegs
                                      : ((t->tubeMaxRings > 0) ? t->tubeMaxRings : TRAIL_TUBE_RINGS_DEFAULT);
+    if (segs > TUBE_MESH_MAX_SEGMENTS) segs = TUBE_MESH_MAX_SEGMENTS;
     if (TrailUsesVolumeShader(t))
     {
         GfxQuality q = GfxQuality_Get();
@@ -2141,7 +2205,8 @@ static void DrawLayeredTube(const TrailEntity *t, int drawCount, Texture2D fallb
                                 ? (Color){t->volumeOptics->tailTint.r, t->volumeOptics->tailTint.g,
                                           t->volumeOptics->tailTint.b, (unsigned char)a}
                                 : base;
-            if (ly->whiten > 0.0f && TrailLayerWhitensThisPass(t))
+            if (t->volumeOptics && t->volumeOptics->tailTint.a > 0 &&
+                ly->whiten > 0.0f && TrailLayerWhitensThisPass(t))
             {
                 float w = (ly->whiten > 1.0f) ? 1.0f : ly->whiten;
                 tailCol.r = (unsigned char)(tailCol.r + (255 - tailCol.r) * w);
@@ -2367,10 +2432,11 @@ void TrailRibbon_BindAppearance(Shader shader, const TrailEntity *t, Camera3D ca
         BlendMode srcBm = t->useCustomBlendMode
                               ? t->blendMode
                               : ((t->blendMode > 0) ? t->blendMode : BLEND_ADDITIVE);
-        float pass = (layerFilter == 0)
+        float pass = (layerFilter == 0 || srcBm == BLEND_ALPHA)
                          ? 0.0f
                          : ((srcBm == BLEND_ALPHA_PREMULTIPLY) ? 2.0f : 1.0f);
-        float bodyOpacity = (m->bodyOpacity > 0.0f) ? m->bodyOpacity : 0.0f;
+        float bodyOpacity = (m->bodyOpacity > 0.0f) ? m->bodyOpacity :
+                            (srcBm == BLEND_ALPHA ? 1.0f : 0.0f);
         float toneMapSafe = (m->contrastProfile == VFX_CONTRAST_MAGIC) ? 1.0f : 0.0f;
         if (bodyOpacity > 1.0f)
             bodyOpacity = 1.0f;
@@ -2409,19 +2475,21 @@ void TrailRibbon_BindAppearance(Shader shader, const TrailEntity *t, Camera3D ca
             SetShaderValue(shader, L->tailFadeB, &b, SHADER_UNIFORM_FLOAT);
     }
 
-    // ── SIN-WAVE STRAND TRAIL (material mode 2) ─────────────────────────────
-    if (m->mode >= 1.5f)
+    // Each mode owns its gain, arc and tail tint, including after a mode change.
     {
-        UVDeformField warp;
-        UVDeform_Clear(&warp);
-        float spread = m->waveSpread;
-        UVDeform_AddLayer(&warp, (UVDeformLayer){
-                                     .kind = UV_DEFORM_SINE, .driveAxis = 0, .outAxis = 0, .amplitude = m->waveAmp, .frequency = m->waveFreq, .speed = m->waveTravel, .phase = d->phase, .env = UV_ENV_HEAD_WELD, .envAxis = 1, .envStart = 0.0f, .envEnd = d->envHead});
-        UVDeform_AddLayer(&warp, (UVDeformLayer){
-                                     .kind = UV_DEFORM_SINE, .driveAxis = 0, .outAxis = 0, .amplitude = m->waveAmp * (1.0f - 0.28f * spread), .frequency = m->waveFreq * (1.0f + 0.73f * spread), .speed = m->waveTravel * 1.41f, .phase = d->phase * 2.3f, .env = UV_ENV_HEAD_WELD, .envAxis = 1, .envStart = 0.0f, .envEnd = d->envHead});
-        UVDeform_AddLayer(&warp, (UVDeformLayer){
-                                     .kind = UV_DEFORM_SINE, .driveAxis = 0, .outAxis = 0, .amplitude = m->waveAmp * (1.0f + 0.25f * spread), .frequency = m->waveFreq * (1.0f - 0.39f * spread), .speed = m->waveTravel * 0.67f, .phase = d->phase * 4.1f, .env = UV_ENV_HEAD_WELD, .envAxis = 1, .envStart = 0.0f, .envEnd = d->envHead});
-        UVDeform_Apply(&warp, shader, &L->uvWarp);
+        if (m->mode >= 1.5f && (m->style <= 0.5f || m->style >= 15.5f)) {
+            UVDeformField warp;
+            UVDeform_Clear(&warp);
+            float spread = m->waveSpread;
+            UVDeform_AddLayer(&warp, (UVDeformLayer){
+                                         .kind = UV_DEFORM_SINE, .driveAxis = 0, .outAxis = 0, .amplitude = m->waveAmp, .frequency = m->waveFreq, .speed = m->waveTravel, .phase = d->phase, .env = UV_ENV_HEAD_WELD, .envAxis = 1, .envStart = 0.0f, .envEnd = d->envHead});
+            UVDeform_AddLayer(&warp, (UVDeformLayer){
+                                         .kind = UV_DEFORM_SINE, .driveAxis = 0, .outAxis = 0, .amplitude = m->waveAmp * (1.0f - 0.28f * spread), .frequency = m->waveFreq * (1.0f + 0.73f * spread), .speed = m->waveTravel * 1.41f, .phase = d->phase * 2.3f, .env = UV_ENV_HEAD_WELD, .envAxis = 1, .envStart = 0.0f, .envEnd = d->envHead});
+            UVDeform_AddLayer(&warp, (UVDeformLayer){
+                                         .kind = UV_DEFORM_SINE, .driveAxis = 0, .outAxis = 0, .amplitude = m->waveAmp * (1.0f + 0.25f * spread), .frequency = m->waveFreq * (1.0f - 0.39f * spread), .speed = m->waveTravel * 0.67f, .phase = d->phase * 4.1f, .env = UV_ENV_HEAD_WELD, .envAxis = 1, .envStart = 0.0f, .envEnd = d->envHead});
+            UVDeform_Apply(&warp, shader, &L->uvWarp);
+
+        }
 
         float hdrGain = (m->hdrGain > 0.0f) ? m->hdrGain : 1.0f;
         if (TrailUsesAdditiveBlend(t))
@@ -2460,7 +2528,7 @@ void TrailRibbon_BindAppearance(Shader shader, const TrailEntity *t, Camera3D ca
                     int maxNodes = (t->trailLength > 0.0f) ? (int)t->trailLength : TRAIL_HISTORY_COUNT;
                     if (maxNodes > TRAIL_HISTORY_COUNT)
                         maxNodes = TRAIL_HISTORY_COUNT;
-                    float residual = t->nodeUV[t->historyHead] - t->laidDist;
+                    float residual = t->sampleAcc;
                     float fHead = Clamp(residual / t->spacingMeters, 0.0f, 1.0f);
                     float iHead = (float)(N - 2) + fHead;
                     float iTail = (N >= maxNodes) ? fHead : 0.0f;
@@ -2498,7 +2566,7 @@ void TrailRibbon_BindAppearance(Shader shader, const TrailEntity *t, Camera3D ca
             m->tailColor, m->contrastProfile, VFX_CONTRAST_BODY);
         float tailCol[3] = {tailColor.r / 255.0f, tailColor.g / 255.0f,
                             tailColor.b / 255.0f};
-        if (m->tailColor.r == 0 && m->tailColor.g == 0 && m->tailColor.b == 0)
+        if (m->mode >= 1.5f && m->tailColor.r == 0 && m->tailColor.g == 0 && m->tailColor.b == 0)
         {
             Color fallbackTail = VFXContrast_ApplyColor(
                 t->tint, m->contrastProfile, VFX_CONTRAST_BODY);
@@ -2536,24 +2604,14 @@ static void DrawTrailRibbon(const TrailEntity *t, const RibbonPoint *points, int
 
 static void DrawTrailGeometry(TrailEntity *t, Camera3D camera, const TrailCameraBasis *camBasis, float time)
 {
-    float lifeRatio = t->lifetime / t->maxLifetime;
+    float lifeRatio = t->maxLifetime > 0.0f ? Clamp(t->lifetime / t->maxLifetime, 0.0f, 1.0f) : 0.0f;
     Color c = t->tint;
 
-    if (TrailUsesDeformShader(t))
+    if (TrailUsesDeformShader(t) && !TrailUsesVolumeShader(t))
     {
         // Flush batch hiện tại trước khi ghi đè bộ uniform per-instance của s_deformShader
         rlDrawRenderBatchActive();
         ApplyDeformUniforms(t, camera);
-    }
-    else
-    {
-        Shader sh = ResolveShader(t);
-        int loc = GetCachedCoreStrLoc(sh);
-        if (loc >= 0)
-        {
-            float v = t->disableInnerCore ? 0.0f : 1.0f;
-            SetShaderValue(sh, loc, &v, SHADER_UNIFORM_FLOAT);
-        }
     }
 
     if (t->type == TRAIL_TYPE_PROJECTILE)
@@ -2575,7 +2633,9 @@ static void DrawTrailGeometry(TrailEntity *t, Camera3D camera, const TrailCamera
                     nodeColor.a = (unsigned char)((float)nodeColor.a * (aMul < 0.0f ? 0.0f : (aMul > 1.0f ? 1.0f : aMul)));
                 }
 
-                Vector3 posNode = GetInterpolatedPosition(t, segRatio);
+                Vector3 posNode = (drawCount == t->historyCount && !t->hasSpacingAnchor)
+                    ? t->history[GetHistoryNodeIndex(t, drawCount - 1 - h)]
+                    : GetInterpolatedPosition(t, segRatio);
                 if (t->distortionStrength > 0.0f)
                 {
                     float dTime = time * t->distortionSpeed;
@@ -2653,7 +2713,9 @@ static void DrawTrailGeometry(TrailEntity *t, Camera3D camera, const TrailCamera
                     nodeColor.a = (unsigned char)((float)nodeColor.a * (aMul < 0.0f ? 0.0f : (aMul > 1.0f ? 1.0f : aMul)));
                 }
 
-                Vector3 posNode = GetInterpolatedPosition(t, segRatio);
+                Vector3 posNode = (drawCount == t->historyCount && !t->hasSpacingAnchor)
+                    ? t->history[GetHistoryNodeIndex(t, drawCount - 1 - h)]
+                    : GetInterpolatedPosition(t, segRatio);
                 if (t->distortionStrength > 0.0f)
                 {
                     float dTime = time * t->distortionSpeed;
@@ -2692,14 +2754,11 @@ static void DrawTrailGeometry(TrailEntity *t, Camera3D camera, const TrailCamera
                 {
                     for (int h = 0; h < drawCount; h++)
                     {
-                        float segRatio = 1.0f - (float)h / (float)(drawCount - 1);
-                        float taper = (t->widthEnvelope != TRAIL_WIDTH_ENVELOPE_UNIFORM || t->widthCurve)
-                                          ? ComputeWidthEnvelopeFast(t, segRatio, time)
-                                          : ComputeWispStyleTaper(segRatio);
+                        float taper = scratchTaper[h];
                         scratchInner[h].position = scratchOuter[h].position;
                         scratchInner[h].halfWidth = t->thickness * 0.35f * taper;
                         scratchInner[h].v = scratchOuter[h].v;
-                        scratchInner[h].tint = (Color){255, 255, 255, (unsigned char)(180.0f * lifeRatio * taper)};
+                        scratchInner[h].tint = (Color){255, 255, 255, (unsigned char)Clamp(180.0f * lifeRatio * taper, 0.0f, 255.0f)};
                     }
                     DrawTrailRibbon(t, scratchInner, drawCount, ribbonTex, camera);
                 }
@@ -2740,7 +2799,9 @@ static void DrawTrailGeometry(TrailEntity *t, Camera3D camera, const TrailCamera
                     nodeColor.a = (unsigned char)((float)nodeColor.a * (aMul < 0.0f ? 0.0f : (aMul > 1.0f ? 1.0f : aMul)));
                 }
 
-                Vector3 posNode = GetInterpolatedPosition(t, segRatio);
+                Vector3 posNode = (drawCount == t->historyCount && !t->hasSpacingAnchor)
+                    ? t->history[GetHistoryNodeIndex(t, drawCount - 1 - h)]
+                    : GetInterpolatedPosition(t, segRatio);
                 if (t->distortionStrength > 0.0f)
                 {
                     float dTime = time * t->distortionSpeed;
@@ -2758,10 +2819,10 @@ static void DrawTrailGeometry(TrailEntity *t, Camera3D camera, const TrailCamera
                 scratchOuter[h].v = TrailUsesDeformShader(t)
                                         ? (float)h / (float)(drawCount - 1)
                                         : ((t->uvMetresPerTile > 0.0f)
-                                               ? (t->nodeUV[NodeIndexForSegRatio(t, drawCount, h)] / t->uvMetresPerTile)
+                                               ? (TrailPathMetres(t, segRatio) / t->uvMetresPerTile)
                                                : (segRatio * t->uvTiling));
                 scratchOuter[h].tint = (Color){nodeColor.r, nodeColor.g, nodeColor.b,
-                                               (unsigned char)(nodeColor.a * lifeRatio * cpuTaper)};
+                                               (unsigned char)Clamp(nodeColor.a * lifeRatio * cpuTaper, 0.0f, 255.0f)};
                 scratchTaper[h] = cpuTaper;
                 scratchSegRatio[h] = segRatio;
             }
@@ -2801,7 +2862,7 @@ static void DrawTrailGeometry(TrailEntity *t, Camera3D camera, const TrailCamera
                     // Inner Strip adjustments
                     scratchInner[h].v = scratchOuter[h].v;
                     scratchInner[h].halfWidth = t->thickness * 0.4f * taper;
-                    scratchInner[h].tint = (Color){255, 255, 255, (unsigned char)(255.0f * lifeRatio * taper)};
+                    scratchInner[h].tint = (Color){255, 255, 255, (unsigned char)Clamp(255.0f * lifeRatio * taper, 0.0f, 255.0f)};
                 }
                 DrawTrailRibbon(t, scratchOuter, drawCount, ribbonTex, camera);
                 if (!t->disableInnerCore)
@@ -2828,6 +2889,8 @@ typedef struct
     VFXContrastProfileId contrastProfile;
     bool useFlowMap;
     bool tubeSingleSided;
+    bool disableInnerCore;
+    int first, last, nextGroup;
     TrailVolumeOptics volumeOptics;
 } RenderGroup;
 
@@ -2878,6 +2941,7 @@ static bool TrailMatchesRenderGroup(const TrailEntity *t, const RenderGroup *g,
                                     BlendMode bm, Shader sh, Texture2D tex)
 {
     if (g->bm != bm || g->sh.id != sh.id || g->tex.id != tex.id ||
+        g->disableInnerCore != t->disableInnerCore ||
         g->useFlowMap != t->useFlowMap ||
         g->noiseMask.id != t->noiseMask.id ||
         g->dissolve != t->dissolve || g->maskTiling != t->maskTiling)
@@ -2885,9 +2949,10 @@ static bool TrailMatchesRenderGroup(const TrailEntity *t, const RenderGroup *g,
     if (g->contrastProfile != t->material.contrastProfile ||
         g->tubeSingleSided != t->tubeSingleSided)
         return false;
-    TrailVolumeOptics optics = TrailGetVolumeOptics(t);
-    if (!TrailVolumeOpticsEqual(&g->volumeOptics, &optics))
-        return false;
+    if (s_volumeShader.id != 0 && sh.id == s_volumeShader.id) {
+        TrailVolumeOptics optics = TrailGetVolumeOptics(t);
+        if (!TrailVolumeOpticsEqual(&g->volumeOptics, &optics)) return false;
+    }
     if (!t->useFlowMap)
         return true;
     return g->flowMap.id == t->flowMap.id &&
@@ -2916,17 +2981,20 @@ static void DrawTrailEntitiesLayer(Camera3D camera, int layerFilter)
     rlDrawRenderBatchActive();
     rlDisableDepthMask();
 
-    RenderGroup groups[MAX_TRAIL_RENDER_GROUPS];
+    // Static scratch like the geometry buffers. A visible id belongs to exactly
+    // one group per pass. Collisions use full material equality, never just a hash.
+    enum { BUCKET_COUNT = 1024 };
+    static RenderGroup groups[MAX_TRAIL_RENDER_GROUPS];
+    static int nextId[MAX_TRAIL_PARTICLES];
+    int buckets[BUCKET_COUNT] = {0}; // zero sentinel; groups use index + 1
     int groupCount = 0;
+    Vector3 forward = Vector3Normalize(Vector3Subtract(camera.target, camera.position));
 
     // Gom cụm RenderGroup dựa trên BlendMode, Shader và Texture ID
     for (int a = 0; a < activeCount; a++)
     {
         TrailEntity *t = &trailPool[s_activeIds[a]];
         if (TrailRibbonSystem_IsModern(s_activeIds[a]))
-            continue;
-
-        if (!IsTrailVisible(t, camera))
             continue;
 
         BlendMode sourceBm = t->useCustomBlendMode ? t->blendMode
@@ -2936,6 +3004,8 @@ static void DrawTrailEntitiesLayer(Camera3D camera, int layerFilter)
             continue;
         if (layerFilter == 1 && sourceBm == BLEND_ALPHA)
             continue;
+
+        if (!IsTrailVisible(t, camera, forward)) continue;
 
         Shader sh;
         if (TrailUsesVolumeShader(t))
@@ -2950,17 +3020,25 @@ static void DrawTrailEntitiesLayer(Camera3D camera, int layerFilter)
         BlendMode bm = (layerFilter == 0) ? BLEND_ALPHA : sourceBm;
         Texture2D tex = t->sprite.id > 0 ? t->sprite : s_globalTrailTex;
 
-        bool found = false;
-        for (int g = 0; g < groupCount; g++)
-        {
-            if (TrailMatchesRenderGroup(t, &groups[g], bm, sh, tex))
-            {
-                found = true;
-                break;
-            }
-        }
-        if (!found && groupCount < MAX_TRAIL_RENDER_GROUPS)
-        {
+        unsigned hash = sh.id * 0x9e3779b1u ^ tex.id * 0x85ebca6bu ^
+                        t->noiseMask.id * 0xc2b2ae35u ^ (unsigned)bm * 17u ^
+                        (unsigned)t->material.contrastProfile * 31u ^
+                        (t->useFlowMap ? t->flowMap.id * 0x27d4eb2du : 0u);
+        int bucket = (int)((hash ^ (hash >> 16)) & (BUCKET_COUNT - 1u));
+        int g = buckets[bucket] - 1;
+        while (g >= 0 && !TrailMatchesRenderGroup(t, &groups[g], bm, sh, tex))
+            g = groups[g].nextGroup;
+
+        int id = s_activeIds[a];
+        nextId[id] = -1;
+        if (g >= 0) {
+            nextId[groups[g].last] = id;
+            groups[g].last = id;
+        } else {
+            groups[groupCount].first = groups[groupCount].last = id;
+            groups[groupCount].nextGroup = buckets[bucket] - 1;
+            buckets[bucket] = groupCount + 1;
+            groups[groupCount].disableInnerCore = t->disableInnerCore;
             groups[groupCount].bm = bm;
             groups[groupCount].sh = sh;
             groups[groupCount].tex = tex;
@@ -2986,6 +3064,11 @@ static void DrawTrailEntitiesLayer(Camera3D camera, int layerFilter)
         Shader fullShader = groups[g].sh;
         BeginShaderMode(fullShader);
 
+        int coreLoc = GetCachedCoreStrLoc(fullShader);
+        if (coreLoc >= 0) {
+            float strength = groups[g].disableInnerCore ? 0.0f : 1.0f;
+            SetShaderValue(fullShader, coreLoc, &strength, SHADER_UNIFORM_FLOAT);
+        }
         int timeLoc = GetCachedTimeLoc(fullShader);
         if (timeLoc >= 0)
             SetShaderValue(fullShader, timeLoc, &time, SHADER_UNIFORM_FLOAT);
@@ -3135,7 +3218,7 @@ static void DrawTrailEntitiesLayer(Camera3D camera, int layerFilter)
         int dissolveLoc = GetCachedDissolveLoc(fullShader);
         int maskTilingLoc = GetCachedMaskTilingLoc(fullShader);
         int maskTexLoc = GetCachedMaskTexLoc(fullShader);
-        if (groups[g].useFlowMap)
+        if (groups[g].useFlowMap && groups[g].flowMap.id > 0)
         {
             if (flowTimeLoc >= 0)
                 SetShaderValue(fullShader, flowTimeLoc, &time, SHADER_UNIFORM_FLOAT);
@@ -3148,10 +3231,13 @@ static void DrawTrailEntitiesLayer(Camera3D camera, int layerFilter)
             if (flowTexLoc >= 0 && groups[g].flowMap.id > 0)
                 SetShaderValueTexture(fullShader, flowTexLoc, groups[g].flowMap);
         }
-        else if (flowStrengthLoc >= 0)
+        else
         {
-            const float noFlow = 0.0f;
-            SetShaderValue(fullShader, flowStrengthLoc, &noFlow, SHADER_UNIFORM_FLOAT);
+            float noFlow = 0.0f, unitTiling = 1.0f;
+            if (flowStrengthLoc >= 0)
+                SetShaderValue(fullShader, flowStrengthLoc, &noFlow, SHADER_UNIFORM_FLOAT);
+            if (flowTilingLoc >= 0)
+                SetShaderValue(fullShader, flowTilingLoc, &unitTiling, SHADER_UNIFORM_FLOAT);
         }
         if (dissolveLoc >= 0)
             SetShaderValue(fullShader, dissolveLoc, &groups[g].dissolve, SHADER_UNIFORM_FLOAT);
@@ -3166,39 +3252,11 @@ static void DrawTrailEntitiesLayer(Camera3D camera, int layerFilter)
                 SetShaderValueTexture(fullShader, maskTexLoc, maskTex);
         }
 
-        for (int a = 0; a < activeCount; a++)
-        {
-            TrailEntity *t = &trailPool[s_activeIds[a]];
-            if (TrailRibbonSystem_IsModern(s_activeIds[a]))
-                continue;
-            if (!IsTrailVisible(t, camera))
-                continue;
+        for (int id = groups[g].first; id >= 0; id = nextId[id])
+            DrawTrailGeometry(&trailPool[id], camera, &camBasis, time);
 
-            BlendMode sourceBm = t->useCustomBlendMode ? t->blendMode
-                                                       : ((t->blendMode > 0) ? t->blendMode : BLEND_ADDITIVE);
-            bool hasAlphaBody = (sourceBm == BLEND_ALPHA) || (t->material.bodyOpacity > 0.0f);
-            if (layerFilter == 0 && !hasAlphaBody)
-                continue;
-            if (layerFilter == 1 && sourceBm == BLEND_ALPHA)
-                continue;
-            BlendMode currentBm = (layerFilter == 0) ? BLEND_ALPHA : sourceBm;
-            Texture2D currentTex = t->sprite.id > 0 ? t->sprite : s_globalTrailTex;
-
-            Shader currentShader;
-            if (TrailUsesVolumeShader(t))
-                currentShader = s_volumeShader;
-            else if (TrailUsesDeformShader(t))
-                currentShader = s_deformShader;
-            else
-                currentShader = (layerFilter == 0 && TrailUsesAdditiveBlend(t) && s_bodyShader.id != 0)
-                                    ? s_bodyShader
-                                    : ResolveShader(t);
-            if (TrailMatchesRenderGroup(t, &groups[g], currentBm, currentShader, currentTex))
-            {
-                DrawTrailGeometry(t, camera, &camBasis, time);
-            }
-        }
-
+        // Flush while soft depth, cull state and sampler bindings are valid.
+        if (volSoftBound && !s_volumeGroupCullDisabled) rlDrawRenderBatchActive();
         if (s_volumeGroupCullDisabled)
         {
             rlDrawRenderBatchActive();
@@ -3224,36 +3282,16 @@ void DrawTrailEntitiesEmission(Camera3D camera) { DrawTrailEntitiesLayer(camera,
 
 void UnloadTrailSystem(void)
 {
+    if (s_unloading) return;
+    s_unloading = true;
+    while (activeCount > 0) KillTrailInternal(s_activeIds[activeCount - 1]);
     TrailRibbonSystem_Unload();
-    // Gọi callback onDeath cho tất cả các entity đang hoạt động trước khi dọn dẹp
-    for (int i = 0; i < activeCount; i++)
-    {
-        int index = s_activeIds[i];
-        if (index >= 0 && index < MAX_TRAIL_PARTICLES)
-        {
-            TrailEntity *t = &trailPool[index];
-            if (t->active)
-            {
-                if (t->onDeath != NULL)
-                {
-                    t->onDeath(t->position, t->scale);
-                }
-                t->active = false;
-            }
-        }
-    }
-
-    // Reset lại toàn bộ trạng thái của Pool và Free List về ban đầu (đồng bộ với InitTrailSystem)
-    activeCount = 0;
-    freeListHead = 0;
-
-    for (int i = 0; i < MAX_TRAIL_PARTICLES; i++)
-    {
-        trailPool[i].active = false;
-        trailPool[i].nextFree = i + 1;
-        s_slotListIndex[i] = -1;
-        s_activeIds[i] = -1;
-    }
+    freeListHead = -1;
+    shaderCacheCount = 0;
+    s_bodyShader = s_deformShader = s_volumeShader = (Shader){0};
+    s_bodyShaderTried = s_deformShaderTried = s_volumeShaderTried = false;
+    s_bodyContrastParamsLoc = -1;
+    s_unloading = false;
 
     if (s_tubeNoiseImg.data != NULL)
     {
@@ -3269,14 +3307,14 @@ void UnloadTrailSystem(void)
 
 void TrailSystem_GetStats(int *active, int *max)
 {
-    *active = GetActiveTrailCount();
-    *max = MAX_TRAIL_PARTICLES;
+    if (active) *active = GetActiveTrailCount();
+    if (max) *max = MAX_TRAIL_PARTICLES;
 }
 
 void Trail_SetFlowMap(int id, Texture2D flowMap, float speed, float strength, float tiling)
 {
     TrailEntity *e = GetTrail(id);
-    if (!e)
+    if (!e || !e->active)
         return;
 
     e->flowMap = flowMap;

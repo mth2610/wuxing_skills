@@ -56,7 +56,7 @@ void main() {
     vColor = vertexColor;
 
     fragPosition = vertexPosition;             // already VIEW space (see above)
-    fragNormal   = normalize(vertexNormal);    // already VIEW space (see above)
+    fragNormal   = vertexNormal * inversesqrt(max(dot(vertexNormal, vertexNormal), 1e-12));    // already VIEW space (see above)
     fragTexCoord = vertexTexCoord;
     gl_Position  = mvp * vec4(vertexPosition, 1.0);
 }

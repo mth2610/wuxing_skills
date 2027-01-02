@@ -24,25 +24,31 @@ void main()
     vec3 skyBase = max(u_skyAmbient, vec3(0.08, 0.11, 0.15));
     vec3 sunBase = max(u_sunColor, vec3(0.24, 0.28, 0.34));
 
+    // Rotate the projected sun into each velocity-aligned quad. A turning
+    // droplet should keep its glint facing the sun, not its direction of travel.
+    vec2 sun = normalize(u_sunScreenDir + vec2(0.0001));
+    vec2 axis = vec2(dFdx(uv.x), dFdy(uv.x));
+    axis *= inversesqrt(max(dot(axis,axis), 1e-12));
+    vec2 across = vec2(-axis.y, axis.x);
+    vec2 sDir = vec2(dot(sun,axis), dot(sun,across));
+
     if (style < 0.5) {
         // Style 0: Photorealistic aerodynamic teardrop water bead (convex lens + sun-tracked glint & caustic)
         // Taper trailing tail (-uv.x) while keeping leading head (+uv.x) plump when moving fast
         float tailTaper = mix(1.0, mix(0.42, 1.0, smoothstep(-1.0, 0.35, uv.x)), elong);
         vec2 shapeUV = vec2(uv.x, uv.y / max(tailTaper, 0.25));
         float r = dot(shapeUV, shapeUV);
-        if (r >= 1.0) discard;
 
         // Screen-space derivative anti-aliased edge (Thuy-Anh dropFS): crisp close up, zero sub-pixel shimmer
         float fw = clamp(fwidth(r), 0.06, 0.85);
+        if (r >= 1.0) discard;
         float a = 1.0 - smoothstep(0.92 - fw, 0.96 + fw, r);
         float z = sqrt(max(0.0, 1.0 - r));
         float rim = smoothstep(0.18, 0.95, r);
 
         // Sun-tracked solid convex-sphere lighting & opposite focused internal caustic crescent
-        vec2 sDir = normalize(u_sunScreenDir + vec2(0.0001));
         float sunGrad = smoothstep(-0.48, 0.76, dot(shapeUV, sDir));
         vec2 glintPos = sDir * 0.40;
-        vec2 caustPos = -sDir * 0.44;
         float sunDot = exp2(-11.5 * dot(shapeUV - glintPos, shapeUV - glintPos));
         float caustArc = smoothstep(0.28, 0.88, -dot(shapeUV, sDir)) * smoothstep(0.12, 0.78, r);
 
@@ -53,7 +59,7 @@ void main()
         if (u_hasSceneSnap > 0) {
             // Solid convex water drop refracts & inverts the scene behind it with subtle chromatic spread
             vec2 baseUV = gl_FragCoord.xy * u_invRes;
-            vec2 lensOff = -shapeUV * 0.015;
+            vec2 lensOff = -0.015 * (axis * shapeUV.x + across * shapeUV.y);
             float bR = textureLod(texture0, clamp(baseUV + lensOff * 0.90, vec2(0.002), vec2(0.998)), 0.0).r;
             float bG = textureLod(texture0, clamp(baseUV + lensOff,        vec2(0.002), vec2(0.998)), 0.0).g;
             float bB = textureLod(texture0, clamp(baseUV + lensOff * 1.10, vec2(0.002), vec2(0.998)), 0.0).b;
@@ -74,14 +80,19 @@ void main()
         // Style 1: 16-frame coherently expanding micro-spray cloud (Thuy-Anh sprayAtlas)
         // Replaces soft gradient puffs with hundreds of crisp sunlit micro-droplets.
         float lifeFrac = clamp(elong, 0.0, 0.999);
-        float frameIdx = floor(lifeFrac * 15.99);
+        float frameTime = lifeFrac * 15.0;
+        float frameIdx = floor(frameTime);
         vec2 cell = vec2(mod(frameIdx, 4.0), floor(frameIdx * 0.25));
         vec2 atlasUV = (cell + 0.5 + uv * 0.494) * 0.25;
-        float haze = textureLod(u_mistAtlas, atlasUV, 0.0).a;
+        float nextIdx = min(frameIdx + 1.0, 15.0);
+        vec2 cellNext = vec2(mod(nextIdx, 4.0), floor(nextIdx * 0.25));
+        vec2 nextUV = (cellNext + 0.5 + uv * 0.494) * 0.25;
+        float haze = mix(textureLod(u_mistAtlas, atlasUV, 0.0).a,
+                         textureLod(u_mistAtlas, nextUV, 0.0).a, fract(frameTime));
         float mistA = alphaIn * haze * 0.94 * (1.0 - smoothstep(0.49, 1.0, lifeFrac));
         if (mistA <= 0.004) discard;
 
-        float litGrad = clamp(0.48 + 0.44 * dot(uv, normalize(u_sunScreenDir + vec2(0.0001))), 0.0, 1.0);
+        float litGrad = clamp(0.48 + 0.44 * dot(uv, sun), 0.0, 1.0);
         // Subtle cool-refractive shadow on underside so spray micro-beads remain readable on white backgrounds
         vec3 mistShadow = skyBase * vec3(0.86, 0.98, 1.06) + vec3(0.14, 0.20, 0.24) * dayFactor;
         vec3 mistSun    = sunBase * (0.85 + 0.42 * u_sunBacklit) + skyBase * 0.55 + vec3(0.24, 0.28, 0.30) * dayFactor;
@@ -94,7 +105,7 @@ void main()
         float edgeMod = 0.80 + 0.20 * sin(atan(shapeUV.y, shapeUV.x) * 3.0 + shapeUV.x * 5.0);
         if (r >= edgeMod) discard;
         float a = 1.0 - smoothstep(edgeMod * 0.35, edgeMod, r);
-        float topLit = clamp(0.55 + 0.45 * dot(shapeUV, normalize(u_sunScreenDir + vec2(0.0001))), 0.0, 1.0);
+        float topLit = clamp(0.55 + 0.45 * dot(shapeUV, sDir), 0.0, 1.0);
         vec3 foamCol = vec3(0.92, 0.95, 0.97) * (skyBase * 0.88 + sunBase * (0.38 + 0.62 * topLit) + vec3(0.16) * dayFactor);
         finalColor = VFX_ResolveBody(min(foamCol, vec3(1.32)), 1.0, clamp(alphaIn * a * 0.88, 0.0, 0.92));
     } else {
@@ -102,8 +113,8 @@ void main()
         float taper = mix(0.22, 1.0, smoothstep(-1.0, 0.45, uv.x)) * (1.0 - smoothstep(0.65, 1.0, uv.x) * 0.35);
         vec2 sUV = vec2(uv.x, uv.y / max(taper, 0.16));
         float r = dot(sUV, sUV);
-        if (r >= 1.0) discard;
         float fw = clamp(fwidth(r), 0.06, 0.85);
+        if (r >= 1.0) discard;
         float core = 1.0 - smoothstep(0.90 - fw, 0.96 + fw, r);
         float edge = smoothstep(0.26, 0.88, r);
         float meniscus = smoothstep(0.28, 0.70, r) * (1.0 - smoothstep(0.76, 0.98, r));

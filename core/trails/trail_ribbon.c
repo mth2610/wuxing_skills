@@ -11,11 +11,12 @@
 #include <stdlib.h>
 
 typedef struct {
-    bool active;
+    bool active, reserved;
     int trailId, gpuSlot;
     TrailRibbonConfig config;
     TrailRibbonState state;
     float pathDistanceM;
+    float renderArc[TRAIL_RIBBON_MAX_NODES];
     MotionPathTransportState pathState[TRAIL_RIBBON_MAX_NODES];
     MotionReceiver receivers[TRAIL_RIBBON_MAX_NODES];
 } ModernRibbon;
@@ -81,8 +82,12 @@ void TrailAttachment_Destroy(TrailAttachmentHandle handle) {
 }
 
 static bool SampleAnchor(const ModernRibbon *r, TrailRibbonAnchor *anchor) {
-    MotionFrameSnapshot s;
+    MotionFrameSnapshot s = {0};
     bool valid = MotionFrame_Snapshot(r->config.attachment, r->config.attachmentOffset, &s);
+    if (!valid || !s.valid || !Field_FiniteVector(s.position) || !Field_FiniteVector(s.velocity)) {
+        *anchor = (TrailRibbonAnchor){0};
+        return false;
+    }
     *anchor = (TrailRibbonAnchor){
         .previousPosition = s.previousPosition,
         .position = s.position,
@@ -97,13 +102,13 @@ static bool SampleAnchor(const ModernRibbon *r, TrailRibbonAnchor *anchor) {
 static void CopyRenderHistory(ModernRibbon *r, TrailEntity *t) {
     int count = r->state.count;
     if (count < 1 || !t) return;
-    if (t->historyCount > 0) {
+    if (t->historyCount > 0 && !r->config.pathTransport.field) {
         float stepDist = Vector3Distance(r->state.position[0], t->position);
         if (stepDist < 10.0f) t->laidDist += stepDist;
     }
     t->position = r->state.position[0];
     t->velocity = r->state.velocity[0];
-    float odo = (r->pathDistanceM > 0.001f) ? r->pathDistanceM : t->laidDist;
+    float odo = r->config.pathTransport.field ? r->pathDistanceM : t->laidDist;
     float cumDistFromHead = 0.0f;
     t->historyCount = count;
     t->historyHead = count - 1;
@@ -112,6 +117,7 @@ static void CopyRenderHistory(ModernRibbon *r, TrailEntity *t) {
             cumDistFromHead += Vector3Distance(r->state.position[n - 1], r->state.position[n]);
         }
         int h = count - 1 - n;
+        r->renderArc[n] = cumDistFromHead;
         t->nodeUV[h] = odo - cumDistFromHead;
         t->history[h] = r->state.position[n];
         t->nodeVelocity[h] = r->state.velocity[n];
@@ -126,14 +132,17 @@ int TrailRibbon_Spawn(const TrailRibbonConfig *c) {
         !isfinite(c->material.bendCompliance) || !Field_FiniteVector(c->attachmentOffset))
         return -1;
     if (!TrailRibbonAppearance_IsValid(&c->appearance)) return -1;
-    const float *body = (const float *)&c->material.body;
-    for (unsigned i = 0; i < sizeof(c->material.body) / sizeof(float); i++)
-        if (!isfinite(body[i])) return -1;
+    // Preserve the float-lane validation without type-punning the profile.
+    for (size_t i = 0; i + sizeof(float) <= sizeof(c->material.body); i += sizeof(float)) {
+        float lane;
+        memcpy(&lane, (const unsigned char *)&c->material.body + i, sizeof lane);
+        if (!isfinite(lane)) return -1;
+    }
 
     int slotIdx = -1;
     ModernRibbon *r = NULL;
     for (int i = 0; i < TRAIL_RIBBON_GPU_CAPACITY; i++) {
-        if (!s_ribbons[i].active) {
+        if (!s_ribbons[i].active && !s_ribbons[i].reserved) {
             slotIdx = i;
             r = &s_ribbons[i];
             break;
@@ -169,6 +178,8 @@ int TrailRibbon_Spawn(const TrailRibbonConfig *c) {
     }
 
     int gpu = -1;
+    if (c->backend == TRAIL_RIBBON_GPU_ONLY && c->appearance.enabled &&
+        !TrailRibbonGpu_AppearanceAvailable()) return -1;
     if (c->backend == TRAIL_RIBBON_GPU_ONLY || (c->backend == TRAIL_RIBBON_AUTO && !c->appearance.enabled))
         gpu = TrailRibbonGpu_Spawn(&state, &c->material);
     if (c->backend == TRAIL_RIBBON_GPU_ONLY && gpu < 0) return -1;
@@ -198,7 +209,10 @@ int TrailRibbon_Spawn(const TrailRibbonConfig *c) {
         legacy.blendMode = c->appearance.blendMode;
     }
 
+    // Pool eviction may invoke an onDeath callback that spawns another ribbon.
+    r->reserved = true;
     int id = SpawnTrailEntity(legacy);
+    r->reserved = false;
     if (id < 0) {
         if (gpu >= 0) TrailRibbonGpu_Kill(gpu);
         return -1;
@@ -213,9 +227,6 @@ int TrailRibbon_Spawn(const TrailRibbonConfig *c) {
     r->config.pathTransport = transport;
     r->pathDistanceM = transport.startDistanceM;
     s_trailToRibbonSlot[id] = (short)slotIdx;
-
-    if (gpu >= 0 && transport.field)
-        TrailRibbonGpu_SetPathTransport(gpu, &transport, r->pathDistanceM);
 
     TrailEntity *entity = GetTrail(id);
     if (c->appearance.enabled) {
@@ -236,8 +247,8 @@ int TrailRibbon_Spawn(const TrailRibbonConfig *c) {
 
 bool TrailRibbon_ReleaseHead(int id) {
     ModernRibbon *r = FindRibbon(id);
-    if (!r) return false;
-    TrailRibbonAnchor anchor;
+    if (!r || r->config.mode != TRAIL_RIBBON_HEAD_ANCHORED) return false;
+    TrailRibbonAnchor anchor = {0};
     SampleAnchor(r, &anchor);
     TrailRibbon_Release(&r->state, &anchor);
     r->config.mode = TRAIL_RIBBON_FREE;
@@ -305,9 +316,22 @@ static void SampleMotion(void *user, Vector3 position, Vector3 velocity, float d
     }
 }
 
+static void ResolveGround(TrailRibbonState *s) {
+    for (int n = s->mode == TRAIL_RIBBON_HEAD_ANCHORED ? 1 : 0; n < s->count; ++n) {
+        float y;
+        if (!Wind_SampleTerrain(s->position[n].x, s->position[n].z, &y) ||
+            !isfinite(y) || s->position[n].y >= y + 0.02f) continue;
+        s->position[n].y = y + 0.02f;
+        if (s->velocity[n].y < 0.0f) s->velocity[n].y *= -0.2f;
+        s->velocity[n].x *= 0.8f;
+        s->velocity[n].z *= 0.8f;
+    }
+}
+
 bool TrailRibbonSystem_Update(int id, float dt) {
     ModernRibbon *r = FindRibbon(id);
     if (!r) return false;
+    if (!isfinite(dt) || dt <= 0.0f) return true;
     if (r->config.pathTransport.field) {
         MotionPathTransportSnapshot view;
         if (MotionFields_GetPathTransport(r->config.pathTransport.field, &view) && isfinite(dt) && dt > 0.0f) {
@@ -360,21 +384,13 @@ bool TrailRibbonSystem_Update(int id, float dt) {
             .windScale = profile->windAccelerationScale * profile->windSusceptibility,
             .windZoneActive = WindZone_IsActive()
         };
-        TrailRibbon_Advance(&r->state, &r->config.material, dt, &anchor, SampleMotion, &ctx);
-        /* Prevent nodes from penetrating under terrain / ground surface */
-        for (int n = 0; n < r->state.count; n++) {
-            float terrainY = 0.0f;
-            if (Wind_SampleTerrain(r->state.position[n].x, r->state.position[n].z, &terrainY)) {
-                float minY = terrainY + 0.02f;
-                if (r->state.position[n].y < minY) {
-                    r->state.position[n].y = minY;
-                    if (r->state.velocity[n].y < 0.0f) r->state.velocity[n].y = -r->state.velocity[n].y * 0.2f;
-                    r->state.velocity[n].x *= 0.8f;
-                    r->state.velocity[n].z *= 0.8f;
-                }
-            }
+        int steps = TrailRibbon_AdvanceContacts(&r->state, &r->config.material, dt,
+                                                &anchor, SampleMotion, &ctx, ResolveGround);
+        if (steps || anchor.discontinuity) {
+            TrailEntity *entity = GetTrail(id);
+            if (anchor.discontinuity && entity) entity->position = r->state.position[0];
+            CopyRenderHistory(r, entity);
         }
-        CopyRenderHistory(r, GetTrail(id));
     }
     return true;
 }
@@ -423,35 +439,40 @@ static void DrawAppearance(ModernRibbon *r, TrailEntity *t, Camera3D camera, int
     float life = fminf(1.0f, t->lifetime / t->maxLifetime);
     VFXContrastLayer contrastLayer = (filter == 0 || !emits) ? VFX_CONTRAST_BODY : VFX_CONTRAST_EMISSION;
 
+    Color baseColors[TRAIL_RIBBON_MAX_NODES];
+    float opacity[TRAIL_RIBBON_MAX_NODES], widths[TRAIL_RIBBON_MAX_NODES];
+    float invCountMinus1 = 1.0f / (float)(count - 1);
+    for (int n = 0; n < count; ++n) {
+        float head = (float)(count - 1 - n) * invCountMinus1;
+        baseColors[n] = t->gradient ? ColorGradient_Sample(t->gradient, head) : r->config.color;
+        opacity[n] = life * (t->alphaCurve ? fminf(1.0f, fmaxf(0.0f, SkillCurve_Eval(t->alphaCurve, head))) : 1.0f);
+        widths[n] = TrailRibbon_WidthEnvelope(t, head, s_time);
+    }
     for (int layer = 0; layer < layers; layer++) {
         if (filter == 0 && emits && layers >= 2 && layer != 1) continue;
         TrailLayer fallback = {0};
         const TrailLayer *ly = t->layerCount ? &t->layers[layer] : &fallback;
         float widthMul = (ly->widthMul > 0.0f) ? ly->widthMul : 1.0f;
-        float alpha = TrailRibbon_LayerAlpha(t, ly, filter);
+        float alpha = filter == 0 && emits ? 1.0f : TrailRibbon_LayerAlpha(t, ly, filter);
         bool whiten = !(filter == 0 && emits && t->material.bodyOpacity > 0.0f);
         float whitenFactor = (whiten && ly->whiten > 0.0f) ? fminf(ly->whiten, 1.0f) : 0.0f;
 
         Vector4 colors[TRAIL_RIBBON_MAX_NODES];
-        float widths[TRAIL_RIBBON_MAX_NODES];
         RibbonPoint points[TRAIL_RIBBON_MAX_NODES];
-        float invCountMinus1 = (count > 1) ? (1.0f / (float)(count - 1)) : 0.0f;
 
         for (int n = 0; n < count; n++) {
             float segNorm = (float)n * invCountMinus1;
-            float head = 1.0f - segNorm;
-            Color c = t->gradient ? ColorGradient_Sample(t->gradient, head) : r->config.color;
+            float head = (float)(count - 1 - n) * invCountMinus1;
+            Color c = baseColors[n];
             if (whitenFactor > 0.0f) {
                 c.r = (unsigned char)(c.r + (255 - c.r) * whitenFactor + 0.5f);
                 c.g = (unsigned char)(c.g + (255 - c.g) * whitenFactor + 0.5f);
                 c.b = (unsigned char)(c.b + (255 - c.b) * whitenFactor + 0.5f);
             }
-            float a = alpha * life;
-            if (t->alphaCurve) a *= fminf(1.0f, fmaxf(0.0f, SkillCurve_Eval(t->alphaCurve, head)));
+            float a = alpha * opacity[n];
             if (ly->headAlphaPow > 0.0f) a *= powf(head, ly->headAlphaPow);
             c.a = (unsigned char)fminf(255.0f, fmaxf(0.0f, (float)c.a * a + 0.5f));
-            float wEnv = TrailRibbon_WidthEnvelope(t, head, s_time);
-            widths[n] = wEnv;
+            float wEnv = widths[n];
 
             if (r->gpuSlot >= 0) {
                 Color gpuColor = VFXContrast_ApplyColor(c, t->material.contrastProfile, contrastLayer);
@@ -467,7 +488,7 @@ static void DrawAppearance(ModernRibbon *r, TrailEntity *t, Camera3D camera, int
         }
 
         Texture2D fallbackTex = t->sprite.id ? t->sprite : TrailSystem_GetGlobalTexture();
-        Texture2D tex = ly->texture ? *ly->texture : (r->config.texture.id ? r->config.texture : fallbackTex);
+        Texture2D tex = ly->texture && ly->texture->id ? *ly->texture : (r->config.texture.id ? r->config.texture : fallbackTex);
         if (r->gpuSlot >= 0) {
             TrailRibbonGpu_DrawAppearance(r->gpuSlot, camera, r->config.widthM * widthMul, tex, t, filter, colors, widths);
         } else {
@@ -499,6 +520,7 @@ void TrailRibbonSystem_Draw(Camera3D camera, int layerFilter) {
         if (layerFilter == 1) continue;
         Color color = r->config.color;
         color.a = (unsigned char)((float)color.a * fminf(1.0f, t->lifetime / t->maxLifetime));
+        if (color.a == 0) continue;
         if (r->gpuSlot >= 0) {
             TrailRibbonGpu_Draw(r->gpuSlot, camera, r->config.widthM, color, r->config.texture);
             continue;
@@ -507,14 +529,16 @@ void TrailRibbonSystem_Draw(Camera3D camera, int layerFilter) {
         if (!s_cpuShader.id) s_cpuShader = ResourceManager_LoadShader(NULL, "core/trails/shaders/trail_ribbon_gpu.fs");
         RibbonPoint points[TRAIL_RIBBON_MAX_NODES];
         float halfW = r->config.widthM * 0.5f;
+        float arc = r->renderArc[r->state.count - 1];
+        float invArc = arc > 1e-6f ? 1.0f / arc : 0.0f;
         for (int n = 0; n < r->state.count; n++) {
             points[n] = (RibbonPoint){
                 .position = r->state.position[n],
                 .halfWidth = halfW,
+                .v = r->renderArc[n] * invArc,
                 .tint = color
             };
         }
-        Ribbon_ComputeArcLengthUV(points, r->state.count);
         rlDrawRenderBatchActive();
         BeginBlendMode(BLEND_ALPHA);
         BeginShaderMode(s_cpuShader);

@@ -65,8 +65,9 @@ static inline bool LiquidBallistic_SolveApex(Vector3 from, Vector3 to, float ape
         !isfinite(to.x) || !isfinite(to.y) || !isfinite(to.z))
         return false;
     float distance = LiquidBallistic_HorizontalDistance(from, to);
-    if (distance < LIQUID_BALLISTIC_MIN_DISTANCE_M) return false;
+    if (!isfinite(distance) || distance < LIQUID_BALLISTIC_MIN_DISTANCE_M) return false;
     float dy = to.y - from.y;
+    if (!isfinite(dy)) return false;
     float apex = apexAboveOriginM;
     if (!isfinite(apex)) apex = 0.0f;
     /* Must clear the target by a margin, otherwise vy^2 - 2*g*dy <= 0. */
@@ -79,10 +80,12 @@ static inline bool LiquidBallistic_SolveApex(Vector3 from, Vector3 to, float ape
     float duration = (vy + sqrtf(disc)) / gravityMps2;
     if (!(duration > 0.0f) || !isfinite(duration)) return false;
 
+    float speed = distance / duration;
+    if (!(speed > 0.0f) || !isfinite(speed)) return false;
     *out = (LiquidBallisticSolution){
         .origin = from,
         .horizontalDir = (Vector3){(to.x - from.x) / distance, 0.0f, (to.z - from.z) / distance},
-        .horizontalSpeedMps = distance / duration,
+        .horizontalSpeedMps = speed,
         .verticalSpeedMps = vy,
         .gravityMps2 = gravityMps2,
         .durationSec = duration};
@@ -101,11 +104,13 @@ static inline bool LiquidBallistic_SolveSpeed(Vector3 from, Vector3 to, float ho
         horizontalSpeedMps < LIQUID_BALLISTIC_MIN_SPEED_MPS)
         return false;
     float distance = LiquidBallistic_HorizontalDistance(from, to);
-    if (distance < LIQUID_BALLISTIC_MIN_DISTANCE_M) return false;
+    if (!isfinite(distance) || distance < LIQUID_BALLISTIC_MIN_DISTANCE_M) return false;
     float dy = to.y - from.y;
+    if (!isfinite(dy)) return false;
     float duration = distance / horizontalSpeedMps;
     if (!(duration > 0.0f) || !isfinite(duration)) return false;
     float vy = (dy + 0.5f * gravityMps2 * duration * duration) / duration;
+    if (!isfinite(vy)) return false;
 
     *out = (LiquidBallisticSolution){
         .origin = from,

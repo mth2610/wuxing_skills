@@ -81,8 +81,11 @@ bool IntersectBox(vec3 ro, vec3 rd, vec3 bMin, vec3 bMax, out float tEnter, out 
 }
 
 void main() {
-    vec3 rayOrigin = u_cameraPos;
-    vec3 rayDir = normalize(v_worldPos - u_cameraPos);
+    // The last row of an orthographic VP has no directional component.
+    bool ortho = dot(abs(vec3(u_viewProj[0].w, u_viewProj[1].w, u_viewProj[2].w)), vec3(1.0)) < 1e-5;
+    vec3 rayDir = ortho ? u_cameraForward : normalize(v_worldPos - u_cameraPos);
+    vec3 rayOrigin = ortho ? v_worldPos - rayDir * dot(v_worldPos - u_cameraPos, rayDir)
+                           : u_cameraPos;
 
     float tEnter = 0.0;
     float tExit = 0.0;
@@ -90,7 +93,7 @@ void main() {
         discard;
     }
 
-    float tStart = max(tEnter, 0.15);
+    float tStart = max(tEnter, ortho ? 0.0001 : 0.15);
     float tEnd = tExit;
 
     vec2 screenUV = gl_FragCoord.xy / max(u_resolution, vec2(1.0));
@@ -127,7 +130,10 @@ void main() {
         float proj = dot(toBlob, rayDir); // tc
         if (proj + b.w < tStart || proj - b.w > tEnd) continue;
 
-        float distSq = dot(toBlob, toBlob) - proj * proj; // h^2
+        // Form the residual before squaring. Subtracting two large squared
+        // distances makes a small distant droplet flicker with camera motion.
+        vec3 offset = toBlob - rayDir * proj;
+        float distSq = dot(offset, offset);
         float r2 = b.w * b.w;
         if (distSq < r2) {
             float halfChord = sqrt(max(r2 - distSq, 0.0));
@@ -159,6 +165,7 @@ void main() {
     tEnd = tightExit;
 
     float tHit = tStart;
+    float tBack = tEnd;
     bool hit = false;
 
     // Fast O(1) Exact Closed-Form Algebraic Root when ray intersects a single Metaball
@@ -167,10 +174,9 @@ void main() {
         float cbrtIso = pow(u_threshold, 0.3333333);
         if (b.y >= cbrtIso) {
             float dtHit = sqrt(max(0.0, (b.y - cbrtIso) / b.z));
-            tHit = b.x - dtHit;
-            if (tHit >= tStart - 0.005 && tHit <= tEnd + 0.005) {
-                hit = true;
-            }
+            tHit = max(tStart, b.x - dtHit);
+            tBack = min(tEnd, b.x + dtHit);
+            hit = tHit < tBack;
         }
         if (!hit) discard;
     } else {
@@ -235,9 +241,10 @@ void main() {
 
     vec3 hitPos = rayOrigin + rayDir * tHit;
     vec4 hitClip = u_viewProj * vec4(hitPos, 1.0);
+    float hitDistance = dot(hitPos - u_cameraPos, u_cameraForward);
     float intersectionFade = 1.0;
     if (u_hasSceneDepth != 0 && sceneLinear > 0.15 && sceneLinear < 800.0) {
-        float depthDiff = sceneLinear - hitClip.w;
+        float depthDiff = sceneLinear - hitDistance;
         if (depthDiff <= -0.005) discard;
         intersectionFade = smoothstep(-0.005, 0.018, depthDiff);
     }
@@ -258,20 +265,11 @@ void main() {
     float gradMag = length(grad);
     vec3 normal = (gradMag > 1e-5) ? (-grad / gradMag) : vec3(0.0, 1.0, 0.0);
 
-    /* MEASURED EXIT SURFACE. Thickness used to be a fraction of the bounding
-     * chord (`(tEnd - tHit) * 0.5 + field * 0.8`), which is not the body: tEnd
-     * is the padded AABB exit, so a grazing ray reported a metre of water and a
-     * ray through the core reported too little. Beer-Lambert absorption, the
-     * refraction displacement and the silhouette's thin-film falloff are all
-     * driven by this number, so it is walked instead of estimated: step inward
-     * from the far end of the chord to the first isosurface crossing. The exit
-     * is normally 1-3 steps from tEnd, so the loop breaks almost immediately;
-     * the step count is capped so a pathological chord cannot pay for it. */
-    int backSteps = min(clamp(u_stepCount, 10, 36), 12);
-    float backStep = (tEnd - tHit) / float(backSteps);
-    float tBack = tEnd;
-    bool exitFound = false;
-    {
+    // A single active kernel already supplied both exact roots. For a
+    // multi-kernel chord, stop at the scene depth if the far endpoint is wet.
+    if (activeCount > 1) {
+        int backSteps = clamp(u_stepCount, 10, 12);
+        float backStep = (tEnd - tHit) / float(backSteps);
         float t = tEnd;
         for (int s = 0; s < 12; s++) {
             if (s >= backSteps) break;
@@ -285,7 +283,8 @@ void main() {
             }
             if (phi >= u_threshold) {
                 /* 3-step bisection between the last outside sample and this one */
-                float tA = t + backStep;
+                if (s == 0) break;
+                float tA = min(t + backStep, tEnd);
                 float tB = t;
                 for (int b = 0; b < 3; b++) {
                     float tMid = (tA + tB) * 0.5;
@@ -301,7 +300,6 @@ void main() {
                     else tA = tMid;
                 }
                 tBack = (tA + tB) * 0.5;
-                exitFound = true;
                 break;
             }
             t -= backStep;
@@ -309,7 +307,6 @@ void main() {
         }
     }
     float measuredSpan = max(tBack - tHit, 0.0);
-    if (!exitFound) measuredSpan = max(tEnd - tHit, 0.0);
 
     float thickness;
     if (u_liquidClass == 2 || u_opacityPerMeter > 36.0) {
@@ -340,7 +337,7 @@ void main() {
     }
 
     vec3 viewDir = -rayDir;
-    float NdotV = max(dot(waveNormal, viewDir), 0.0);
+    float NdotV = clamp(dot(waveNormal, viewDir), 0.0, 1.0);
 
     float r0 = (u_ior - 1.0) / (u_ior + 1.0);
     float dielectricF0 = clamp(r0 * r0, 0.02, 0.18);
@@ -362,7 +359,7 @@ void main() {
     disp = clamp(disp, vec2(-0.06), vec2(0.06));
 
     vec3 sceneCol = vec3(0.0);
-    if (u_hasSceneColor != 0 && u_liquidClass != 2) {
+    if (u_hasSceneColor != 0 && u_liquidClass == 0) {
         vec2 uvR = clamp(screenUV + disp * 0.980, vec2(0.002), vec2(0.998));
         vec2 uvG = clamp(screenUV + disp * 1.000, vec2(0.002), vec2(0.998));
         vec2 uvB = clamp(screenUV + disp * 1.020, vec2(0.002), vec2(0.998));
@@ -420,7 +417,7 @@ void main() {
 
     float contactFoam = 0.0;
     if (u_hasSceneDepth != 0 && sceneLinear > 0.15 && sceneLinear < 800.0) {
-        float distToScene = max(sceneLinear - hitClip.w, 0.0);
+        float distToScene = max(sceneLinear - hitDistance, 0.0);
         contactFoam = (1.0 - smoothstep(0.0, 0.06, distToScene)) * (1.0 - mediumOpacity * 0.85);
     }
 
@@ -433,7 +430,7 @@ void main() {
         vec3 zenith = u_skyAmbient * 1.5;
         vec3 horizonSky = u_skyAmbient * 4.0 + u_softColor.rgb * 0.08;
         vec3 skyCol = mix(horizonSky, zenith, smoothstep(0.02, 0.85, up));
-        vec3 floorCol = u_groundAmbient * mix(1.15, 0.55, smoothstep(0.0, -0.75, up)) + u_skyAmbient * 0.22;
+        vec3 floorCol = u_groundAmbient * mix(1.15, 0.55, (1.0 - smoothstep(-0.75, 0.0, up))) + u_skyAmbient * 0.22;
         vec3 chromeEnv = mix(floorCol, skyCol, skySplit);
         chromeEnv *= (0.82 + 0.18 * sin(up * 11.0 + 1.7) * sin(up * 4.3 - 0.6));
         float horizonBand = pow(1.0 - min(abs(up) * 7.0, 1.0), 3.0);
@@ -476,6 +473,8 @@ void main() {
         }
     }
 
-    float edgeCoverage = smoothstep(0.0, 0.025, thickness) * intersectionFade;
+    // Keep the optical minimum for shading only. Coverage must approach
+    // zero at a grazing chord to avoid a hard ring around tiny kernels.
+    float edgeCoverage = smoothstep(0.0, 0.025, measuredSpan) * intersectionFade;
     finalColor = vec4(color, clamp(edgeCoverage, 0.0, 1.0));
 }

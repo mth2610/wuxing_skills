@@ -27,6 +27,9 @@ typedef struct {
     LiquidDesc material;
 } LiquidFlowInstance;
 
+static Mesh s_shadowSphere;
+static Material s_shadowMat;
+static bool s_shadowReady;
 static LiquidFlowInstance s_instances[LIQUID_FLOW_MAX_INSTANCES];
 static AnalyticFlowSample s_samples[ANALYTIC_FLOW_MAX_SAMPLES];
 
@@ -65,6 +68,13 @@ void LiquidFlow_Init(void)
 
 void LiquidFlow_Unload(void)
 {
+    if (s_shadowReady) {
+        UnloadMesh(s_shadowSphere);
+        UnloadMaterial(s_shadowMat);
+        s_shadowSphere = (Mesh){0};
+        s_shadowMat = (Material){0};
+        s_shadowReady = false;
+    }
     memset(s_instances, 0, sizeof(s_instances));
 }
 
@@ -107,7 +117,7 @@ int LiquidFlow_Spawn(const LiquidFlowDesc *desc)
 
 void LiquidFlow_Update(float dt)
 {
-    if (dt <= 0.0f) return;
+    if (!(dt > 0.0f) || !isfinite(dt)) return;
     float step = fminf(dt, 0.05f);
     for (int i = 0; i < LIQUID_FLOW_MAX_INSTANCES; ++i) {
         LiquidFlowInstance *inst = &s_instances[i];
@@ -240,18 +250,19 @@ void LiquidFlow_DrawSmartShadows(void)
 
 void LiquidFlow_DrawShadowPass(void)
 {
+    if (LiquidFlow_GetActiveCount() == 0) return;
     Shader depthShader = EnvShadow_GetDepthShader();
     if (depthShader.id == 0) return;
 
-    static Mesh s_shadowSphere = {0};
-    static Material s_shadowMat = {0};
-    static bool s_shadowReady = false;
     if (!s_shadowReady) {
         s_shadowSphere = GenMeshSphere(1.0f, 10, 8);
         s_shadowMat = LoadMaterialDefault();
         s_shadowReady = true;
     }
-    s_shadowMat.shader = depthShader;
+    /* The shadow system owns this shader. Keep it out of the material
+     * passed to UnloadMaterial when a scene is torn down. */
+    Material shadow = s_shadowMat;
+    shadow.shader = depthShader;
 
     for (int i = 0; i < LIQUID_FLOW_MAX_INSTANCES; ++i) {
         const LiquidFlowInstance *inst = &s_instances[i];
@@ -267,6 +278,6 @@ void LiquidFlow_DrawShadowPass(void)
         Matrix xf = MatrixIdentity();
         xf.m0 = r; xf.m5 = r; xf.m10 = r;
         xf.m12 = p.x; xf.m13 = p.y; xf.m14 = p.z;
-        DrawMesh(s_shadowSphere, s_shadowMat, xf);
+        DrawMesh(s_shadowSphere, shadow, xf);
     }
 }

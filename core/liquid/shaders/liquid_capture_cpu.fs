@@ -27,8 +27,9 @@ void main() {
                             viewCY + q.y * radius,
                             viewCZ + sphereZ * radius);
     vec4 clip = u_projection * vec4(surfaceView, 1.0);
-    float depth = clip.z / clip.w * 0.5 + 0.5;
+    if (clip.w <= 0.0 || clip.z > clip.w) discard;
+    float depth = max(0.0, clip.z / clip.w * 0.5 + 0.5);
     gl_FragDepth = depth;
-    float coverage = smoothstep(1.0, 0.75, r2);
+    float coverage = 1.0 - smoothstep(0.75, 1.0, r2);
     finalColor = vec4(depth, coverage, u_materialId, 1.0);
 }

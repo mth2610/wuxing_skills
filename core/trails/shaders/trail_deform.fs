@@ -64,6 +64,7 @@ uniform vec4  u_wave;
 
 uniform int u_nodeArc;
 in float vPathMetres;
+in float vPathDistance;
 in vec2 vSegUV;
 in vec4 vColor;
 
@@ -119,6 +120,10 @@ float FlowFbm2D(vec2 uv, vec2 dir, float strength, float t)
     float p1 = fract(t + 0.5);
     float w = abs(1.0 - 2.0 * p0);
     return mix(Fbm2D(uv - fv * p0 * 0.7), Fbm2D(uv - fv * p1 * 0.7 + 0.37), w);
+}
+
+float trailFalloff(float x, float exponent) {
+    return exponent > 0.0 ? pow(clamp(x, 0.0, 1.0), exponent) : 1.0;
 }
 
 vec3 Ramp(float t)
@@ -214,7 +219,7 @@ vec4 ResolvePassEx(vec3 bodyCol, vec3 emissiveCol, float inten, float vAlpha, fl
     float a = clamp(inten * vAlpha, 0.0, 1.0);
     if (u_renderPass < 0.5)
     {
-        if (u_bodyOpacity <= 0.001 || isAdditive) discard;
+        if (u_bodyOpacity <= 0.001) discard;
         float coverage = clamp(a * u_bodyOpacity, 0.0, 1.0);
         if (coverage < 1e-4) discard;
         return VFX_ResolveBody(bodyCol, 1.0, coverage);
@@ -223,6 +228,8 @@ vec4 ResolvePassEx(vec3 bodyCol, vec3 emissiveCol, float inten, float vAlpha, fl
     radiance = (u_tonemapSafe > 0.5)
         ? TrailToneMapSafeRadiance(radiance)
         : VFX_EmissiveFilmicHDR(radiance * 0.72, 1.0 / 1.28, 0.30);
+    if (u_renderPass < 1.5)
+        return VFX_ResolveEmission(radiance, 1.0, 1.0, 1.0);
     // Keep carrier deeply saturated so bright daylight ribbons (dragon scales,
     // silk, fire) keep vivid hue while dark arenas avoid blowing out to white.
     vec3 deepCarrier = pow(clamp(bodyCol, 0.0, 1.0), vec3(1.16)) * 0.62;
@@ -257,11 +264,14 @@ void main()
         vec2 tile = max(u_tiling, vec2(0.01));
         float panC = SurfaceFlow_Pan(u_time, u_panSpeed.x);
         float panF = SurfaceFlow_Pan(u_time, u_panSpeed.y);
-        vec2 uvCoarse = vec2(vSegUV.x * tile.y, fract(along * tile.x - panC));
-        vec2 uvFine   = vec2(vSegUV.x * tile.y, fract(along * tile.x * 1.35 - panF));
-
-        vec4 sCoarse = texture(texture0, uvCoarse);
-        vec4 sFine   = texture(texture0, uvFine);
+        // Derive mip gradients before wrapping. A seam must not select the
+        // coarsest mip for one pixel every time the sheet scrolls by.
+        vec2 uvCoarse = vec2(vSegUV.x * tile.y, along * tile.x - panC);
+        vec2 uvFine   = vec2(vSegUV.x * tile.y, along * tile.x * 1.35 - panF);
+        vec4 sCoarse = textureGrad(texture0, vec2(uvCoarse.x, fract(uvCoarse.y)),
+                                   dFdx(uvCoarse), dFdy(uvCoarse));
+        vec4 sFine   = textureGrad(texture0, vec2(uvFine.x, fract(uvFine.y)),
+                                   dFdx(uvFine), dFdy(uvFine));
 
         float turb = (sFine.a - 0.5) * 0.35;
         float mixF = clamp(u_wispMix + turb, 0.0, 1.0);
@@ -284,19 +294,22 @@ void main()
     }
 
     // ── PROCEDURAL PRESET STYLES (WebGL Trail Lab Pipeline) ─────────────────
-    if (u_style > 0.5)
+    if (u_style > 0.5 && u_style < 15.5)
     {
-        if (u_renderPass < 0.5 && u_add > 0.5) discard;
 
-        float v = vSegUV.x;                   // 0..1 across width (vUV.y in WebGL)
+        float v = clamp(vSegUV.x, 0.0, 1.0);                   // 0..1 across width (vUV.y in WebGL)
         float e = 1.0 - abs(2.0 * v - 1.0);   // edge falloff (1 - abs(2v - 1))
-        float a = vSegUV.y;                   // age 0 (head) .. 1 (tail) (vAge in WebGL)
-        float vDist = a * max(u_pathArc.y, 1.0);
-        if (u_maxDist > 0.0 && vDist > u_maxDist) discard;
+        float a = clamp(vSegUV.y, 0.0, 1.0);                   // age 0 (head) .. 1 (tail) (vAge in WebGL)
+        float vDist = max(vPathDistance, 0.0);
+        float clipFade = 1.0;
+        if (u_maxDist > 0.0) {
+            float feather = min(u_maxDist, max(0.035 * u_maxDist, fwidth(vDist)));
+            clipFade = 1.0 - smoothstep(u_maxDist - feather, u_maxDist, vDist);
+        }
 
         float vS = metres;                    // stationary world arc-length
         float u = -vS * (u_uvScale.x > 0.001 ? u_uvScale.x : 1.0);
-        float vShade = sin(vS * u_wave.y + u_time * u_wave.z + u_seed * 6.2831853);
+        float pixelAcross = clamp(fwidth(v), 0.0001, 0.25);
         float vSpeed = 0.85;
 
         vec4 c = vec4(0.0);
@@ -311,29 +324,34 @@ void main()
             float thr = a * 1.2 - 0.08;
             float m = smoothstep(thr - 0.05, thr + 0.22, f);
             float core = smoothstep(thr + 0.15, thr + 0.7, f);
-            float fade = pow(clamp(1.0 - a, 0.0, 1.0), u_p1.x);
+            float fade = trailFalloff(1.0 - a, u_p1.x);
             float tip = pow(clamp(vb, 0.0, 1.0), 10.0) * (1.0 - a);
-            float outside = exp(-max(vb - 1.0, 0.0) * 9.0) * smoothstep(1.2, 0.98, vb);
+            float outside = exp(-max(vb - 1.0, 0.0) * 9.0) * (1.0 - smoothstep(0.98, 1.2, vb));
             float inner = smoothstep(-0.02, 0.35, vb);
             c = vec4(Ramp(core * 0.7 + tip * 0.5 + 0.08) * (1.0 + tip * 1.2), m * fade * inner * outside);
         }
         else if (st == 2) // Phi Kiếm (Flying Sword Comet / Streak)
         {
             float n = Fbm2D(vec2(u * u_p0.x - u_time * u_p0.y, v * u_p0.z));
-            float core = pow(e, u_p1.x);
-            float glow = pow(e, u_p1.y);
+            float core = trailFalloff(e, u_p1.x);
+            float glow = trailFalloff(e, u_p1.y);
             float sPulse = 0.5 + 0.5 * sin(u * u_p0.w - u_time * u_p2.x);
             float pulse = sPulse * sPulse * sPulse;
-            float fade = pow(clamp(1.0 - a, 0.0, 1.0), u_p1.z);
+            float fade = trailFalloff(1.0 - a, u_p1.z);
             float hh = exp(-vDist * 8.0);
             float body = glow * (0.35 + 0.9 * n) + pulse * glow * 0.5;
-            c = vec4(Ramp(clamp(body * 0.7 + core * 0.8 + hh, 0.0, 1.0)) * (1.0 + core * 1.5), (body * 0.8 + core + hh * 0.6) * fade);
+            float fork = abs(across + 0.43 * (n - 0.5) * (1.0 - hh));
+            float thread = 1.0 - smoothstep(0.012, 0.04 + pixelAcross, fork);
+            body += 0.42 * thread * (0.25 + n) + hh * glow;
+            c = vec4(Ramp(clamp(body * 0.7 + core * 0.8 + hh, 0.0, 1.0)) * (1.0 + core * 1.5), (body * 0.8 + core + hh * e * 0.6) * fade);
         }
         else if (st == 3) // Tiên Đới (Celestial Silk)
         {
+            float vShade = sin(vS * u_wave.y + u_time * u_wave.z + u_seed * 6.2831853);
             float sh = 0.65 + 0.35 * vShade;
             float nSilk = Fbm2D(vec2(u * 0.8, v * 2.0));
-            float lines = 0.5 + 0.5 * sin(v * u_p0.x + nSilk * 3.0);
+            float weave = v * u_p0.x + nSilk * 3.0;
+            float lines = 0.5 + 0.5 * sin(weave) * (1.0 - smoothstep(1.4, 3.2, fwidth(weave)));
             float band = smoothstep(0.7, 1.0, sin(u * u_p0.y - u_time * u_p0.z));
             float border = (1.0 - smoothstep(0.0, 0.035, abs(v - 0.13))) + (1.0 - smoothstep(0.0, 0.035, abs(v - 0.87)));
             vec3 base = Ramp(v * 0.9 + nSilk * 0.25);
@@ -342,23 +360,23 @@ void main()
             float headHot = exp(-vDist * 6.5) * pow(e, 0.65);
             col += vec3(1.0, 0.9, 0.8) * headHot * 0.75;
 
-            c = vec4(col, smoothstep(0.0, 0.1, e) * pow(clamp(1.0 - a, 0.0, 1.0), u_p1.x) * 0.95);
+            c = vec4(col, smoothstep(0.0, 0.1, e) * trailFalloff(1.0 - a, u_p1.x) * 0.95);
         }
         else if (st == 4) // Linh Toàn (Dash / Wood Spiral Qi)
         {
             float fr = fract(u * u_p0.x - u_time * u_p0.y);
             float dash = smoothstep(0.15, 0.35, fr) * (1.0 - smoothstep(0.65, 0.85, fr));
-            float core = pow(e, u_p1.x);
+            float core = trailFalloff(e, u_p1.x);
             float glow = e * sqrt(max(e, 0.0));
-            float fade = pow(clamp(1.0 - a, 0.0, 1.0), u_p1.y) * smoothstep(0.0, 0.1, vDist);
+            float fade = trailFalloff(1.0 - a, u_p1.y) * smoothstep(0.0, 0.1, vDist);
             c = vec4(Ramp(0.3 + 0.7 * core) * (1.0 + core), (glow * 0.6 * (0.4 + 0.6 * dash) + core * 0.9) * fade);
         }
         else if (st == 5) // Lôi Điện (Lightning Strike)
         {
             float flick = 0.55 + 0.45 * Hash21(vec2(floor(u_time * u_p0.x), u_seed));
-            float core = pow(e, u_p0.y);
-            float glow = pow(e, u_p0.z);
-            float fade = pow(clamp(1.0 - a, 0.0, 1.0), u_p1.x);
+            float core = trailFalloff(e, u_p0.y);
+            float glow = trailFalloff(e, u_p0.z);
+            float fade = trailFalloff(1.0 - a, u_p1.x);
             float tw = 0.6 + 0.4 * sin(u * 30.0 - u_time * 60.0);
             c = vec4(mix(Ramp(0.5), vec3(1.0), core) * (1.0 + 2.0 * core), (glow * 0.55 * tw + core) * fade * flick);
         }
@@ -366,21 +384,28 @@ void main()
         {
             vec2 q = vec2(v * u_p0.z, u);
             float f = FlowFbm2D(q, vec2(0.0, u_p0.y), u_p0.w, u_time * u_p0.x);
-            float heat = e * (1.0 - a * u_p1.x) + (f - 0.5) * u_p1.y + exp(-vDist * 5.0) * 0.5;
-            float m = smoothstep(0.12, 0.4, heat);
-            c = vec4(Ramp(heat * 1.3), m * (1.0 - a * a) * 1.2);
+            // Shared advection gives thin tongues and a broader translucent base.
+            float warp = (f - 0.5) * (0.16 + 0.54 * a);
+            float radial = clamp(1.0 - abs(across + warp), 0.0, 1.0);
+            float heat = radial * (1.0 - a * u_p1.x) + (f - 0.5) * u_p1.y
+                       + exp(-vDist * 5.0) * e * 0.38;
+            float filaments = 1.0 - smoothstep(0.02, 0.19, abs(f - 0.54));
+            float m = smoothstep(0.025, 0.57, heat) * smoothstep(0.0, 0.52, e);
+            float incandescent = clamp(heat * 0.94 + filaments * radial * 0.16, 0.0, 1.0);
+            c = vec4(Ramp(incandescent) * (0.83 + 0.52 * filaments),
+                     m * (1.0 - a * a) * (0.74 + 0.37 * filaments));
         }
         else if (st == 7) // Long Khí (Dragon Qi Scales / Tube)
         {
-            float fres = pow(1.0 - e, u_p1.x);
+            float fres = trailFalloff(1.0 - e, u_p1.x);
             vec2 g = vec2(u * u_p0.x - u_time * u_p0.y, v * u_p0.z);
             g.x += mod(floor(g.y), 2.0) * 0.5;
             float dd = length(fract(g) - 0.5);
-            float scale = smoothstep(0.62, 0.28, dd);
+            float scale = 1.0 - smoothstep(0.28, 0.62, dd);
             float edgeL = smoothstep(0.28, 0.5, dd);
             const float lam = 0.4 + 0.6 * 0.78446454; // precomputed dot((0,1,0), normalize(0.4,0.8,0.5))
             vec3 col = Ramp(0.25 + 0.5 * scale + 0.25 * lam) * (0.55 + 0.7 * scale) * lam + fres * Ramp(0.95) * 1.2 - edgeL * 0.15;
-            float fade = pow(clamp(1.0 - a, 0.0, 1.0), u_p1.y);
+            float fade = trailFalloff(1.0 - a, u_p1.y);
             c = vec4(col + exp(-vDist * u_p1.z) * Ramp(1.0), (0.35 + 0.5 * scale + fres) * fade);
         }
         else if (st == 8) // Mặc Tích (Calligraphy Ink Wash)
@@ -401,7 +426,7 @@ void main()
             float gl = Glyph3x3(fract(g), gid * 100.0) * step(0.12, v) * step(v, 0.88);
             float pulse = 0.6 + 0.4 * sin(u_time * 2.0 + gid * 20.0);
             float line = (1.0 - smoothstep(0.0, 0.03, abs(v - 0.06))) + (1.0 - smoothstep(0.0, 0.03, abs(v - 0.94)));
-            float fade = pow(clamp(1.0 - a, 0.0, 1.0), u_p1.x);
+            float fade = trailFalloff(1.0 - a, u_p1.x);
             c = vec4(Ramp(0.4 + 0.6 * gl) * (1.0 + gl), (gl * pulse + line * 0.8 + 0.12 * e) * fade);
         }
         else if (st == 10) // Hàn Băng (Ice Crystal Shards)
@@ -413,7 +438,7 @@ void main()
             float h2 = hSpark * hSpark;
             float h4 = h2 * h2;
             float spark = h4 * h4 * h4; // hSpark^12 without pow()
-            float fade = pow(clamp(1.0 - a, 0.0, 1.0), u_p1.x);
+            float fade = trailFalloff(1.0 - a, u_p1.x);
             c = vec4(Ramp(facet * 0.7 + edgeL * 0.3) * (1.0 + edgeL * 0.8 + spark * 4.0), smoothstep(0.0, 0.35, e) * fade * (0.5 + 0.5 * facet));
         }
         else if (st == 11) // Phong Nhận (Wind Blade / Slashes)
@@ -421,16 +446,16 @@ void main()
             float sp = u_p0.y * (1.0 + 0.6 * Hash11(u_seed * 7.0));
             float s = VNoise2D(vec2(u * u_p0.x - u_time * sp, u_seed * 10.0));
             float streak = smoothstep(0.35, 0.9, s);
-            float fade = pow(clamp(1.0 - a, 0.0, 1.0), u_p1.x) * smoothstep(0.0, 0.08, vDist);
-            c = vec4(Ramp(0.4 + 0.6 * streak), pow(e, u_p0.z) * (0.45 + 1.1 * streak) * fade);
+            float fade = trailFalloff(1.0 - a, u_p1.x) * smoothstep(0.0, 0.08, vDist);
+            c = vec4(Ramp(0.4 + 0.6 * streak), trailFalloff(e, u_p0.z) * (0.45 + 1.1 * streak) * fade);
         }
         else if (st == 12) // Thập Tự Quang (Cross Radiant Beam)
         {
             float n = Fbm2D(vec2(u * u_p0.x - u_time * u_p0.y, v * 3.0));
-            float core = pow(e, u_p1.x);
-            float glow = pow(e, u_p1.y);
+            float core = trailFalloff(e, u_p1.x);
+            float glow = trailFalloff(e, u_p1.y);
             float pulse = 0.5 + 0.5 * sin(u * u_p0.z - u_time * u_p0.w);
-            float fade = pow(clamp(1.0 - a, 0.0, 1.0), u_p1.z);
+            float fade = trailFalloff(1.0 - a, u_p1.z);
             c = vec4(Ramp(clamp(glow * 0.5 + core * 0.6 + n * 0.3, 0.0, 1.0)) * (1.0 + core), (glow * (0.4 + 0.6 * n) * 0.8 + core * (0.6 + 0.4 * pulse)) * fade);
         }
         else if (st == 13) // Yên Vụ & Ma Khí (Smoke / Mist / Demonic Contour)
@@ -439,8 +464,8 @@ void main()
             float f = FlowFbm2D(q, vec2(0.0, u_p0.y), u_p0.w, u_time * u_p2.x + u_seed);
             float f2 = Fbm2D(vec2(q.x * 2.1 + 3.0, q.y * 2.3 - u_time * u_p0.y * 1.4));
             float dens = f * 0.75 + f2 * 0.35;
-            float s = pow(e, u_p1.z) * (0.35 + dens);
-            float fade = pow(clamp(1.0 - a, 0.0, 1.0), u_p1.y) * smoothstep(0.0, 0.1, vDist);
+            float s = trailFalloff(e, u_p1.z) * (0.35 + dens);
+            float fade = trailFalloff(1.0 - a, u_p1.y) * smoothstep(0.0, 0.1, vDist);
             if (u_p2.w > 0.5)
             {
                 float band = smoothstep(u_p1.x, u_p1.x + 0.1, s) * (1.0 - smoothstep(u_p1.x + 0.1, u_p1.x + 0.35, s));
@@ -456,7 +481,7 @@ void main()
         {
             float n = Fbm2D(vec2(u * u_p0.x - u_time * u_p0.y, v * u_p0.z));
             float n2 = Fbm2D(vec2(u * u_p0.x * 2.1 + 7.0 - u_time * u_p0.y * 1.6, v * u_p0.z * 2.3 + 3.0));
-            float body = pow(e, u_p1.x) * (0.4 + 0.9 * n);
+            float body = trailFalloff(e, u_p1.x) * (0.4 + 0.9 * n);
             vec2 sg = vec2(vS * u_p0.w, v * 8.0);
             vec2 id = floor(sg);
             vec2 lp = fract(sg) - 0.5;
@@ -464,7 +489,7 @@ void main()
             vec2 off = (vec2(Hash21(id + 3.1), Hash21(id + 7.7)) - 0.5) * 0.5;
             float star = step(0.8, r_star) * (1.0 - smoothstep(0.0, 0.14, length(lp - off))) *
                          (0.5 + 0.5 * sin(u_time * 3.0 + r_star * 40.0)) * smoothstep(0.0, 0.5, e);
-            float fade = pow(clamp(1.0 - a, 0.0, 1.0), u_p1.y) * smoothstep(0.0, 0.08, vDist);
+            float fade = trailFalloff(1.0 - a, u_p1.y) * smoothstep(0.0, 0.08, vDist);
 
             float headHot = exp(-vDist * 7.0) * pow(e, 0.4);
             vec3 starCol = vec3(2.5, 2.3, 3.0) * star;
@@ -477,11 +502,16 @@ void main()
             float fr = fract(u * u_p0.x - u_time * u_p0.y);
             float flow = 0.78 + 0.22 * smoothstep(0.1, 0.5, fr) * (1.0 - smoothstep(0.6, 0.9, fr));
             float core = smoothstep(0.0, 0.7, e);
-            float fade = pow(clamp(1.0 - a, 0.0, 1.0), u_p1.x) * smoothstep(0.0, 0.1, vDist);
+            float fade = trailFalloff(1.0 - a, u_p1.x) * smoothstep(0.0, 0.1, vDist);
             c = vec4(mix(u_colRamp[1], u_colRamp[0], core) * flow, sqrt(max(e, 0.0)) * fade);
         }
 
-        float pAlpha = c.a * u_alpha;
+        // Fade sub-pixel borders instead of hard rectangles around hot heads.
+        float borderAA = smoothstep(0.0, max(0.018, 1.4 * pixelAcross), e);
+        // Soft rounded leading edge, even when the mesh cannot spare a ring.
+        float roundIn = across * across * 0.036;
+        float capAA = smoothstep(roundIn, roundIn + max(0.005 + 0.032 * across * across, fwidth(a)), a);
+        float pAlpha = c.a * u_alpha * borderAA * clipFade * capAA;
         float alphaFootprint = max(fwidth(pAlpha), 1e-5);
         pAlpha *= smoothstep(0.003 - alphaFootprint,
                              0.003 + alphaFootprint, pAlpha);
@@ -534,7 +564,7 @@ void main()
     float endMid = clamp(u_tailFadeA, 0.0, 1.0);
     float endLate = clamp(u_tailFadeA + u_tailShape.x, 0.0, 1.0);
     float endEarly = clamp(u_tailFadeA - u_tailShape.x, 0.0, 1.0);
-    float dying = smoothstep(endEarly, 1.0, along);
+    float dying = endEarly >= 1.0 ? 0.0 : smoothstep(endEarly, 1.0, along);
 
     float bundleHW = max(u_bandShape.x, 0.02) *
                      mix(1.0, clamp(u_tailShape.z, 0.05, 1.0), dying);
@@ -545,8 +575,10 @@ void main()
     float v1 = SurfaceFlow_AlongV(along, vBase, 1.60, panB, stretch);
     float v2 = SurfaceFlow_AlongV(along, vBase, 0.70, panA * 0.55, stretch);
     float s0 = texture(texture0, vec2(SurfaceFlow_AcrossU(across, w0, bundleHW), v0)).r;
-    float s1 = texture(texture0, vec2(SurfaceFlow_AcrossU(across, w1, bundleHW * 0.72), v1)).g;
-    float s2 = texture(texture0, vec2(SurfaceFlow_AcrossU(across, w2, bundleHW * 1.35), v2)).r;
+    float s1 = u_wispMix > 0.0 ?
+        texture(texture0, vec2(SurfaceFlow_AcrossU(across, w1, bundleHW * 0.72), v1)).g : 0.0;
+    float s2 = u_strandFlow.y > 0.0 ?
+        texture(texture0, vec2(SurfaceFlow_AcrossU(across, w2, bundleHW * 1.35), v2)).r : 0.0;
 
     float d0 = abs(across - w0) / bundleHW;
     float d1 = abs(across - w1) / (bundleHW * 0.72);
@@ -558,9 +590,9 @@ void main()
     s1 *= env1;
     s2 *= env2;
 
-    float end0 = 1.0 - smoothstep(endMid, 1.0, along);
-    float end1 = 1.0 - smoothstep(endLate, 1.0, along);
-    float end2 = 1.0 - smoothstep(endEarly, 1.0, along);
+    float end0 = endMid >= 1.0 ? 1.0 : 1.0 - smoothstep(endMid, 1.0, along);
+    float end1 = endLate >= 1.0 ? 1.0 : 1.0 - smoothstep(endLate, 1.0, along);
+    float end2 = endEarly >= 1.0 ? 1.0 : 1.0 - smoothstep(endEarly, 1.0, along);
     s0 *= end0;
     s1 *= end1;
     s2 *= end2;

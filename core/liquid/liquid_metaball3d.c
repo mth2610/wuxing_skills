@@ -103,8 +103,8 @@ void LiquidMetaball3D_Init(void)
 void LiquidMetaball3D_Unload(void)
 {
     s_initialized = false;
-    s_bodyCount = 0;
-    s_currentBody = 0;
+    s_shader = (Shader){0};
+    LiquidMetaball3D_Reset();
 }
 
 void LiquidMetaball3D_Reset(void)
@@ -140,7 +140,10 @@ int LiquidMetaball3D_BeginBody(const LiquidDesc *material, float threshold)
     } else if (s_bodyCount < LIQUID_METABALL3D_MAX_BODIES) {
         index = s_bodyCount++;
     } else {
-        index = LIQUID_METABALL3D_MAX_BODIES - 1;
+        /* Overflow is an append to the last body. Preserve its optics and
+         * its blobs, letting RegisterBlob merge excess volume as usual. */
+        s_currentBody = LIQUID_METABALL3D_MAX_BODIES - 1;
+        return s_currentBody;
     }
 
     LiquidMetaball3DBody *body = &s_bodies[index];
@@ -174,7 +177,8 @@ void LiquidMetaball3D_SetThreshold(float threshold)
 
 void LiquidMetaball3D_RegisterBlob(Vector3 position, float radius)
 {
-    if (radius <= 0.001f) return;
+    if (!isfinite(radius) || radius <= 0.001f ||
+        !isfinite(position.x) || !isfinite(position.y) || !isfinite(position.z)) return;
     LiquidMetaball3DBody *body = LiquidMetaball3D_CurrentBody();
     if (body->count < LIQUID_METABALL3D_MAX_BLOBS) {
         body->blobs[body->count++] = (Vector4){position.x, position.y, position.z, radius};
@@ -294,8 +298,9 @@ static void LiquidMetaball3D_BodyBounds(const LiquidMetaball3DBody *body,
 
 void LiquidMetaball3D_Draw(Camera3D camera, const LiquidDesc *material, float threshold)
 {
+    if (!LiquidMetaball3D_HasBlobs()) { LiquidMetaball3D_Reset(); return; }
     if (!s_initialized) LiquidMetaball3D_Init();
-    if (s_shader.id == 0 || !LiquidMetaball3D_HasBlobs()) {
+    if (!s_initialized) {
         LiquidMetaball3D_Reset();
         return;
     }
@@ -315,7 +320,11 @@ void LiquidMetaball3D_Draw(Camera3D camera, const LiquidDesc *material, float th
     int hasSceneColor = (sceneColor.id != 0) ? 1 : 0;
     int hasSceneDepth = (sceneDepth.id != 0) ? 1 : 0;
 
-    float aspect = (float)GetScreenWidth() / (float)fmaxf((float)GetScreenHeight(), 1.0f);
+    int width = SceneTargets_GetWidth(), height = SceneTargets_GetHeight();
+    if (width <= 0 || height <= 0) { width = GetScreenWidth(); height = GetScreenHeight(); }
+    if (width < 1) width = 1;
+    if (height < 1) height = 1;
+    float aspect = (float)width / (float)height;
     Matrix view = GetCameraMatrix(camera);
     Matrix proj;
     if (camera.projection == CAMERA_ORTHOGRAPHIC) {
@@ -328,10 +337,10 @@ void LiquidMetaball3D_Draw(Camera3D camera, const LiquidDesc *material, float th
         proj = MatrixFrustum(-right, right, -top, top, 1.0f, 1000.0f);
     }
     Matrix viewProj = MatrixMultiply(view, proj);
-    Matrix invView = MatrixInvert(view);
+    Matrix invView = MatrixInvert(rlGetMatrixTransform());
     Vector3 camForward = Vector3Normalize(Vector3Subtract(camera.target, camera.position));
 
-    Vector2 resolution = (Vector2){(float)SceneTargets_GetWidth(), (float)SceneTargets_GetHeight()};
+    Vector2 resolution = {(float)width, (float)height};
     Vector3 sunDir = Vector3Normalize(Vector3Negate(Environment_GetSunDirection()));
     Color sunCol = Environment_GetSunColor();
     Vector3 sunColor = (Vector3){sunCol.r / 255.0f, sunCol.g / 255.0f, sunCol.b / 255.0f};
@@ -356,8 +365,7 @@ void LiquidMetaball3D_Draw(Camera3D camera, const LiquidDesc *material, float th
     if (s_locResolution >= 0) SetShaderValue(s_shader, s_locResolution, &resolution, SHADER_UNIFORM_VEC2);
     if (s_locHasSceneColor >= 0) SetShaderValue(s_shader, s_locHasSceneColor, &hasSceneColor, SHADER_UNIFORM_INT);
     if (s_locHasSceneDepth >= 0) SetShaderValue(s_shader, s_locHasSceneDepth, &hasSceneDepth, SHADER_UNIFORM_INT);
-    if (hasSceneColor && s_locSceneColor >= 0) SetShaderValueTexture(s_shader, s_locSceneColor, sceneColor);
-    if (hasSceneDepth && s_locSceneDepth >= 0) SetShaderValueTexture(s_shader, s_locSceneDepth, sceneDepth);
+
     if (s_locSunDir >= 0) SetShaderValue(s_shader, s_locSunDir, &sunDir, SHADER_UNIFORM_VEC3);
     if (s_locSunColor >= 0) SetShaderValue(s_shader, s_locSunColor, &sunColor, SHADER_UNIFORM_VEC3);
     if (s_locSkyAmbient >= 0) SetShaderValue(s_shader, s_locSkyAmbient, &skyAmbient, SHADER_UNIFORM_VEC3);
@@ -413,6 +421,9 @@ void LiquidMetaball3D_Draw(Camera3D camera, const LiquidDesc *material, float th
         if (s_locEmission >= 0) SetShaderValue(s_shader, s_locEmission, &emission, SHADER_UNIFORM_FLOAT);
         if (s_locLiquidClass >= 0) SetShaderValue(s_shader, s_locLiquidClass, &liquidClass, SHADER_UNIFORM_INT);
 
+        /* Every explicit batch flush may release the auxiliary sampler slots. */
+        if (hasSceneColor && s_locSceneColor >= 0) SetShaderValueTexture(s_shader, s_locSceneColor, sceneColor);
+        if (hasSceneDepth && s_locSceneDepth >= 0) SetShaderValueTexture(s_shader, s_locSceneDepth, sceneDepth);
         rlSetCullFace(camInside ? RL_CULL_FACE_FRONT : RL_CULL_FACE_BACK);
         DrawCoreCube(boxCenter, boxSize.x, boxSize.y, boxSize.z, WHITE);
         rlDrawRenderBatchActive();

@@ -63,6 +63,7 @@ static unsigned int s_materialUse[LIQUID_SURFACE_MATERIAL_SLOTS];
 static unsigned int s_materialClock = 1;
 static int s_materialCount;
 static int s_currentMaterial;
+static unsigned int s_queuedMaterials;
 static Texture2D s_surfaceTex;
 static RenderTexture2D s_capture, s_captureBack, s_thickness, s_thicknessScratch, s_smoothA, s_smoothB;
 static RenderTexture2D s_sceneCopy;
@@ -120,6 +121,7 @@ static int s_frameOwnerPriority = -1;
 static float s_frameTimeEmaMs = 16.6f;
 static double s_frameTimeEmaStamp = -1000.0;
 static float s_captureScaleOverride;
+static double s_resizeRetryAfter;
 
 static inline void LiquidSurface_SetUniform(Shader shader, int loc, const void *value, int type)
 {
@@ -182,6 +184,7 @@ static void LiquidSurface_ResetFrameState(void)
     s_count = 0;
     s_cpuStreamCount = 0;
     s_gpuStreamCount = 0;
+    s_queuedMaterials = 0;
     s_directRequested = 0;
     s_streamRejected = 0;
     s_frameBodyRadiusPx = -1.0f;
@@ -267,9 +270,13 @@ static RenderTexture2D LiquidSurface_LoadDepthTargetEx(int w, int h, bool carrie
     t.depth.mipmaps = 1;
     rlFramebufferAttach(t.id, t.texture.id, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
     rlFramebufferAttach(t.id, t.depth.id, RL_ATTACHMENT_DEPTH, RL_ATTACHMENT_TEXTURE2D, 0);
-    if (!rlFramebufferComplete(t.id))
-        TraceLog(LOG_WARNING, "LiquidSurface: depth target incomplete");
+    bool ready = t.texture.id && t.depth.id && rlFramebufferComplete(t.id);
     rlDisableFramebuffer();
+    if (!ready) {
+        TraceLog(LOG_WARNING, "LiquidSurface: depth target incomplete");
+        UnloadRenderTexture(t);
+        return (RenderTexture2D){0};
+    }
     SetTextureFilter(t.texture, carriesMaterial ? TEXTURE_FILTER_POINT
                                                 : TEXTURE_FILTER_BILINEAR);
     SetTextureWrap(t.texture, TEXTURE_WRAP_CLAMP);
@@ -290,9 +297,13 @@ static RenderTexture2D LiquidSurface_LoadColorTarget(int w, int h, int format)
     t.texture.mipmaps = 1;
     rlFramebufferAttach(t.id, t.texture.id, RL_ATTACHMENT_COLOR_CHANNEL0,
                         RL_ATTACHMENT_TEXTURE2D, 0);
-    if (!rlFramebufferComplete(t.id))
-        TraceLog(LOG_WARNING, "LiquidSurface: scene copy target incomplete");
+    bool ready = t.texture.id && rlFramebufferComplete(t.id);
     rlDisableFramebuffer();
+    if (!ready) {
+        TraceLog(LOG_WARNING, "LiquidSurface: scene copy target incomplete");
+        UnloadRenderTexture(t);
+        return (RenderTexture2D){0};
+    }
     SetTextureFilter(t.texture, TEXTURE_FILTER_BILINEAR);
     SetTextureWrap(t.texture, TEXTURE_WRAP_CLAMP);
     return t;
@@ -312,9 +323,13 @@ static RenderTexture2D LiquidSurface_LoadScalarTarget(int w, int h)
     t.texture.mipmaps = 1;
     rlFramebufferAttach(t.id, t.texture.id, RL_ATTACHMENT_COLOR_CHANNEL0,
                         RL_ATTACHMENT_TEXTURE2D, 0);
-    if (!rlFramebufferComplete(t.id))
-        TraceLog(LOG_WARNING, "LiquidSurface: scalar target incomplete");
+    bool ready = t.texture.id && rlFramebufferComplete(t.id);
     rlDisableFramebuffer();
+    if (!ready) {
+        TraceLog(LOG_WARNING, "LiquidSurface: scalar target incomplete");
+        UnloadRenderTexture(t);
+        return (RenderTexture2D){0};
+    }
     SetTextureFilter(t.texture, TEXTURE_FILTER_BILINEAR);
     SetTextureWrap(t.texture, TEXTURE_WRAP_CLAMP);
     return t;
@@ -365,26 +380,35 @@ static void LiquidSurface_CreateTargets(int baseWidth, int baseHeight)
     if (h < 1)
         h = 1;
 
-    LiquidSurface_UnloadTarget(&s_capture);
-    LiquidSurface_UnloadTarget(&s_captureBack);
-    LiquidSurface_UnloadTarget(&s_thickness);
-    LiquidSurface_UnloadTarget(&s_thicknessScratch);
-    LiquidSurface_UnloadTarget(&s_smoothA);
-    LiquidSurface_UnloadTarget(&s_smoothB);
-    LiquidSurface_UnloadTarget(&s_occupancy);
-
-    s_capture = LiquidSurface_LoadDepthTargetEx(w, h, true);
-    s_captureBack = LiquidSurface_LoadDepthTargetEx(w, h, false);
-    int tw = w / 2 > 1 ? w / 2 : 1;
-    int th = h / 2 > 1 ? h / 2 : 1;
-    s_thickness = LiquidSurface_LoadScalarTarget(tw, th);
-    s_thicknessScratch = LiquidSurface_LoadScalarTarget(tw, th);
-    s_smoothA = LiquidSurface_LoadScalarTarget(w, h);
-    s_smoothB = LiquidSurface_LoadScalarTarget(w, h);
+    s_resizeRetryAfter = 0.0;
+    RenderTexture2D *targets[] = {
+        &s_capture, &s_captureBack, &s_thickness, &s_thicknessScratch, &s_smoothA, &s_smoothB
+    };
+    enum { targetCount = sizeof(targets) / sizeof(targets[0]) };
+    /* Keep the previous capture usable if the new size is unsupported.
+     * A partially built set would permanently block RequestBody. */
+    RenderTexture2D next[targetCount] = {0};
+    for (int i = 0; i < targetCount; ++i) {
+        if (i < 2) next[i] = LiquidSurface_LoadDepthTargetEx(w, h, i == 0);
+        else if (i < 4) next[i] = LiquidSurface_LoadScalarTarget((w + 1) / 2, (h + 1) / 2);
+        else next[i] = LiquidSurface_LoadScalarTarget(w, h);
+        if (!next[i].id) {
+            for (int j = 0; j < i; ++j) LiquidSurface_UnloadTarget(&next[j]);
+            s_resizeRetryAfter = GetTime() + 1.0;
+            return;
+        }
+    }
+    for (int i = 0; i < targetCount; ++i) {
+        LiquidSurface_UnloadTarget(targets[i]);
+        *targets[i] = next[i];
+    }
     SetTextureFilter(s_smoothA.texture, TEXTURE_FILTER_POINT);
     SetTextureFilter(s_smoothB.texture, TEXTURE_FILTER_POINT);
-    s_occupancy = LiquidSurface_LoadScalarTarget((w + 7) / 8, (h + 7) / 8);
-    SetTextureFilter(s_occupancy.texture, TEXTURE_FILTER_POINT);
+    LiquidSurface_UnloadTarget(&s_occupancy);
+    if (s_useOccupancy) {
+        s_occupancy = LiquidSurface_LoadScalarTarget((w + 7) / 8, (h + 7) / 8);
+        if (s_occupancy.id) SetTextureFilter(s_occupancy.texture, TEXTURE_FILTER_POINT);
+    }
 }
 
 static void LiquidSurface_SyncTargets(void)
@@ -398,8 +422,9 @@ static void LiquidSurface_SyncTargets(void)
         w = 1;
     if (h < 1)
         h = 1;
-    if (s_capture.id && s_capture.texture.width == w && s_capture.texture.height == h)
+    if (LiquidSurface_TargetsReady() && s_capture.texture.width == w && s_capture.texture.height == h)
         return;
+    if (s_resizeRetryAfter > 0.0 && GetTime() < s_resizeRetryAfter) return;
     LiquidSurface_CreateTargets(baseWidth, baseHeight);
 }
 
@@ -498,6 +523,7 @@ static void LiquidSurface_DrawQuadPass(Texture2D srcTex, int dstW, int dstH,
 void LiquidSurface_Init(int width, int height)
 {
     s_shadersBroken = false;
+    s_reconstructionRadius = s_submissionKernelRadius = 0.022f;
     LiquidSurface_ResetFrameState();
 
     const char *batch = getenv("WUXING_LIQUID_CAPTURE_BATCH");
@@ -526,26 +552,33 @@ void LiquidSurface_Init(int width, int height)
     if (s_reconstructionRoundOverride < 1 || s_reconstructionRoundOverride > 3)
         s_reconstructionRoundOverride = 0;
 
-    LiquidSurface_CreateTargets(width, height);
-    s_occupancyShader = ResourceManager_LoadShader(NULL, "core/liquid/shaders/liquid_occupancy.fs");
-    if (s_occupancyShader.id == rlGetShaderIdDefault())
-        s_useOccupancy = false;
-    s_captureShader = ResourceManager_LoadShader(NULL, "core/liquid/shaders/liquid_capture.fs");
-    s_captureBackShader = ResourceManager_LoadShader(NULL, "core/liquid/shaders/liquid_capture_back.fs");
+    if (s_useOccupancy) {
+        s_occupancyShader = ResourceManager_LoadShader(NULL, "core/liquid/shaders/liquid_occupancy.fs");
+        if (!s_occupancyShader.id || s_occupancyShader.id == rlGetShaderIdDefault())
+            s_useOccupancy = false;
+    }
+    if (!s_cpuImpostor) {
+        s_captureShader = ResourceManager_LoadShader(NULL, "core/liquid/shaders/liquid_capture.fs");
+        s_captureBackShader = ResourceManager_LoadShader(NULL, "core/liquid/shaders/liquid_capture_back.fs");
+    }
     s_thicknessResolve = ResourceManager_LoadShader(NULL, "core/liquid/shaders/liquid_thickness_resolve.fs");
     s_thicknessBlur = ResourceManager_LoadShader(NULL, "core/liquid/shaders/liquid_thickness_blur.fs");
     s_smooth = ResourceManager_LoadShader(NULL, "core/liquid/shaders/liquid_depth_narrow_range.fs");
     s_composite = ResourceManager_LoadShader(NULL, "core/liquid/shaders/liquid_surface.fs");
 
     unsigned int defaultShaderId = rlGetShaderIdDefault();
-    if (s_smooth.id == defaultShaderId || s_composite.id == defaultShaderId ||
+    if (!s_smooth.id || !s_composite.id || !s_thicknessResolve.id || !s_thicknessBlur.id ||
+        (!s_cpuImpostor && (!s_captureShader.id || !s_captureBackShader.id)) ||
+        s_smooth.id == defaultShaderId || s_composite.id == defaultShaderId ||
         s_thicknessResolve.id == defaultShaderId || s_thicknessBlur.id == defaultShaderId ||
         (!s_cpuImpostor && (s_captureShader.id == defaultShaderId || s_captureBackShader.id == defaultShaderId)))
     {
         TraceLog(LOG_ERROR, "LIQUID: surface shader failed to compile — screen-space fluid disabled");
         s_shadersBroken = true;
+        return;
     }
 
+    LiquidSurface_CreateTargets(width, height);
     if (s_surfaceTex.id)
     {
         UnloadTexture(s_surfaceTex);
@@ -554,13 +587,17 @@ void LiquidSurface_Init(int width, int height)
     Image img = GenImageGradientRadial(64, 64, 0.0f, WHITE, BLANK);
     s_surfaceTex = LoadTextureFromImage(img);
     UnloadImage(img);
-    SetTextureFilter(s_surfaceTex, TEXTURE_FILTER_BILINEAR);
-    SetTextureWrap(s_surfaceTex, TEXTURE_WRAP_CLAMP);
+    if (s_surfaceTex.id) {
+        SetTextureFilter(s_surfaceTex, TEXTURE_FILTER_BILINEAR);
+        SetTextureWrap(s_surfaceTex, TEXTURE_WRAP_CLAMP);
+    }
 
-    s_captureMaterialLoc = GetShaderLocation(s_captureShader, "u_materialId");
-    s_captureBackMaterialLoc = GetShaderLocation(s_captureBackShader, "u_materialId");
-    s_captureBackMatchLoc = GetShaderLocation(s_captureBackShader, "u_matchFrontMaterial");
-    s_captureBackFrontTexLoc = GetShaderLocation(s_captureBackShader, "u_frontDepthTex");
+    if (!s_cpuImpostor) {
+        s_captureMaterialLoc = GetShaderLocation(s_captureShader, "u_materialId");
+        s_captureBackMaterialLoc = GetShaderLocation(s_captureBackShader, "u_materialId");
+        s_captureBackMatchLoc = GetShaderLocation(s_captureBackShader, "u_matchFrontMaterial");
+        s_captureBackFrontTexLoc = GetShaderLocation(s_captureBackShader, "u_frontDepthTex");
+    }
 
     s_texelLoc = GetShaderLocation(s_smooth, "u_texel");
     s_fillLoc = GetShaderLocation(s_smooth, "u_fillHoles");
@@ -638,6 +675,7 @@ void LiquidSurface_Unload(void)
     LiquidSurface_UnloadTarget(&s_sceneCopy);
     LiquidSurface_ResetFrameState();
     s_hasCamera = false;
+    s_reconstructionRadius = s_submissionKernelRadius = 0.022f;
     s_shadersBroken = false;
     s_materialCount = 0;
     s_currentMaterial = 0;
@@ -841,19 +879,17 @@ static unsigned int LiquidSurface_NextMaterialClock(void)
 {
     if (++s_materialClock == 0u)
     {
-        /* Re-normalize LRU timestamps on rare 32-bit wraparound. */
-        unsigned int minUse = s_materialUse[0];
-        for (int i = 1; i < LIQUID_SURFACE_MATERIAL_SLOTS; i++)
-            if (s_materialUse[i] < minUse)
-                minUse = s_materialUse[i];
-        unsigned int maxUse = 1u;
-        for (int i = 0; i < LIQUID_SURFACE_MATERIAL_SLOTS; i++)
-        {
-            s_materialUse[i] = (s_materialUse[i] - minUse) + 1u;
-            if (s_materialUse[i] > maxUse)
-                maxUse = s_materialUse[i];
+        /* Rank the small table. Subtracting the minimum can wrap again
+         * immediately when slot 0 has gone untouched since startup. */
+        unsigned int rank[LIQUID_SURFACE_MATERIAL_SLOTS];
+        for (int i = 0; i < LIQUID_SURFACE_MATERIAL_SLOTS; ++i) {
+            rank[i] = 1;
+            for (int j = 0; j < LIQUID_SURFACE_MATERIAL_SLOTS; ++j)
+                rank[i] += s_materialUse[j] < s_materialUse[i];
         }
-        s_materialClock = maxUse + 1u;
+        for (int i = 0; i < LIQUID_SURFACE_MATERIAL_SLOTS; ++i)
+            s_materialUse[i] = rank[i];
+        s_materialClock = LIQUID_SURFACE_MATERIAL_SLOTS + 1;
     }
     return s_materialClock;
 }
@@ -904,10 +940,21 @@ int LiquidSurface_BindMaterial(const LiquidDesc *desc)
     }
     else
     {
-        slot = 0;
-        for (int i = 1; i < LIQUID_SURFACE_MATERIAL_SLOTS; i++)
-            if (s_materialUse[i] < s_materialUse[slot])
-                slot = i;
+        /* A PBD body only stores its slot, so rebinding it before the next
+         * capture recolours an existing splash. Pin it until expiry. */
+        int pinned = LiquidPBDGPU_IsActive() ? LiquidPBDGPU_GetMaterial() : -1;
+        /* Prefer an unused slot, even if a queued particle or stream was
+         * bound before more recent, unused materials. Only over-subscription
+         * of all six slots falls back to the oldest non-PBD slot. */
+        int fallback = pinned == 0 ? 1 : 0;
+        slot = -1;
+        for (int i = 0; i < LIQUID_SURFACE_MATERIAL_SLOTS; ++i) {
+            if (i == pinned) continue;
+            if (s_materialUse[i] < s_materialUse[fallback]) fallback = i;
+            if (s_queuedMaterials & (1u << i)) continue;
+            if (slot < 0 || s_materialUse[i] < s_materialUse[slot]) slot = i;
+        }
+        if (slot < 0) slot = fallback;
     }
     s_materials[slot] = d;
     s_materialUse[slot] = LiquidSurface_NextMaterialClock();
@@ -931,11 +978,12 @@ void LiquidSurface_SetReconstructionRadiusFor(LiquidSurfacePriority priority, fl
     if (!isfinite(radius) || radius <= 0.0001f)
         return;
     s_submissionKernelRadius = radius;
-    bool ownerCurrent = (GetTime() - s_radiusOwnerStamp) <= LIQUID_GATE_STAMP_TTL;
+    double now = GetTime();
+    bool ownerCurrent = (now - s_radiusOwnerStamp) <= LIQUID_GATE_STAMP_TTL;
     if (ownerCurrent && (int)priority < s_radiusOwnerPriority)
         return;
     s_radiusOwnerPriority = (int)priority;
-    s_radiusOwnerStamp = GetTime();
+    s_radiusOwnerStamp = now;
     s_reconstructionRadius = radius;
 }
 
@@ -966,6 +1014,7 @@ void LiquidSurface_RegisterEllipsoid(Vector3 p, Vector3 radii)
         float extent = fmaxf(radii.x, fmaxf(radii.y, radii.z));
         LiquidSurface_ExtendFrameBounds(p, extent, true);
         LiquidSurface_RecordKernel(s_currentMaterial, s_submissionKernelRadius);
+        s_queuedMaterials |= 1u << s_currentMaterial;
         s_particles[s_count++] = (LiquidSurfaceParticle){p, radii, s_currentMaterial};
     }
 }
@@ -981,6 +1030,7 @@ bool LiquidSurface_SubmitParticleStream(const ParticleRenderStream *stream)
             s_streamRejected++;
             return false;
         }
+        s_queuedMaterials |= 1u << s_currentMaterial;
         s_cpuStreamMaterial[s_cpuStreamCount] = s_currentMaterial;
         s_cpuStreamKernel[s_cpuStreamCount] = s_submissionKernelRadius;
         s_cpuStreams[s_cpuStreamCount++] = *stream;
@@ -991,6 +1041,7 @@ bool LiquidSurface_SubmitParticleStream(const ParticleRenderStream *stream)
         s_streamRejected++;
         return false;
     }
+    s_queuedMaterials |= 1u << s_currentMaterial;
     s_gpuStreamMaterial[s_gpuStreamCount] = s_currentMaterial;
     s_gpuStreamKernel[s_gpuStreamCount] = s_submissionKernelRadius;
     s_gpuStreams[s_gpuStreamCount++] = *stream;
@@ -1066,43 +1117,19 @@ static void LiquidSurface_PrepareCPUStreams(void)
     s_stats.cpuDropped = (s_stats.cpuRequested > s_count) ? (s_stats.cpuRequested - s_count) : 0;
 }
 
-static void LiquidSurface_TouchLiveMaterials(void)
-{
-    unsigned int activeMask = 0u;
-    for (int i = 0; i < s_gpuStreamCount; i++)
-    {
-        int slot = s_gpuStreamMaterial[i];
-        if (slot >= 0 && slot < LIQUID_SURFACE_MATERIAL_SLOTS)
-            activeMask |= (1u << slot);
-    }
-    for (int i = 0; i < s_count; i++)
-    {
-        int slot = s_particles[i].material;
-        if (slot >= 0 && slot < LIQUID_SURFACE_MATERIAL_SLOTS)
-            activeMask |= (1u << slot);
-    }
-    if (LiquidPBDGPU_IsActive())
-    {
-        int slot = LiquidPBDGPU_GetMaterial();
-        if (slot >= 0 && slot < LIQUID_SURFACE_MATERIAL_SLOTS)
-            activeMask |= (1u << slot);
-    }
-    for (int slot = 0; slot < LIQUID_SURFACE_MATERIAL_SLOTS; slot++)
-    {
-        if (activeMask & (1u << slot))
-            s_materialUse[slot] = LiquidSurface_NextMaterialClock();
-    }
-}
-
 void LiquidSurface_Capture(Camera3D camera)
 {
     s_frameCaptured = false;
-    if (!LiquidSurface_HasPending())
+    /* Keep the gate camera current even on frames with no accepted body. */
+    s_lastCamera = camera;
+    s_hasCamera = true;
+    if (!LiquidSurface_HasPending()) {
+        LiquidSurface_ResetFrameState();
         return;
+    }
 
     LiquidSurface_SyncTargets();
-    if (!LiquidSurface_TargetsReady())
-        return;
+    if (!LiquidSurface_TargetsReady()) { LiquidSurface_ResetFrameState(); return; }
 
     s_stats = (LiquidSurfaceStats){0};
     s_stats.streamRejected = s_streamRejected;
@@ -1110,8 +1137,6 @@ void LiquidSurface_Capture(Camera3D camera)
     LiquidSurface_PrepareCPUStreams();
 
     bool pbdActive = LiquidPBDGPU_IsActive();
-    s_lastCamera = camera;
-    s_hasCamera = true;
     s_fluidView = MatrixLookAt(camera.position, camera.target, camera.up);
     s_fluidProjection = LiquidSurface_MakeProjection(camera);
     s_fluidInverseProjection = MatrixInvert(s_fluidProjection);
@@ -1123,8 +1148,10 @@ void LiquidSurface_Capture(Camera3D camera)
                          : 0;
 
     /* Early out BEFORE scene copy and all render passes when nothing is actually visible. */
-    if (s_gpuStreamCount == 0 && !pbdActive && ((cpuPrepared && cpuVisible == 0) || (!cpuPrepared && s_count == 0)))
+    if (s_gpuStreamCount == 0 && !pbdActive && ((cpuPrepared && cpuVisible == 0) || (!cpuPrepared && s_count == 0))) {
+        LiquidSurface_ResetFrameState();
         return;
+    }
 
     double stageStart = LiquidSurface_HostClock();
     if (s_reconstructionRoundOverride == 3)
@@ -1153,7 +1180,6 @@ void LiquidSurface_Capture(Camera3D camera)
         LiquidSurface_RecordKernel(s_gpuStreamMaterial[i], s_gpuStreamKernel[i]);
     if (pbdActive)
         LiquidSurface_RecordKernel(LiquidPBDGPU_GetMaterial(), LiquidPBDGPU_GetReconstructionRadius());
-    LiquidSurface_TouchLiveMaterials();
 
     int materialParticipants = 0;
     int singleMaterial = s_currentMaterial;
@@ -1161,12 +1187,14 @@ void LiquidSurface_Capture(Camera3D camera)
     {
         if (s_materialKernel[slot] > 0.0f)
         {
+            s_materialUse[slot] = LiquidSurface_NextMaterialClock();
             if (materialParticipants == 0)
                 singleMaterial = slot;
             materialParticipants++;
         }
     }
     int multipleMaterials = materialParticipants > 1;
+    float filterKernel = (materialParticipants == 1) ? s_materialKernel[singleMaterial] : s_reconstructionRadius;
     s_frameMultipleMaterials = multipleMaterials;
     s_frameSingleMaterial = singleMaterial;
     for (int slot = 0; slot < LIQUID_SURFACE_MATERIAL_SLOTS; slot++)
@@ -1174,7 +1202,7 @@ void LiquidSurface_Capture(Camera3D camera)
             s_materialKernel[slot] = s_reconstructionRadius;
 
     Texture2D liveScene = SceneTargets_GetSceneTexture();
-    if (!liveScene.id) return;
+    if (!liveScene.id) { LiquidSurface_ResetFrameState(); return; }
     if (!s_sceneCopy.id || s_sceneCopy.texture.width != liveScene.width ||
         s_sceneCopy.texture.height != liveScene.height ||
         s_sceneCopy.texture.format != liveScene.format)
@@ -1182,7 +1210,7 @@ void LiquidSurface_Capture(Camera3D camera)
         LiquidSurface_UnloadTarget(&s_sceneCopy);
         s_sceneCopy = LiquidSurface_LoadColorTarget(liveScene.width, liveScene.height, liveScene.format);
     }
-    if (!s_sceneCopy.id) return;
+    if (!s_sceneCopy.id) { LiquidSurface_ResetFrameState(); return; }
     BeginTextureMode(s_sceneCopy);
     rlDisableColorBlend();
     DrawTextureRec(liveScene, (Rectangle){0.0f, 0.0f, (float)liveScene.width, -(float)liveScene.height},
@@ -1454,7 +1482,7 @@ void LiquidSurface_Capture(Camera3D camera)
             LiquidSurface_SetUniform(s_smooth, s_smoothMultiLoc, &multipleMaterials, SHADER_UNIFORM_INT);
             LiquidSurface_SetUniform(s_smooth, s_useOccupancyLoc, &mask, SHADER_UNIFORM_INT);
             LiquidSurface_SetUniform(s_smooth, s_texelLoc, &texel, SHADER_UNIFORM_VEC2);
-            LiquidSurface_SetUniform(s_smooth, s_kernelRadiusLoc, &s_reconstructionRadius, SHADER_UNIFORM_FLOAT);
+            LiquidSurface_SetUniform(s_smooth, s_kernelRadiusLoc, &filterKernel, SHADER_UNIFORM_FLOAT);
             LiquidSurface_SetUniformMatrix(s_smooth, s_smoothProjectionLoc, s_fluidProjection);
             LiquidSurface_SetUniformMatrix(s_smooth, s_smoothInverseProjectionLoc, captureInverseProjection);
         }
@@ -1495,8 +1523,8 @@ void LiquidSurface_Composite(void)
     Vector2 sceneTexel = {1.0f / (float)sceneTexW, 1.0f / (float)sceneTexH};
     /* Use the separate linear-depth snapshot instead of renderTex.depth to avoid
      * a Vulkan read/write attachment feedback hazard while compositing into renderTex (§15). */
-    Texture2D sceneDepth = SceneTargets_GetCurrentDepthTexture();
     SceneTargets_RequestDepth();
+    Texture2D sceneDepth = SceneTargets_GetCurrentDepthTexture();
     int has = sceneDepth.id ? 2 : 0;
     int qualityTier = (int)GfxQuality_Get();
 

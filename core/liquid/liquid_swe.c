@@ -3,6 +3,8 @@
 
 #include "raymath.h"
 #include <float.h>
+#include <limits.h>
+#include <stdint.h>
 #include <math.h>
 #include <string.h>
 
@@ -59,8 +61,6 @@ typedef struct {
     float fB[SWE_NZ][SWE_NX];
 
     float hNext[SWE_NZ][SWE_NX];
-    float foamNext[SWE_NZ][SWE_NX];
-    float wetNext[SWE_NZ][SWE_NX];
 
     Vector3 posGrid[SWE_NZ][SWE_NX];
     Vector3 normGrid[SWE_NZ][SWE_NX];
@@ -124,6 +124,7 @@ static void SWE_SpawnDroplet(int instIdx, Vector3 pos, Vector3 vel, float radius
 
 #ifndef LIQUID_SWE_HEADLESS
 static Shader s_sweShader = {0};
+static bool s_sweShadowPass;
 static int s_sweFadeLoc = -1;
 static int s_sweDeepColorLoc = -1;
 static int s_sweCrestColorLoc = -1;
@@ -145,6 +146,7 @@ static void SWE_InitShaderIfNeeded(void)
     if (s_sweShader.id == 0) {
         s_sweShader = ResourceManager_LoadShader("core/shaders/tsunami_swe.vs",
                                                  "core/shaders/tsunami_swe.fs");
+        if (s_sweShader.id == rlGetShaderIdDefault()) s_sweShader = (Shader){0};
         if (s_sweShader.id != 0) {
             s_sweFadeLoc = GetShaderLocation(s_sweShader, "u_fade");
             s_sweDeepColorLoc = GetShaderLocation(s_sweShader, "u_deepColor");
@@ -637,6 +639,8 @@ static float SWE_ComputeObstacleBathymetry(Vector2 worldXZ, Vector2 targetXZ, fl
     if (obsScale <= 0.01f) return 0.0f;
     float px = (worldXZ.x - targetXZ.x) / obsScale;
     float pz = (worldXZ.y - targetXZ.y) / obsScale;
+    /* Outside the maximum 1.32 * 1.38 skirt, even at a lobe peak. */
+    if (px * px + pz * pz > 1.83f * 1.83f) return 0.0f;
     float r = sqrtf(px * px + pz * pz);
     float angle = atan2f(pz, px);
     float shape = 1.0f
@@ -646,6 +650,31 @@ static float SWE_ComputeObstacleBathymetry(Vector2 worldXZ, Vector2 targetXZ, fl
     float effR = r / fmaxf(shape, 0.4f);
     float skirt = SWE_SmoothStep(1.38f, 0.82f, effR);
     return skirt * 1.15f * obsScale;
+}
+
+/* Two 68-entry masks prune emitter tests in both passes. The intersection
+ * is conservative, so the original world-space falloff remains authoritative.
+ * Visit set bits in submission order (suction and injection do not commute). */
+#if LIQUID_SWE_MAX_EMITTERS > 32
+#error "Increase SWE emitter mask width"
+#endif
+static inline int SWE_FirstEmitter(uint32_t mask)
+{
+#if defined(__GNUC__) || defined(__clang__)
+    return __builtin_ctz(mask);
+#else
+    int i = 0;
+    while (!(mask & 1u)) { ++i; mask >>= 1; }
+    return i;
+#endif
+}
+
+static void SWE_MarkAxis(uint32_t *mask, int count, float center, float radius, uint32_t bit)
+{
+    /* Pad one cell for roundoff and clamp before converting to integer. */
+    int lo = (int)fmaxf(0.0f, fminf((float)count, center - radius - 1.0f));
+    int hi = (int)fminf((float)(count - 1), fmaxf(-1.0f, center + radius + 1.0f));
+    for (int i = lo; i <= hi; ++i) mask[i] |= bit;
 }
 
 static void SWE_StepVirtualPipe(LiquidSWEInstance *inst, float dt)
@@ -658,10 +687,42 @@ static void SWE_StepVirtualPipe(LiquidSWEInstance *inst, float dt)
     float evap = fmaxf(inst->desc.evaporation, 0.0f) * (1.0f - 0.85f * freezeF);
     bool isATLA = SWE_IsATLAPattern(inst->desc.pattern);
 
+    const float shallowDecay = expf(-1.2f * (1.0f - freezeF) * dt);
+    const float foamDecay = expf(-2.2f * dt);
+    const float foamGain = 1.0f - expf(-5.0f * dt);
+    float spongeX[SWE_NX];
+    for (int ix = 0; ix < SWE_NX; ++ix) {
+        float nx = (float)ix / (float)(SWE_NX - 1);
+        spongeX[ix] = SWE_SmoothStep(0.0f, 0.12f, nx) * SWE_SmoothStep(1.0f, 0.88f, nx);
+    }
+    uint32_t maskX[SWE_NX] = {0}, maskZ[SWE_NZ] = {0};
+    float radii[LIQUID_SWE_MAX_EMITTERS];
+    for (int e = 0; e < inst->emitterCount; ++e) {
+        const LiquidSWEEmitter *em = &inst->emitters[e];
+        float dx = em->posXZ.x - inst->origin.x, dz = em->posXZ.y - inst->origin.z;
+        float cx = (dx * inst->right.x + dz * inst->right.z) / inst->dx + 0.5f * (SWE_NX - 1);
+        float cz = (dx * inst->fwd.x + dz * inst->fwd.z) / inst->dz;
+        float r = radii[e] = fmaxf(0.08f, em->radius);
+        float pad = 4.0f * FLT_EPSILON * (fabsf(inst->origin.x) + fabsf(inst->origin.z) + r);
+        SWE_MarkAxis(maskX, SWE_NX, cx, (r + pad) / inst->dx, 1u << e);
+        SWE_MarkAxis(maskZ, SWE_NZ, cz, (r + pad) / inst->dz, 1u << e);
+    }
+    int moats[LIQUID_SWE_MAX_MANIFOLDS], moatCount = 0;
+    for (int m = 0; m < LIQUID_SWE_MAX_MANIFOLDS; ++m) {
+        const LiquidSWEManifold *mf = &inst->manifolds[m];
+        if (mf->active && mf->detachAlpha > 0.16f && mf->shape <= LIQUID_SWE_SHAPE_TORUS_CHAKRAM)
+            moats[moatCount++] = m;
+    }
+
     /* PASS 1: Virtual-Pipe Flux Update + Emitter Force Injection */
     for (int iz = 0; iz < SWE_NZ; ++iz) {
         for (int ix = 0; ix < SWE_NX; ++ix) {
             float hC = inst->h[iz][ix];
+            /* Dry cells cannot send flux. Inflow remains in pass 2. */
+            if (hC == 0.0f || inst->bObs[iz][ix] > 0.65f) {
+                inst->fR[iz][ix] = inst->fL[iz][ix] = inst->fT[iz][ix] = inst->fB[iz][ix] = 0.0f;
+                continue;
+            }
             float etaC = hC + inst->b[iz][ix] + inst->bObs[iz][ix];
 
             float etaR = (ix < SWE_NX - 1) ? (inst->h[iz][ix + 1] + inst->b[iz][ix + 1] + inst->bObs[iz][ix + 1]) : etaC;
@@ -674,11 +735,13 @@ static void SWE_StepVirtualPipe(LiquidSWEInstance *inst, float dt)
             float fT = fmaxf(0.0f, inst->fT[iz][ix] + pipeAccel * (etaC - etaT));
             float fB = fmaxf(0.0f, inst->fB[iz][ix] + pipeAccel * (etaC - etaB));
 
-            if (inst->emitterCount > 0) {
+            uint32_t emit = maskX[ix] & maskZ[iz];
+            if (emit) {
                 Vector3 wp = SWE_CellWorldXZ(inst, ix, iz);
-                for (int e = 0; e < inst->emitterCount; ++e) {
+                for (; emit; emit &= emit - 1u) {
+                    int e = SWE_FirstEmitter(emit);
                     const LiquidSWEEmitter *em = &inst->emitters[e];
-                    float rad = fmaxf(0.08f, em->radius);
+                    float rad = radii[e];
                     float rx = wp.x - em->posXZ.x;
                     float rz = wp.z - em->posXZ.y;
                     float dist = sqrtf(rx * rx + rz * rz);
@@ -705,9 +768,7 @@ static void SWE_StepVirtualPipe(LiquidSWEInstance *inst, float dt)
             }
 
             /* Obstacle solid core reflection (bObs > 0.65m) */
-            if (inst->bObs[iz][ix] > 0.65f) {
-                fR = fL = fT = fB = 0.0f;
-            } else {
+            {
                 if (ix < SWE_NX - 1 && inst->bObs[iz][ix + 1] > 0.65f) fR = 0.0f;
                 if (ix > 0          && inst->bObs[iz][ix - 1] > 0.65f) fL = 0.0f;
                 if (iz < SWE_NZ - 1 && inst->bObs[iz + 1][ix] > 0.65f) fT = 0.0f;
@@ -743,8 +804,10 @@ static void SWE_StepVirtualPipe(LiquidSWEInstance *inst, float dt)
         }
     }
 
-    /* PASS 2: Height Integration, Eddy Smoothing, Hydraulic Shock Foam & Ground Wetness */
+    /* Only height reads adjacent cells here. Foam and wetness update in place. */
     for (int iz = 0; iz < SWE_NZ; ++iz) {
+        float nz = (float)iz / (float)(SWE_NZ - 1);
+        float spongeZ = SWE_SmoothStep(0.0f, 0.08f, nz) * SWE_SmoothStep(1.0f, 0.92f, nz);
         for (int ix = 0; ix < SWE_NX; ++ix) {
             float h = inst->h[iz][ix];
             float bObs = inst->bObs[iz][ix];
@@ -770,12 +833,15 @@ static void SWE_StepVirtualPipe(LiquidSWEInstance *inst, float dt)
                 h = SWE_Lerp(h, avgNeighborH, 0.032f);
             }
 
-            Vector3 wp = SWE_CellWorldXZ(inst, ix, iz);
+            uint32_t emit = maskX[ix] & maskZ[iz];
+            Vector3 wp = {0};
+            if (emit || moatCount) wp = SWE_CellWorldXZ(inst, ix, iz);
             float emitterFoamBoost = 0.0f;
-            if (inst->emitterCount > 0 && bObs < 0.65f) {
-                for (int e = 0; e < inst->emitterCount; ++e) {
+            if (emit && bObs < 0.65f) {
+                for (; emit; emit &= emit - 1u) {
+                    int e = SWE_FirstEmitter(emit);
                     const LiquidSWEEmitter *em = &inst->emitters[e];
-                    float rad = fmaxf(0.08f, em->radius);
+                    float rad = radii[e];
                     float dx = wp.x - em->posXZ.x;
                     float dz = wp.z - em->posXZ.y;
                     float dist = sqrtf(dx * dx + dz * dz);
@@ -790,11 +856,8 @@ static void SWE_StepVirtualPipe(LiquidSWEInstance *inst, float dt)
 
             /* Dry-moat cleanup around detached 3D manifolds */
             float moatClean = 0.0f;
-            for (int m = 0; m < LIQUID_SWE_MAX_MANIFOLDS; ++m) {
-                const LiquidSWEManifold *mf = &inst->manifolds[m];
-                if (!mf->active || mf->detachAlpha <= 0.16f || mf->shape > LIQUID_SWE_SHAPE_TORUS_CHAKRAM) {
-                    continue;
-                }
+            for (int m = 0; m < moatCount; ++m) {
+                const LiquidSWEManifold *mf = &inst->manifolds[moats[m]];
                 float capR = fmaxf(0.2f, mf->captureRadius);
                 float dx = wp.x - mf->center.x;
                 float dz = wp.z - mf->center.z;
@@ -812,12 +875,7 @@ static void SWE_StepVirtualPipe(LiquidSWEInstance *inst, float dt)
                 h = 0.0f;
             }
 
-            /* Sponge boundary damping on outer grid rim */
-            float nx = (float)ix / (float)(SWE_NX - 1);
-            float nz = (float)iz / (float)(SWE_NZ - 1);
-            float spongeX = SWE_SmoothStep(0.0f, 0.12f, nx) * SWE_SmoothStep(1.0f, 0.88f, nx);
-            float spongeZ = SWE_SmoothStep(0.0f, 0.08f, nz) * SWE_SmoothStep(1.0f, 0.92f, nz);
-            float sponge = 0.82f + 0.18f * (spongeX * spongeZ);
+            float sponge = 0.82f + 0.18f * (spongeX[ix] * spongeZ);
             h *= sponge;
 
             /* Natural drainage / evaporation back to dry ground */
@@ -827,7 +885,7 @@ static void SWE_StepVirtualPipe(LiquidSWEInstance *inst, float dt)
                 if (h < 0.0011f) h = 0.0f;
             }
             if (!isATLA && h < 0.35f && freezeF < 0.5f) {
-                h *= expf(-1.2f * (1.0f - freezeF) * dt);
+                h *= shallowDecay;
             }
 
             float vx = (fInL - inst->fL[iz][ix] + inst->fR[iz][ix] - fInR) * 0.5f;
@@ -844,7 +902,7 @@ static void SWE_StepVirtualPipe(LiquidSWEInstance *inst, float dt)
             float obstacleImpact = speed * dB * 2.2f;
             float waveSteepness = fmaxf(0.0f, fabsf(h - avgNeighborH) - 0.06f) * 3.2f;
             float foamTarget = SWE_Clamp(speed * 0.14f + obstacleImpact + waveSteepness + emitterFoamBoost * 0.55f, 0.0f, 1.15f);
-            foam = foam * expf(-2.2f * dt) + foamTarget * (1.0f - expf(-5.0f * dt));
+            foam = foam * foamDecay + foamTarget * foamGain;
             foam = SWE_Clamp(foam, 0.0f, 1.35f);
             if (h <= 0.0012f) foam *= 0.75f;
 
@@ -857,14 +915,12 @@ static void SWE_StepVirtualPipe(LiquidSWEInstance *inst, float dt)
             wet *= sponge;
 
             inst->hNext[iz][ix] = fminf(h, 4.5f);
-            inst->foamNext[iz][ix] = foam;
-            inst->wetNext[iz][ix] = wet;
+            inst->foam[iz][ix] = foam;
+            inst->wet[iz][ix] = wet;
         }
     }
 
     memcpy(inst->h, inst->hNext, sizeof(inst->h));
-    memcpy(inst->foam, inst->foamNext, sizeof(inst->foam));
-    memcpy(inst->wet, inst->wetNext, sizeof(inst->wet));
 }
 
 static void SWE_RebuildMeshCache(LiquidSWEInstance *inst, bool updateFoam)
@@ -879,21 +935,21 @@ static void SWE_RebuildMeshCache(LiquidSWEInstance *inst, bool updateFoam)
             float h = inst->h[iz][ix];
             Vector3 wp = SWE_CellWorldXZ(inst, ix, iz);
 
-            float hL = inst->h[iz][ix > 0 ? ix - 1 : ix];
-            float hR = inst->h[iz][ix < SWE_NX - 1 ? ix + 1 : ix];
-            float hD = inst->h[iz > 0 ? iz - 1 : iz][ix];
-            float hU = inst->h[iz < SWE_NZ - 1 ? iz + 1 : iz][ix];
-            float dhdx = (hR - hL) / (2.0f * inst->dx);
-            float dhdz = (hU - hD) / (2.0f * inst->dz);
+            float breakFactor = 0.0f, curlDrop = 0.0f;
+            if (!isATLA && h > 0.0f) {
+                float hL = inst->h[iz][ix > 0 ? ix - 1 : ix];
+                float hR = inst->h[iz][ix < SWE_NX - 1 ? ix + 1 : ix];
+                float hD = inst->h[iz > 0 ? iz - 1 : iz][ix];
+                float hU = inst->h[iz < SWE_NZ - 1 ? iz + 1 : iz][ix];
+                float dhdx = (hR - hL) / (2.0f * inst->dx);
+                float dhdz = (hU - hD) / (2.0f * inst->dz);
 
-            float u = (inst->fR[iz][ix] - inst->fL[iz][ix]) * 6.0f;
-            float v = (inst->fT[iz][ix] - inst->fB[iz][ix]) * 6.0f;
-            float spd = sqrtf(u * u + v * v);
-            float dirDotSlope = (spd > 0.25f) ? -((u * dhdx + v * dhdz) / spd) : 0.0f;
-            float breakFactor = SWE_Clamp(dirDotSlope * 0.55f, 0.0f, 1.0f) * SWE_Clamp(h / 0.45f, 0.0f, 1.0f);
+                float u = (inst->fR[iz][ix] - inst->fL[iz][ix]) * 6.0f;
+                float v = (inst->fT[iz][ix] - inst->fB[iz][ix]) * 6.0f;
+                float spd = sqrtf(u * u + v * v);
+                float dirDotSlope = (spd > 0.25f) ? -((u * dhdx + v * dhdz) / spd) : 0.0f;
+                breakFactor = SWE_Clamp(dirDotSlope * 0.55f, 0.0f, 1.0f) * SWE_Clamp(h / 0.45f, 0.0f, 1.0f);
 
-            float curlDrop = 0.0f;
-            if (!isATLA) {
                 float curlDist = fminf(curlGain * breakFactor * h * 0.45f, inst->dz * 2.2f);
                 curlDrop = curlDist * 0.25f * breakFactor;
                 if (spd > 0.25f && curlDist > 0.001f) {
@@ -1216,6 +1272,9 @@ void LiquidSWE_Init(void)
 
 void LiquidSWE_Unload(void)
 {
+#ifndef LIQUID_SWE_HEADLESS
+    s_sweShader = (Shader){0}; /* Shader storage belongs to ResourceManager. */
+#endif
     memset(s_sweInstances, 0, sizeof(s_sweInstances));
     memset(s_sweDroplets, 0, sizeof(s_sweDroplets));
 }
@@ -1286,8 +1345,15 @@ int LiquidSWE_Spawn(const LiquidSWEDesc *desc)
     LiquidSWEInstance *inst = &s_sweInstances[slot];
     memset(inst, 0, sizeof(*inst));
     inst->active = true;
-    inst->handle = s_sweNextHandle++;
-    if (s_sweNextHandle <= 0) s_sweNextHandle = 1;
+    bool taken;
+    do {
+        inst->handle = s_sweNextHandle;
+        s_sweNextHandle = (s_sweNextHandle == INT_MAX) ? 1 : s_sweNextHandle + 1;
+        taken = false;
+        for (int i = 0; i < LIQUID_SWE_MAX_INSTANCES; ++i)
+            if (i != slot && s_sweInstances[i].active && s_sweInstances[i].handle == inst->handle)
+                taken = true;
+    } while (taken);
     inst->desc = c;
     inst->dx = c.width / (float)(SWE_NX - 1);
     inst->dz = c.length / (float)(SWE_NZ - 1);
@@ -1393,6 +1459,7 @@ void LiquidSWE_SetOrigin(int handle, Vector3 origin, Vector3 forward)
 {
     LiquidSWEInstance *inst = SWE_FindInstance(handle);
     if (!inst) return;
+    Vector3 oldForward = inst->fwd;
     Vector3 delta = {
         origin.x - inst->desc.source.x,
         origin.y - inst->desc.source.y,
@@ -1414,6 +1481,20 @@ void LiquidSWE_SetOrigin(int handle, Vector3 origin, Vector3 forward)
         inst->fwd = (Vector3){ forward.x / fLen, 0.0f, forward.z / fLen };
         inst->right = (Vector3){ -inst->fwd.z, 0.0f, inst->fwd.x };
     }
+    bool rotated = inst->fwd.x != oldForward.x || inst->fwd.z != oldForward.z;
+    if (!rotated && delta.x == 0.0f && delta.y == 0.0f && delta.z == 0.0f) return;
+    /* The field stays in grid coordinates. Sample the new footprint before
+     * the next physics step, including immediate draws between fixed ticks. */
+    Vector2 target = {inst->desc.target.x, inst->desc.target.z};
+    if (inst->desc.sampleTerrain || delta.y != 0.0f || (rotated && inst->desc.obstacleScale > 0.01f)) {
+        for (int iz = 0; iz < SWE_NZ; ++iz) for (int ix = 0; ix < SWE_NX; ++ix) {
+            Vector3 p = SWE_CellWorldXZ(inst, ix, iz);
+            inst->b[iz][ix] = SWE_SampleGroundY(inst->desc.sampleTerrain, p.x, p.z, origin.y);
+            if (rotated && inst->desc.obstacleScale > 0.01f)
+                inst->bObs[iz][ix] = SWE_ComputeObstacleBathymetry((Vector2){p.x,p.z}, target, inst->desc.obstacleScale);
+        }
+    }
+    SWE_RebuildMeshCache(inst, false);
 }
 
 bool LiquidSWE_IsAnyActive(void)
@@ -1551,6 +1632,9 @@ static void SWE_Step(float dt, bool sprayTick, bool finalTick)
 
     /* Update shared ballistic droplet pool (gravity + air drag + ground wetting on landing) */
     float drag = expf(-1.2f * dt);
+    float cryo[LIQUID_SWE_MAX_INSTANCES];
+    for (int i = 0; i < LIQUID_SWE_MAX_INSTANCES; ++i)
+        cryo[i] = s_sweInstances[i].active ? SWE_ComputeCryoProgress(&s_sweInstances[i]) : 0.0f;
     for (int d = 0; d < SWE_MAX_DROPLETS; ++d) {
         SWEDroplet *dr = &s_sweDroplets[d];
         if (!dr->active) continue;
@@ -1573,9 +1657,10 @@ static void SWE_Step(float dt, bool sprayTick, bool finalTick)
                               ? s_sweInstances[dr->instIdx].origin.y
                               : 0.0f;
         float cryoF = (dr->instIdx >= 0 && dr->instIdx < LIQUID_SWE_MAX_INSTANCES && s_sweInstances[dr->instIdx].active)
-                          ? SWE_ComputeCryoProgress(&s_sweInstances[dr->instIdx])
+                          ? cryo[dr->instIdx]
                           : 0.0f;
         dr->vel.y += 9.81f * 0.78f * cryoF * dt; /* Snow/ice motes float gently as water freezes */
+        if (dr->vel.y >= 0.0f) continue;
         float gy = SWE_SampleGroundY(sampleTerr, dr->pos.x, dr->pos.z, fallbackY);
         if (dr->pos.y <= gy + 0.02f && dr->vel.y < 0.0f) {
             /* Stamp micro-wetness where droplet hits the ground */
@@ -1694,21 +1779,20 @@ static void SWE_DrawManifoldStrip(const LiquidSWEInstance *inst, const LiquidSWE
     float groundBase = SWE_SampleGroundY(inst->desc.sampleTerrain, mf->center.x, mf->center.z, inst->origin.y);
 
     float hLoc = SWE_SampleLocalH(inst, mf->center.x, mf->center.z);
+    /* Shared edges use exactly the same UVs, normal and column depth. */
+    LiquidSWESample rows[2][LIQUID_SWE_MANIFOLD_V_STEPS + 1];
     rlBegin(RL_TRIANGLES);
-    for (int iu = 0; iu < nu; ++iu) {
-        if (rlCheckRenderBatchLimit(nv * 6)) SWE_BindScene();
-        float u0 = SWE_Lerp(uMin, uMax, (float)iu / (float)nu);
-        float u1 = SWE_Lerp(uMin, uMax, (float)(iu + 1) / (float)nu);
+    for (int iu = 0; iu <= nu; ++iu) {
+        float u = SWE_Lerp(uMin, uMax, (float)iu / (float)nu);
+        LiquidSWESample *cur = rows[iu & 1], *prev = rows[(iu & 1) ^ 1];
+        for (int iv = 0; iv <= nv; ++iv) {
+            float v = -1.0f + 2.0f * ((float)iv / (float)nv);
+            cur[iv] = LiquidSWE_EvalManifoldPoint(mf, u, v, hLoc);
+        }
+        if (iu == 0) continue;
+        if (rlCheckRenderBatchLimit(nv * 6) && !s_sweShadowPass) SWE_BindScene();
         for (int iv = 0; iv < nv; ++iv) {
-            float v0 = -1.0f + 2.0f * ((float)iv / (float)nv);
-            float v1 = -1.0f + 2.0f * ((float)(iv + 1) / (float)nv);
-
-            LiquidSWESample s00 = LiquidSWE_EvalManifoldPoint(mf, u0, v0, hLoc);
-            LiquidSWESample s10 = LiquidSWE_EvalManifoldPoint(mf, u1, v0, hLoc);
-            LiquidSWESample s01 = LiquidSWE_EvalManifoldPoint(mf, u0, v1, hLoc);
-            LiquidSWESample s11 = LiquidSWE_EvalManifoldPoint(mf, u1, v1, hLoc);
-
-            const LiquidSWESample *pts[4] = {&s00, &s10, &s01, &s11};
+            const LiquidSWESample *pts[4] = {&prev[iv], &cur[iv], &prev[iv + 1], &cur[iv + 1]};
             const int idx[6] = {0, 1, 2, 1, 3, 2};
             for (int t = 0; t < 6; ++t) {
                 const LiquidSWESample *sp = pts[idx[t]];
@@ -1726,6 +1810,7 @@ static void SWE_DrawManifoldStrip(const LiquidSWEInstance *inst, const LiquidSWE
 
 void LiquidSWE_Draw3D(Camera3D cam)
 {
+    if (!LiquidSWE_IsAnyActive()) return;
     SWE_InitShaderIfNeeded();
     if (s_sweShader.id == 0) return;
 
@@ -1785,8 +1870,10 @@ void LiquidSWE_Draw3D(Camera3D cam)
 
         /* 1. Draw Terrain-Conforming Ground Wetness Pass */
         if (inst->desc.emitWetGround) {
+            SWE_BindScene();
             rlBegin(RL_TRIANGLES);
             for (int iz = 0; iz < SWE_NZ - 1; ++iz) {
+                if (rlCheckRenderBatchLimit((SWE_NX - 1) * 6)) SWE_BindScene();
                 float nz0 = (float)iz / (float)(SWE_NZ - 1);
                 float nz1 = (float)(iz + 1) / (float)(SWE_NZ - 1);
                 float fz0 = SWE_SmoothStep(0.05f, 0.22f, nz0) * SWE_SmoothStep(0.95f, 0.78f, nz0);
@@ -1955,6 +2042,8 @@ void LiquidSWE_Draw3D(Camera3D cam)
 
 void LiquidSWE_DrawShadowPass(void)
 {
+    if (!LiquidSWE_IsAnyActive()) return;
+    s_sweShadowPass = true;
     /* Cast real directional sun shadows ONLY for airborne 3D ATLA Manifolds
      * (never for ground SWE waves, which absorb light via Beer-Lambert). */
     rlDisableBackfaceCulling();
@@ -1982,6 +2071,7 @@ void LiquidSWE_DrawShadowPass(void)
     }
     rlDrawRenderBatchActive();
     rlEnableBackfaceCulling();
+    s_sweShadowPass = false;
 }
 
 #else

@@ -45,7 +45,11 @@ static bool s_lmDrawing = false;
 static unsigned int s_lmBoundSceneTexId = 0;
 static Vector3 s_lmCamPos = {0};
 static Vector3 s_lmCamFwd = {0.0f, 0.0f, 1.0f};
-static float s_lmCamTanHalfFov = 0.65f;
+static Vector3 s_lmCamRight = {1, 0, 0}, s_lmCamUp = {0, 1, 0};
+static float s_lmHalfX = 1.2f, s_lmHalfY = 0.65f;
+static float s_lmPlaneX = 1.6f, s_lmPlaneY = 1.2f;
+static bool s_lmOrtho;
+static Vector4 s_lmMaterial;
 
 /* Scratch arrays for zero-allocation tube generation */
 static LiquidMeshTubeSample s_lmSamples[LM_MAX_TUBE_STEPS + 1];
@@ -104,13 +108,14 @@ static inline bool LmSphereVisible(Vector3 center, float radius)
     float z = Vector3DotProduct(toC, s_lmCamFwd);
     if (z < -radius - 0.5f || z > 135.0f + radius)
         return false;
-    float distSq = Vector3LengthSqr(toC);
-    float coneR = fmaxf(z, 0.0f) * s_lmCamTanHalfFov * 1.95f + radius + 1.2f;
-    return (distSq - z * z) <= coneR * coneR;
+    float scale = s_lmOrtho ? 1.0f : fmaxf(z, 0.0f);
+    return fabsf(Vector3DotProduct(toC, s_lmCamRight)) <= scale * s_lmHalfX + radius * s_lmPlaneX + 1.2f &&
+           fabsf(Vector3DotProduct(toC, s_lmCamUp)) <= scale * s_lmHalfY + radius * s_lmPlaneY + 1.2f;
 }
 
 static inline float LmDistLod(Vector3 center, float radius)
 {
+    if (s_lmOrtho) return LmLodScale();
     float dist = Vector3Distance(center, s_lmCamPos) - radius;
     float dScale = (dist <= 12.0f) ? 1.0f : (dist >= 55.0f ? 0.42f : (1.0f - 0.58f * ((dist - 12.0f) / 43.0f)));
     return LmLodScale() * dScale;
@@ -122,7 +127,7 @@ static void LiquidMesh_EnsureResources(void)
     {
         s_lmShader = ResourceManager_LoadShader("core/liquid/shaders/liquid_mesh.vs",
                                                 "core/liquid/shaders/liquid_mesh.fs");
-        if (s_lmShader.id != 0)
+        if (s_lmShader.id != 0 && s_lmShader.id != rlGetShaderIdDefault() && s_lmShader.locs)
         {
             s_lmShader.locs[SHADER_LOC_MATRIX_MODEL] = GetShaderLocation(s_lmShader, "matModel");
             s_lmShader.locs[SHADER_LOC_MATRIX_NORMAL] = GetShaderLocation(s_lmShader, "matNormal");
@@ -309,7 +314,13 @@ bool LiquidMesh_Begin(Camera3D cam, float time, Color deepColor, Color shallowCo
     Vector3 camUp = LmSafeNorm(Vector3CrossProduct(camRight, camFwd), (Vector3){0.0f, 1.0f, 0.0f});
     s_lmCamPos = cam.position;
     s_lmCamFwd = camFwd;
-    s_lmCamTanHalfFov = tanf(cam.fovy * DEG2RAD * 0.5f);
+    s_lmCamRight = camRight;
+    s_lmCamUp = camUp;
+    s_lmOrtho = cam.projection == CAMERA_ORTHOGRAPHIC;
+    s_lmHalfY = s_lmOrtho ? cam.fovy * 0.5f : tanf(cam.fovy * DEG2RAD * 0.5f);
+    s_lmHalfX = s_lmHalfY * ((w > 0 && h > 0) ? (float)w / (float)h : 1.0f);
+    s_lmPlaneX = s_lmOrtho ? 1.0f : sqrtf(1.0f + s_lmHalfX * s_lmHalfX);
+    s_lmPlaneY = s_lmOrtho ? 1.0f : sqrtf(1.0f + s_lmHalfY * s_lmHalfY);
     const Vector4 defaultMatParams = {0.92f, 0.055f, 1.333f, 0.0f};
 
     s_lmRenderScope = VFXRender_BeginDraw(VFX_RENDER_PASS_BODY, VFX_SURFACE_ALPHA, true);
@@ -351,6 +362,7 @@ bool LiquidMesh_Begin(Camera3D cam, float time, Color deepColor, Color shallowCo
         SetShaderValue(s_lmShader, s_lmLocMatParams, &defaultMatParams, SHADER_UNIFORM_VEC4);
 
     LiquidMesh_RebindSamplers();
+    s_lmMaterial = defaultMatParams;
     s_lmDrawing = true;
     return true;
 }
@@ -359,12 +371,15 @@ void LiquidMesh_SetMaterialParams(float transmission, float roughness, float ior
 {
     if (!s_lmDrawing || s_lmLocMatParams < 0)
         return;
-    rlDrawRenderBatchActive();
     Vector4 p = {
         LmClamp01(transmission),
         fmaxf(0.03f, fminf(0.95f, roughness)),
         fmaxf(1.05f, fminf(2.8f, ior)),
         fmaxf(0.0f, fminf(4.0f, emission))};
+    if (p.x == s_lmMaterial.x && p.y == s_lmMaterial.y &&
+        p.z == s_lmMaterial.z && p.w == s_lmMaterial.w) return;
+    rlDrawRenderBatchActive();
+    s_lmMaterial = p;
     SetShaderValue(s_lmShader, s_lmLocMatParams, &p, SHADER_UNIFORM_VEC4);
     LiquidMesh_RebindSamplers();
 }
@@ -420,6 +435,12 @@ void LiquidMesh_DrawTube(int steps, int rings, LiquidMeshTubeEvalFn evalFn, void
     const unsigned char fadeB = LmByte(fade);
     const unsigned char covB = 255;
 
+    float angles[LM_MAX_TUBE_RINGS], cosA[LM_MAX_TUBE_RINGS], sinA[LM_MAX_TUBE_RINGS];
+    for (int j = 0; j < rings; ++j) {
+        angles[j] = (float)j * LM_TAU / (float)rings;
+        cosA[j] = cosf(angles[j]);
+        sinA[j] = sinf(angles[j]);
+    }
     bool hasB = false;
     Vector3 B = {0};
     float arcLen = 0.0f;
@@ -475,12 +496,10 @@ void LiquidMesh_DrawTube(int steps, int rings, LiquidMeshTubeEvalFn evalFn, void
         s_lmRingU[curSlot] = arcLen;
         s_lmRingFoam[curSlot] = cur->foam;
 
-        for (int j = 0; j <= rings; j++)
+        for (int j = 0; j < rings; j++)
         {
-            float a = (float)j * LM_TAU / (float)rings;
-            float ca = cosf(a);
-            float sa = sinf(a);
-            float off = rough * (0.48f * sinf(3.0f * a + arcLen * 10.0f - time * 7.0f) +
+            float a = angles[j], ca = cosA[j], sa = sinA[j];
+            float off = rough == 0.0f ? 0.0f : rough * (0.48f * sinf(3.0f * a + arcLen * 10.0f - time * 7.0f) +
                                  0.27f * cosf(5.0f * a - arcLen * 13.0f + time * 11.0f) +
                                  0.25f * sinf(2.0f * a + arcLen * 23.0f + time * 6.0f));
             float slope = (ca * ca * dw + sa * sa * dh) * invD * wh;
@@ -498,6 +517,9 @@ void LiquidMesh_DrawTube(int steps, int rings, LiquidMeshTubeEvalFn evalFn, void
             s_lmRingPos[curSlot][j] = P;
             s_lmRingNrm[curSlot][j] = LmSafeNorm(N, Y);
         }
+        /* Exact seam closure, including large time offsets. */
+        s_lmRingPos[curSlot][rings] = s_lmRingPos[curSlot][0];
+        s_lmRingNrm[curSlot][rings] = s_lmRingNrm[curSlot][0];
 
         if (i > 0)
         {
@@ -1018,15 +1040,14 @@ static void LmBuildSheetBasis(Vector3 forward, Vector3 surfaceNormal, float roll
     *outN = n;
 }
 
-LiquidMeshSheetSample LiquidMesh_EvalSheetPoint(const LiquidMeshSheetDesc *desc,
-                                                float u, float v, float now)
+/* For a fixed u, launch direction, timing and finger profile are shared by
+ * every row. Both drawing and detached droplets use the same evaluator. */
+typedef struct {
+    float px, pz, dirX, dirZ, movX, movZ, t0, delay, weight, l, w, grav;
+} LmSheetColumn;
+
+static LmSheetColumn LmPrepareColumn(const LiquidMeshSheetDesc *desc, float u)
 {
-    LiquidMeshSheetSample out = {0};
-    if (!desc)
-        return out;
-
-    LmEnsureSheetProfiles();
-
     const int row = (desc->profileRow & (LM_SHEET_PROFILE_ROWS - 1));
     const int col = ((int)roundf(u * (float)LM_SHEET_PROFILE_COLS)) & (LM_SHEET_PROFILE_COLS - 1);
     const int q = (row * LM_SHEET_PROFILE_COLS + col) * 4;
@@ -1034,8 +1055,6 @@ LiquidMeshSheetSample LiquidMesh_EvalSheetPoint(const LiquidMeshSheetDesc *desc,
     const float w = (float)s_lmSheetProfiles[q + 1] * (1.0f / 255.0f);
     const float h = (float)s_lmSheetProfiles[q + 2] * (1.0f / 255.0f);
 
-    Vector3 axisF, axisR, axisN;
-    LmBuildSheetBasis(desc->forward, desc->surfaceNormal, desc->rollRad, &axisF, &axisR, &axisN);
 
     const bool slash = (desc->mode == LIQUID_SHEET_SLASH_LEFT || desc->mode == LIQUID_SHEET_SLASH_RIGHT);
     const bool jet   = (desc->mode == LIQUID_SHEET_REBOUND_JET);
@@ -1080,13 +1099,23 @@ LiquidMeshSheetSample LiquidMesh_EvalSheetPoint(const LiquidMeshSheetDesc *desc,
     }
 
     float delay = (jet ? 0.165f : (wake ? 0.068f : 0.108f)) * (0.65f + 0.65f * h);
+    return (LmSheetColumn){px + dirX * s0, pz + dirZ * s0, dirX, dirZ, movX, movZ,
+                           t0, delay, weight, l, w, grav};
+}
+
+static inline LiquidMeshSheetSample LmSampleColumn(const LiquidMeshSheetDesc *desc,
+                                                   const LmSheetColumn *c, float v, float now,
+                                                   Vector3 axisF, Vector3 axisR, Vector3 axisN)
+{
+    LiquidMeshSheetSample out = {0};
+    float px = c->px, pz = c->pz, dirX = c->dirX, dirZ = c->dirZ;
+    float movX = c->movX, movZ = c->movZ, t0 = c->t0, delay = c->delay;
+    float weight = c->weight, l = c->l, w = c->w, grav = c->grav;
     float born = t0 + delay * (1.0f - v);
     float yv = desc->upSpeed * (0.602f + 0.39f * l) * weight * (0.074f + 0.926f * sqrtf(fmaxf(v, 0.0f)) * (0.89f + 0.11f * v));
     float vn = desc->spreadSpeed * (0.755f + 0.39f * w) * (0.33f + 0.67f * weight) * (0.064f + 0.936f * v * (0.324f + 0.676f * v));
     float vxL = dirX * vn + movX;
     float vzL = dirZ * vn + movZ;
-    px += dirX * s0;
-    pz += dirZ * s0;
 
     float age = now - born;
     float t = (age > 0.0f) ? age : 0.0f;
@@ -1106,6 +1135,21 @@ LiquidMeshSheetSample LiquidMesh_EvalSheetPoint(const LiquidMeshSheetDesc *desc,
     out.weight = weight;
     out.live = (age >= 0.0f && age <= flight);
     return out;
+}
+
+LiquidMeshSheetSample LiquidMesh_EvalSheetPoint(const LiquidMeshSheetDesc *desc,
+                                                float u, float v, float now)
+{
+    LiquidMeshSheetSample out = {0};
+    if (!desc || !isfinite(u) || !isfinite(v) || !isfinite(now))
+        return out;
+
+    LmEnsureSheetProfiles();
+
+    Vector3 axisF, axisR, axisN;
+    LmBuildSheetBasis(desc->forward, desc->surfaceNormal, desc->rollRad, &axisF, &axisR, &axisN);
+    LmSheetColumn col = LmPrepareColumn(desc, LmClamp01(u));
+    return LmSampleColumn(desc, &col, v, now, axisF, axisR, axisN);
 }
 
 void LiquidMesh_DrawLagrangianSheet(const LiquidMeshSheetDesc *desc, float now,
@@ -1140,6 +1184,9 @@ void LiquidMesh_DrawLagrangianSheet(const LiquidMeshSheetDesc *desc, float now,
     const unsigned char kindB    = LmByte((float)LIQUID_MESH_KIND_LAGRANGIAN_SHEET / 15.0f);
     const unsigned char fadeB    = LmByte(fade);
 
+    Vector3 axisF, axisR, axisN;
+    LmBuildSheetBasis(desc->forward, desc->surfaceNormal, desc->rollRad, &axisF, &axisR, &axisN);
+
     Vector3 prevPts[LM_SHEET_MAX_ROWS + 1];
     Vector3 prevMeta[LM_SHEET_MAX_ROWS + 1]; /* x=ageRatio, y=stock, z=fingerL */
     unsigned char prevW[LM_SHEET_MAX_ROWS + 1];
@@ -1154,11 +1201,12 @@ void LiquidMesh_DrawLagrangianSheet(const LiquidMeshSheetDesc *desc, float now,
     for (int i = 0; i <= cols; i++)
     {
         float u = (float)i * invCols;
+        LmSheetColumn col = LmPrepareColumn(desc, u);
         bool colHasLive = false;
         for (int j = 0; j <= rows; j++)
         {
             float v = (float)j * invRows;
-            LiquidMeshSheetSample s = LiquidMesh_EvalSheetPoint(desc, u, v, now);
+            LiquidMeshSheetSample s = LmSampleColumn(desc, &col, v, now, axisF, axisR, axisN);
             float age = now - s.born;
             float ageRatio = (age > 0.0f) ? (age / ageNormDenom) : 0.0f;
             float stock = baseStock * s.weight * (0.59f + 0.66f * s.fingerL);

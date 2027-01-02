@@ -22,6 +22,23 @@ shared float accumulator;
 shared int stepCount;
 shared int transportField;
 shared vec3 start;
+shared float pathM[60];
+
+// Cache arc once per simulated chain in the spare previous.w lane. This
+// also handles folded paths, a clamped path tail, and immediate spawn draws.
+void buildArc(int node, int count, float headM) {
+    if (node < count)
+        pathM[node] = node > 0 ? length(positions[node] - positions[node-1]) : headM;
+    barrier();
+    if (node == 0) {
+        float arc = 0.0;
+        for (int i = 1; i < count; i++) {
+            arc += pathM[i];
+            pathM[i] = arc; // local offsets keep sub-mm precision even on long paths
+        }
+    }
+    barrier();
+}
 
 void projectPairFast(int a, int b, float rest, float alpha, float invMass, float invDenomFree, float invDenomPinned, bool pinned, inout float lambda) {
     vec3 delta = positions[b] - positions[a];
@@ -70,9 +87,15 @@ void main() {
             } else {
                 p = mPathTransportSample(transportField, distance, r.anchor.xyz);
             }
+            positions[node] = p;
             nodes[base + node].positionRest.xyz = p;
             nodes[base + node].previous = vec4(old, 0.0);
             nodes[base + node].velocity = vec4((p - old) / u_dt, 0.0);
+        }
+        barrier();
+        if (transportField >= 0) {
+            buildArc(node, count, r.compliance.w - trunc(r.compliance.w / 8192.0) * 8192.0);
+            if (node < count) nodes[base + node].previous.w = pathM[node];
         }
         return;
     }
@@ -99,7 +122,7 @@ void main() {
             vec3 jump = r.anchor.xyz - positions[0];
             for (int i = 0; i < count; i++) {
                 positions[i] += jump;
-                previous[i] += jump;
+                previous[i] = positions[i];
             }
             velocities[0] = r.anchorVelocity.xyz;
         }
@@ -118,7 +141,11 @@ void main() {
         return;
     }
 
+    // All lanes must finish reading body zero before its owner updates it.
     float invMass = motionBodies[base].body0.x;
+    if (!(invMass > 0.0)) invMass = 1.0;
+    memoryBarrierBuffer();
+    barrier();
     float alphaDist = max(r.compliance.x, 0.0) * invFixedDtSq;
     float invDenomFreeDist = 1.0 / max(2.0 * invMass + alphaDist, 1e-12);
     float invDenomPinnedDist = 1.0 / max(invMass + alphaDist, 1e-12);
@@ -129,7 +156,7 @@ void main() {
     int iterations = clamp(int(r.meta.y), 1, 32);
 
     for (int k = 0; k < stepCount; k++) {
-        float offset = -float(stepCount - k) * fixedDt, time = u_time + offset;
+        float offset = -min(u_dt, float(stepCount - k) * fixedDt), time = u_time + offset;
         if (node < count) {
             previous[node] = positions[node];
             lambdas[node] = 0.0;
@@ -166,25 +193,30 @@ void main() {
         barrier();
 
         if (node < count) {
-            float terrainH = 0.0;
-            if (sampleTerrainHeight(positions[node].xz, terrainH)) {
-                float minY = terrainH + 0.02;
-                if (positions[node].y < minY) {
-                    positions[node].y = minY;
-                }
-            }
             if (node == 0 && pinned) {
                 velocities[0] = r.anchorVelocity.xyz;
             } else {
-                velocities[node] = (positions[node] - previous[node]) * invFixedDt;
+                vec3 velocity = (positions[node] - previous[node]) * invFixedDt;
+                float terrainH = 0.0;
+                if (sampleTerrainHeight(positions[node].xz, terrainH) &&
+                    positions[node].y < terrainH + 0.02) {
+                    positions[node].y = terrainH + 0.02;
+                    if (velocity.y < 0.0) velocity.y *= -0.2;
+                    velocity.xz *= 0.8;
+                }
+                velocities[node] = velocity;
             }
         }
         barrier();
     }
 
+    float headM = nodes[base].previous.w;
+    float travelled = distance(start, positions[0]);
+    if (!didTeleportJump && travelled < 10.0) headM += travelled;
+    buildArc(node, count, mod(headM, 8192.0));
     if (node < count) {
         nodes[base + node].positionRest.xyz = positions[node];
         nodes[base + node].velocity = vec4(velocities[node], node == 0 ? max(0.0, accumulator - float(stepCount) * fixedDt) : 0.0);
-        nodes[base + node].previous = vec4(previous[node], 0.0);
+        nodes[base + node].previous = vec4(previous[node], pathM[node]);
     }
 }

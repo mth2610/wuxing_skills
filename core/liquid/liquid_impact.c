@@ -53,10 +53,10 @@ typedef struct {
 } LiquidForceBody;
 
 static LiquidHeroDroplet s_hero[LIQUID_IMPACT_MAX_HERO_DROPLETS];
-static int s_nextHero = 0;
+static unsigned int s_nextHero = 0;
 static int s_secondaryMarksThisFrame = 0;
 static LiquidWetMark s_wetMarks[LIQUID_WET_MARK_MAX];
-static int s_nextWetMark = 0;
+static unsigned int s_nextWetMark = 0;
 static LiquidForceBody s_forceBodies[LIQUID_IMPACT_MAX_BODIES];
 static ParticleConfig s_forceBodySpawn[LIQUID_FORCE_BODY_MAX_PARTICLES];
 static ParticleConfig s_bgSpawnBatch[LIQUID_BG_BATCH_MAX];
@@ -181,7 +181,7 @@ static bool LiquidImpact_SpawnForceBody(const LiquidImpactEvent *event,
     }
 
     const ParticleGPUCaps *caps = ParticleSystem_GetGPUCaps();
-    int count = (caps->computeShader && !cpuOnly)
+    int count = (caps && caps->computeShader && !cpuOnly)
                 ? (GfxQuality_Get() >= GFX_HIGH ? 768 : 512)
                 : (GfxQuality_Get() <= GFX_LOW ? 192 : 320);
     unsigned int bodySeed = s_impactSeed++;
@@ -208,8 +208,8 @@ static bool LiquidImpact_SpawnForceBody(const LiquidImpactEvent *event,
 static int LiquidImpact_BackgroundCount(float force01)
 {
     const ParticleGPUCaps *caps = ParticleSystem_GetGPUCaps();
-    int base = caps->computeShader ? 12 : 4;
-    int extra = caps->computeShader ? 20 : 8;
+    int base = caps && caps->computeShader ? 12 : 4;
+    int extra = caps && caps->computeShader ? 20 : 8;
     if (GfxQuality_Get() <= GFX_LOW) { base = 3; extra = 5; }
     int total = base + (int)(extra * force01);
     return total > LIQUID_BG_BATCH_MAX ? LIQUID_BG_BATCH_MAX : total;
@@ -262,8 +262,12 @@ static bool LiquidImpact_DefaultGroundHit(Vector3 from, Vector3 to, float radius
 static bool LiquidImpact_QueryCollision(Vector3 from, Vector3 to, float radius,
                                        LiquidImpactCollision *outHit)
 {
-    if (s_collisionQuery)
-        return s_collisionQuery(from, to, radius, outHit, s_collisionUserData);
+    if (s_collisionQuery) {
+        *outHit = (LiquidImpactCollision){0};
+        return s_collisionQuery(from, to, radius, outHit, s_collisionUserData) &&
+               isfinite(Vector3LengthSqr(outHit->position)) &&
+               isfinite(Vector3LengthSqr(outHit->normal));
+    }
     return LiquidImpact_DefaultGroundHit(from, to, radius, outHit);
 }
 
@@ -301,7 +305,11 @@ void LiquidImpact_SetCollisionQuery(LiquidImpactCollisionQueryFn query, void *us
 
 void LiquidImpact_SpawnWater(const LiquidImpactEvent *event)
 {
-    if (!event) return;
+    if (!event || !isfinite(event->hitPoint.x) || !isfinite(event->hitPoint.y) ||
+        !isfinite(event->hitPoint.z) || !isfinite(event->force01) || !isfinite(event->scale) ||
+        !isfinite(Vector3LengthSqr(event->hitNormal)) ||
+        !isfinite(Vector3LengthSqr(event->impulseDirection)) ||
+        !isfinite(Vector3LengthSqr(event->initialVelocity))) return;
     LiquidImpact_InitGravity();
     Vector3 normal = event->hitNormal;
     if (Vector3LengthSqr(normal) < 0.0001f) normal = (Vector3){0.0f, 1.0f, 0.0f};
@@ -418,6 +426,7 @@ void LiquidImpact_SpawnWater(const LiquidImpactEvent *event)
 
 void LiquidImpact_Update(float dt)
 {
+    if (!(dt > 0.0f) || !isfinite(dt)) return;
     LiquidImpact_InitGravity();
     if (LiquidPBDGPU_IsActive()) LiquidPBDGPU_Update(dt, 0.0f);
     LiquidFlow_Update(dt);
@@ -446,6 +455,7 @@ void LiquidImpact_Update(float dt)
     }
 
     s_secondaryMarksThisFrame = 0;
+    const float drag = expf(-1.4f * dt);
     for (int i = 0; i < LIQUID_IMPACT_MAX_HERO_DROPLETS; ++i) {
         LiquidHeroDroplet *d = &s_hero[i];
         if (!d->active) continue;
@@ -453,7 +463,7 @@ void LiquidImpact_Update(float dt)
         if (d->life <= 0.0f) { d->active = false; continue; }
         Vector3 from = d->position;
         d->velocity.y -= 9.81f * dt;
-        d->velocity = Vector3Scale(d->velocity, expf(-1.4f * dt));
+        d->velocity = Vector3Scale(d->velocity, drag);
         Vector3 to = Vector3Add(from, Vector3Scale(d->velocity, dt));
         LiquidImpactCollision hit;
         if (!LiquidImpact_QueryCollision(from, to, d->radius, &hit)) {

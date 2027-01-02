@@ -27,8 +27,9 @@ void main() {
      * reconstruction would draw a clipped circle, not an ellipsoid. */
     vec3 surfaceView = v_centerView + vec3(v_offsetView, sphereZ * v_depthRadius);
     vec4 clip = u_projection * vec4(surfaceView, 1.0);
-    float depth = clip.z / clip.w * 0.5 + 0.5;
+    if (clip.w <= 0.0 || clip.z > clip.w) discard;
+    float depth = max(0.0, clip.z / clip.w * 0.5 + 0.5);
     gl_FragDepth = depth;
-    float coverage = smoothstep(1.0, 0.75, r2);
+    float coverage = 1.0 - smoothstep(0.75, 1.0, r2);
     finalColor = vec4(depth, coverage, v_materialId, 1.0);
 }

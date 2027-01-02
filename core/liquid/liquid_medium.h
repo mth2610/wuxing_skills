@@ -181,6 +181,7 @@ static inline float LiquidMedium_Ohnesorge(const LiquidMediumDesc *m, float leng
 static inline float LiquidMedium_Morton(const LiquidMediumDesc *m)
 {
     if (!m || m->surfaceTensionNm <= 0.0f) return 0.0f;
+    if (!(m->densityKgM3 > 0.0f)) return 0.0f;
     float sigma3 = m->surfaceTensionNm * m->surfaceTensionNm * m->surfaceTensionNm;
     if (sigma3 <= 0.0f) return 0.0f;
     float mu2 = m->dynamicViscosityPaS * m->dynamicViscosityPaS;
@@ -208,7 +209,7 @@ static inline float LiquidMedium_Bond(const LiquidMediumDesc *m, float lengthM)
 /* Time for capillarity to restore a distorted droplet: sqrt(rho*r^3/sigma). */
 static inline float LiquidMedium_CapillaryTimeS(const LiquidMediumDesc *m, float radiusM)
 {
-    if (!m || m->surfaceTensionNm <= 0.0f || radiusM <= 0.0f) return 0.0f;
+    if (!m || !(m->densityKgM3 > 0.0f) || m->surfaceTensionNm <= 0.0f || radiusM <= 0.0f) return 0.0f;
     return sqrtf(m->densityKgM3 * radiusM * radiusM * radiusM / m->surfaceTensionNm);
 }
 
@@ -234,7 +235,7 @@ static inline float LiquidMedium_BreakupSpeedMps(const LiquidMediumDesc *m, floa
  * detached spray, so rain does not accelerate past physics. */
 static inline float LiquidMedium_TerminalSpeedMps(const LiquidMediumDesc *m, float diameterM)
 {
-    if (!m || diameterM <= 0.0f || m->dragCoefficient <= 0.0f) return 0.0f;
+    if (!m || !(m->densityKgM3 > 0.0f) || diameterM <= 0.0f || m->dragCoefficient <= 0.0f) return 0.0f;
     return sqrtf(4.0f * m->densityKgM3 * LIQUID_GRAVITY_MPS2 * diameterM /
                  (3.0f * m->dragCoefficient * LIQUID_AIR_DENSITY_KG_M3));
 }

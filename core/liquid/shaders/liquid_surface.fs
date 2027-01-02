@@ -73,6 +73,7 @@ float DecodeOpticalThickness(float measuredThicknessMetres) {
 }
 
 bool SampleSceneDistance(vec2 uv, out float outDistance) {
+    outDistance = 1e20; // GLSL out arguments are undefined on entry.
     float d = textureLod(u_sceneDepthTex, uv, 0.0).r;
     if (u_hasSceneDepth == 2) {
         if (!(d > 0.0) || d >= 990.0) return false;
@@ -91,9 +92,9 @@ int ClassifyRefractSample(vec2 uv, float baseSceneDistance, float fluidDistance)
     bool baseHasGeometry = baseSceneDistance < 1e19;
     float sampleDistance = 1e20;
     bool sampleHasGeometry = SampleSceneDistance(uv, sampleDistance);
+    if (sampleHasGeometry && sampleDistance <= fluidDistance + 0.002) return 0;
     if (baseHasGeometry != sampleHasGeometry) return 1;
     if (!sampleHasGeometry) return 2;
-    if (sampleDistance <= fluidDistance + 0.002) return 0;
     float layerTolerance = max(0.060, baseSceneDistance * 0.018);
     return (abs(sampleDistance - baseSceneDistance) <= layerTolerance) ? 2 : 1;
 }
@@ -123,8 +124,8 @@ vec4 TraceSSR(vec3 rayOrigin, vec3 rayDir) {
                 }
 
                 vec3 hitColor = textureLod(u_sceneTex, sampleUV, 0.0).rgb;
-                float edgeFade = smoothstep(0.0, 0.08, sampleUV.x) * smoothstep(1.0, 0.92, sampleUV.x) *
-                                 smoothstep(0.0, 0.08, sampleUV.y) * smoothstep(1.0, 0.92, sampleUV.y);
+                float edgeFade = smoothstep(0.0, 0.08, sampleUV.x) * (1.0 - smoothstep(0.92, 1.0, sampleUV.x)) *
+                                 smoothstep(0.0, 0.08, sampleUV.y) * (1.0 - smoothstep(0.92, 1.0, sampleUV.y));
                 float distFade = 1.0 - float(i) * 0.10;
                 return vec4(hitColor, edgeFade * distFade * 0.85);
             }
@@ -206,7 +207,7 @@ void main() {
 
     vec3 posCenter = ReconstructViewPosition(texelCenterUV, fluidDepth);
     vec3 positionView = ReconstructViewPosition(fragTexCoord, fluidDepth);
-    vec3 V = normalize(-positionView);
+    vec3 V = abs(u_projection[2][3]) > 0.5 ? normalize(-positionView) : vec3(0.0, 0.0, 1.0);
     float fluidDistance = -positionView.z;
 
     float sceneDistanceAtSurface = 1e20;
@@ -226,29 +227,32 @@ void main() {
 
     // A neighbouring sheet can be well inside a splat radius yet several
     // pixels behind the front. Bound slope by the projected footprint too.
-    vec3 stepX = ReconstructViewPosition(uvR, fluidDepth) - posCenter;
-    vec3 stepY = ReconstructViewPosition(uvU, fluidDepth) - posCenter;
+    // For the symmetric frustum and orthographic cameras used by capture,
+    // neighbouring pixels at the same depth differ only along one axis.
+    float pixelW = abs(-u_projection[2][3] * fluidDistance + u_projection[3][3]);
+    vec3 stepX = vec3(2.0 * u_texel.x * u_inverseProjection[0][0] * pixelW, 0.0, 0.0);
+    vec3 stepY = vec3(0.0, 2.0 * u_texel.y * u_inverseProjection[1][1] * pixelW, 0.0);
     float pixelSize = max(max(length(stepX), length(stepY)), 1e-6);
     float maxJump = min(max(1.8 * kernelRadius, 0.025), pixelSize * 4.0);
     float centerDistTexel = -posCenter.z;
 
-    vec3 posL = hasL ? ReconstructViewPosition(uvL, depthLeft)  : posCenter;
-    vec3 posR = hasR ? ReconstructViewPosition(uvR, depthRight) : posCenter;
-    vec3 posD = hasD ? ReconstructViewPosition(uvD, depthDown)  : posCenter;
-    vec3 posU = hasU ? ReconstructViewPosition(uvU, depthUp)    : posCenter;
+    float zLeft = hasL ? -ViewDistance(depthLeft) : posCenter.z;
+    float zRight = hasR ? -ViewDistance(depthRight) : posCenter.z;
+    float zDown = hasD ? -ViewDistance(depthDown) : posCenter.z;
+    float zUp = hasU ? -ViewDistance(depthUp) : posCenter.z;
 
-    bool validL = hasL && abs(-posL.z - centerDistTexel) <= maxJump;
-    bool validR = hasR && abs(-posR.z - centerDistTexel) <= maxJump;
-    bool validD = hasD && abs(-posD.z - centerDistTexel) <= maxJump;
-    bool validU = hasU && abs(-posU.z - centerDistTexel) <= maxJump;
+    bool validL = hasL && abs(-zLeft - centerDistTexel) <= maxJump;
+    bool validR = hasR && abs(-zRight - centerDistTexel) <= maxJump;
+    bool validD = hasD && abs(-zDown - centerDistTexel) <= maxJump;
+    bool validU = hasU && abs(-zUp - centerDistTexel) <= maxJump;
 
     // Interpolate the slopes with a quadratic B-spline across all nine
     // samples. Opposite sides of a texel boundary use the same derivative.
     // Extrapolate the real one-sided slope where a neighbour is missing.
-    float l = validL ? posL.z - posCenter.z : (validR ? posCenter.z - posR.z : 0.0);
-    float r = validR ? posR.z - posCenter.z : -l;
-    float d = validD ? posD.z - posCenter.z : (validU ? posCenter.z - posU.z : 0.0);
-    float u = validU ? posU.z - posCenter.z : -d;
+    float l = validL ? zLeft - posCenter.z : (validR ? posCenter.z - zRight : 0.0);
+    float r = validR ? zRight - posCenter.z : -l;
+    float d = validD ? zDown - posCenter.z : (validU ? posCenter.z - zUp : 0.0);
+    float u = validU ? zUp - posCenter.z : -d;
     vec4 corners = vec4(l + d, r + d, l + u, r + u);
     if (validL && validR && validD && validU && !dilatedFringe) {
         vec4 raw = vec4(textureLod(texture0, uvL - vec2(0.0, u_texel.y), 0.0).r,
@@ -443,7 +447,7 @@ void main() {
             vec3 zenith     = u_skyAmbient * 1.5;
             vec3 horizonSky = u_skyAmbient * 4.0 + materialSoft * 0.08;
             vec3 skyColor   = mix(horizonSky, zenith, smoothstep(0.02, 0.85, up));
-            vec3 floorColor = u_groundAmbient * mix(1.15, 0.55, smoothstep(0.0, -0.75, up))
+            vec3 floorColor = u_groundAmbient * mix(1.15, 0.55, (1.0 - smoothstep(-0.75, 0.0, up)))
                             + u_skyAmbient * 0.22;
             reflection = mix(floorColor, skyColor, skyReflection);
 
@@ -548,10 +552,10 @@ void main() {
         /* Mirror invalid/disjoint neighbours using the exact post-jump valid flags
          * so silhouettes never create fake curvature foam rings. */
         float zC = centerDistTexel;
-        float zL = validL ? -posL.z : (validR ? (2.0 * zC - (-posR.z)) : zC);
-        float zR = validR ? -posR.z : (validL ? (2.0 * zC - (-posL.z)) : zC);
-        float zD = validD ? -posD.z : (validU ? (2.0 * zC - (-posU.z)) : zC);
-        float zU = validU ? -posU.z : (validD ? (2.0 * zC - (-posD.z)) : zC);
+        float zL = validL ? -zLeft : (validR ? (2.0 * zC - (-zRight)) : zC);
+        float zR = validR ? -zRight : (validL ? (2.0 * zC - (-zLeft)) : zC);
+        float zD = validD ? -zDown : (validU ? (2.0 * zC - (-zUp)) : zC);
+        float zU = validU ? -zUp : (validD ? (2.0 * zC - (-zDown)) : zC);
         float surfaceLaplacian = abs(zL + zR + zD + zU - 4.0 * zC);
 
         float curvature = smoothstep(0.0012, 0.010, surfaceLaplacian);

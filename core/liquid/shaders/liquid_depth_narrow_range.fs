@@ -129,9 +129,12 @@ float FillInteriorPinhole(vec2 uv, out int filledSlot) {
 
 void main() {
     /* Fast early-out on empty 8x8 tiles when occupancy mask is enabled. */
-    if (u_useOccupancy != 0 && textureLod(u_occupancyTex, fragTexCoord, 0.0).r < 0.5) {
-        finalColor = vec4(1.0, 0.0, 0.0, 1.0);
-        return;
+    if (u_useOccupancy != 0) {
+        ivec2 tile = ivec2(fragTexCoord * vec2(textureSize(texture0, 0))) / 8;
+        if (texelFetch(u_occupancyTex, tile, 0).r < 0.5) {
+            finalColor = vec4(1.0, 0.0, 0.0, 1.0);
+            return;
+        }
     }
 
     vec4 centerRaw = textureLod(texture0, fragTexCoord, 0.0);
@@ -165,14 +168,16 @@ void main() {
     float clipW = max(abs(-u_projection[2][3] * centerDistance + u_projection[3][3]), 0.05);
     float kernelPixels = kernelRadius * projScale / clipW;
     float reach = clamp(1.65 * kernelPixels, 2.5, float(clamp(u_filterRadius, 3, LIQUID_FILTER2D_MAX_RADIUS)));
-    int radius = int(ceil(reach));
+    int radius = int(floor(reach));
     float invReachSq = 1.0 / (reach * reach);
     float invRange = 1.0 / max(2.8 * kernelRadius, 0.001);
     // Accumulate differences to retain small gradients at gameplay distance.
     float deltaSum = 0.0;
     float weightSum = 1.0;
     for (int y = -radius; y <= radius; ++y) {
-        for (int x = -radius; x <= radius; ++x) {
+        // Enclose the disk, keeping the original radial weight and tap order.
+        int span = int(sqrt(max(0.0, reach * reach - float(y*y))) + 0.0001);
+        for (int x = -span; x <= span; ++x) {
             float r2 = float(x * x + y * y);
             float radial = 1.0 - r2 * invReachSq;
             if (radial <= 0.0 || r2 == 0.0) continue;

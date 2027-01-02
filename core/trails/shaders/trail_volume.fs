@@ -80,12 +80,15 @@ void main()
     float d = clamp(abs(dot(N, V)), 0.0, 1.0);
 
     // Physical optical depth through tube chord with soft outer silhouette rolloff.
-    float body = calcOpticalDepthBody(d, u_volMask.y);
-    float rimTerm = calcOpticalDepthRim(d, u_volMask.y);
-    float thickBase = combineOpticalDepth(body, rimTerm, u_volMask.x, u_volRim);
-    float depth = (u_volOutput > 0.5)
-                      ? pow(d, 1.2)
-                      : max(thickBase, pow(d, 0.85) * 0.75 + rimTerm * 0.35);
+    float depth;
+    if (u_volOutput > 0.5) {
+        depth = pow(d, 1.2);
+    } else {
+        float body = calcOpticalDepthBody(d, u_volMask.y);
+        float rimTerm = calcOpticalDepthRim(d, u_volMask.y);
+        float thickBase = combineOpticalDepth(body, rimTerm, u_volMask.x, u_volRim);
+        depth = max(thickBase, pow(d, 0.85) * 0.75 + rimTerm * 0.35);
+    }
     float rim = smoothstep(0.0, max(u_volMask.z, 0.001), d);
     float edge = depth * rim;
 
@@ -198,7 +201,10 @@ void main()
     // Gentle velvety 3D lighting (smooth outward normal — zero rocky bump, zero concave bowl).
     vec3 litColour = colour;
     float fresnelSpec = max(u_volEnvParams.z, 0.0);
-    if (litStrength > 0.01) {
+    // Pure emission below uses the unlit colour. Avoid dynamic lights and
+    // specular highlights whose results that branch cannot consume.
+    bool needsLighting = u_volOutput <= 0.5 || rimHalo > 0.01;
+    if (needsLighting && litStrength > 0.01) {
         vec3 Nlit = N;
         vec3 L = u_volSunDirView;
         float lLen2 = dot(L, L);
@@ -220,7 +226,7 @@ void main()
     }
 
     // Grazing Fresnel liquid sheen & foam rim (Water Torrent)
-    if (fresnelSpec > 0.01) {
+    if (needsLighting && fresnelSpec > 0.01) {
         vec3 H = normalize(normalize(vec3(0.35, 0.75, 0.55)) + V);
         float spec = pow(clamp(abs(dot(N, H)), 0.0, 1.0), 12.0) * (0.45 + 0.55 * s1.r);
         float foamRim = pow(1.0 - d, 2.2) * smoothstep(0.14, 0.78, pattern);
@@ -253,7 +259,7 @@ void main()
             emission = VFX_TonemapSafeHDR(rimHue * ((edgeGlow * rimHalo + wispSpark) * (0.95 + u_volBloom * 0.35) * alpha));
         } else {
             // Smooth fluid plasma/flame spine + corona (preserves HEAD continuity & glow)
-            float spineGlow = pow(d, 1.2) * smoothstep(0.02, 0.85, fade);
+            float spineGlow = depth * smoothstep(0.02, 0.85, fade);
             float coreFilament = pow(d, 4.5) * smoothstep(0.05, 0.90, fade);
             float plasmaTex = 0.45 + 0.55 * s1.r;
             float energyIntensity = spineGlow * plasmaTex * shimmer;

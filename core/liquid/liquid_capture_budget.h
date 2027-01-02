@@ -17,14 +17,24 @@ static inline float LiquidCaptureBudget_OpticalScale(int demand,int admitted)
 static inline int LiquidCaptureBudget_Allocate(const int *demand, int count,
                                                int capacity, int *admitted)
 {
-    int total=0;
-    for(int i=0;i<count;i++) admitted[i]=0;
-    while(total<capacity) {
-        int progress=0;
-        for(int i=0;i<count && total<capacity;i++) {
-            if(admitted[i]<demand[i]) { admitted[i]++; total++; progress=1; }
+    int total = 0, active = 0;
+    for (int i = 0; i < count; ++i) {
+        admitted[i] = 0;
+        if (demand[i] > 0) ++active;
+    }
+    /* Jump over complete round-robin rounds. A partial final round still
+     * visits streams in submission order, including when capacity < count. */
+    while (active && total < capacity) {
+        int share = (capacity - total) / active;
+        if (!share) share = 1;
+        for (int i = 0; i < count && total < capacity; ++i) {
+            if (demand[i] <= admitted[i]) continue;
+            int left = demand[i] - admitted[i];
+            int take = left < share ? left : share;
+            admitted[i] += take;
+            total += take;
+            if (take == left) --active;
         }
-        if(!progress) break;
     }
     return total;
 }

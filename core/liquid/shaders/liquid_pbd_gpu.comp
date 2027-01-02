@@ -18,7 +18,7 @@ uniform int u_phase, u_particleCount, u_gridCellCount, u_solverIteration;
  * rebuild. Stamping the head instead makes a stale cell self-evident, so the
  * clear happens once at spawn rather than per rebuild. */
 uniform int u_gridStamp;
-#define PBD_HEAD_STRIDE 4096      /* > LIQUID_PBD_GPU_MAX_PARTICLES, leaves room for +1 */
+#define PBD_HEAD_STRIDE 8192      /* > LIQUID_PBD_GPU_MAX_PARTICLES, leaves room for +1 */
 
 int encodeHead(uint particleId) { return u_gridStamp * PBD_HEAD_STRIDE + int(particleId) + 1; }
 /* A head written under an older stamp is an empty cell, not a particle. */
@@ -183,7 +183,12 @@ void main() {
         }
         p.velocity_life.w-=u_dt;
         collideReceiver(p, id);
-        int cell=cellIndex(p.position_radius.xyz); next[id]=decodeHead(atomicExchange(heads[cell],encodeHead(id))); dest[id]=p; return;
+        if (u_solverIteration >= 0) {
+            int cell=cellIndex(p.position_radius.xyz);
+            next[id]=decodeHead(atomicExchange(heads[cell],encodeHead(id)));
+        }
+        dest[id]=p;
+        return;
     }
     // Jacobi density/separation pass; grid was built from the previous state.
     if(particleIsResting(p)) {
@@ -195,15 +200,20 @@ void main() {
     vec3 velocityDelta=vec3(0.0);
     float velocityWeight=0.0;
     bool solveCohesion=u_solverIteration==0;
+    float cohesionFade = 1.0-smoothstep(0.62, 1.25, particleAge(p));
     int cell=cellIndex(p.position_radius.xyz);
     ivec3 base=ivec3(cell%32,(cell/32)%32,cell/(32*32));
     for(int z=-1;z<=1;z++) for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {
         ivec3 c=base+ivec3(x,y,z); if(any(lessThan(c,ivec3(0)))||any(greaterThan(c,ivec3(31)))) continue;
         int n=decodeHead(heads[(c.z*32+c.y)*32+c.x]);
         while(n>=0) { if(n!=int(id)) {
-            vec3 d=p.position_radius.xyz-source[n].position_radius.xyz;
-            float l=length(d);
-            float rest=(p.position_radius.w+source[n].position_radius.w)*0.88;
+            vec4 other=source[n].position_radius;
+            vec3 d=p.position_radius.xyz-other.xyz;
+            float d2=dot(d,d);
+            float rest=(p.position_radius.w+other.w)*0.88;
+            float reach=solveCohesion ? rest*2.30 : rest;
+            if (d2 >= reach*reach || d2 <= 1e-8) { n=next[n]; continue; }
+            float l=sqrt(d2);
             if(l>0.0001 && l<rest) {
                 correction+=normalize(d)*(rest-l)*0.42;
             } else if(solveCohesion && l>=rest && l<rest*2.30) {
@@ -217,8 +227,7 @@ void main() {
                                     source[n].phase_seed_impact_pad.x);
                 float cohesion=pairPhase<0.5?0.22:
                                (pairPhase<1.5?0.15:0.045);
-                float ageFade=1.0-smoothstep(0.62, 1.25, particleAge(p));
-                correction-=normalize(d)*(l-rest)*cohesion*falloff*ageFade;
+                correction-=normalize(d)*(l-rest)*cohesion*falloff*cohesionFade;
             }
             if(solveCohesion && l>0.0001 && l<rest*2.30) {
                 /* XSPH-style velocity blending supplies viscosity/coherent

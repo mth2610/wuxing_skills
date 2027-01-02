@@ -2,6 +2,8 @@
 #include "core/shaders/common/vs_header.glsl"
 #include "core/deform/shaders/mesh_deform.glsl"
 
+#include "core/trails/shaders/trail_width.glsl"
+
 in vec4 vertexColor;
 
 uniform float u_deformMode;
@@ -16,20 +18,17 @@ uniform float u_curlScale;   // noise frequency for curl3 / noise modes
 uniform vec3  u_stripNormal; // strip plane normal (viewDir / world-up / fixedNormal)
 
 // ── WebGL Deform Extensions ─────────────────────────────────────────────────
-uniform vec2  u_roll;         // x = rollRate (rad/m), y = rollSpeed (rad/s)
 uniform vec3  u_drift;        // directional drift acceleration (seg*seg)
 uniform vec4  u_jitter;       // x = amp, y = freq, z = quantized time step freq, w = head clamp
-uniform vec4  u_widthProfile; // x = taperPow, y = headLen, z = growAge, w = bulgeMid
-uniform vec2  u_shard;        // x = shardFreq, y = shardDepth
 uniform vec4  u_wave;         // x = amp, y = freq, z = speed, w = agePow
 uniform vec4  u_noise;        // x = amp, y = freq, z = speed, w = agePow
 uniform vec4  u_helix;        // x = radius, y = freq, z = speed, w = phase
 uniform vec4  u_lane;         // x = offset, y = scale, z = freq, w = speed
-uniform vec2  u_cap;          // x = headRound, y = tailEase
 uniform float u_seed;
 uniform vec2  u_pathArc;      // x = laid odometer (m), y = visible trail length (m)
 
 out float vPathMetres;
+out float vPathDistance;
 out vec4 vColor;
 out vec2 vSegUV;             // x = across 0..1, y = segment 0 (head) .. 1 (tail)
 
@@ -68,13 +67,14 @@ void main()
     vec3 side = (sideLen > 0.5) ? (vertexNormal / sideLen) : vec3(1.0, 0.0, 0.0);
     float halfWidth = max(sideLen - 1.0, 0.0);
     float seg = clamp(vertexTexCoord.y, 0.0, 1.0);
-    float vDist = seg * max(u_pathArc.y, 1.0);
+    float vDist = seg * max(u_pathArc.y, 0.0);
+    vPathDistance = vDist;
     float vArc = u_pathArc.x - vDist;
     vPathMetres = vArc;
     float headWeld = smoothstep(0.0, 0.16, seg);
 
     float headFade = max(u_waveEnv.x, 0.001);
-    float tailStart = clamp(u_waveEnv.y, u_waveEnv.x, 0.999);
+    float tailStart = clamp(u_waveEnv.y, clamp(u_waveEnv.x, 0.0, 0.999), 0.999);
     float env = smoothstep(0.0, headFade, seg) *
                 (1.0 - smoothstep(tailStart, 1.0, seg));
 
@@ -92,12 +92,7 @@ void main()
     vec3 B = (rawBLenSq > 1e-4) ? (rawB * inversesqrt(rawBLenSq)) : u_stripNormal;
 
     // ── ROLL: modulate ribbon width along stationary arc without out-of-plane twist spikes
-    vec3 sd = side;
-    if (u_roll.x != 0.0 || u_roll.y != 0.0)
-    {
-        float th = vArc * u_roll.x + t * u_roll.y;
-        sd = side * (0.72 + 0.28 * cos(th));
-    }
+    vec3 sd = side * trailRoll(vArc, t);
 
     // ── WAVE: sin dọc theo path (world-anchored), biên độ tăng theo tuổi ────
     if (u_wave.x > 0.0)
@@ -162,19 +157,7 @@ void main()
     }
 
     // ── WIDTH PROFILING & SHARD SERRATIONS ──────────────────────────────────
-    float hw = 1.0;
-    if (u_widthProfile.x > 0.001 || u_widthProfile.y > 0.001 || u_widthProfile.z > 0.001 || u_widthProfile.w > 0.001 || u_cap.x > 0.0 || u_cap.y > 0.0)
-    {
-        float taper = pow(clamp(1.0 - seg, 0.0, 1.0), max(u_widthProfile.x, 0.01)) * mix(1.0, smoothstep(0.0, 0.4, 1.0 - seg), u_cap.y);
-        float headLen = max(u_widthProfile.y, 0.0001);
-        float ht = clamp(vDist / headLen, 0.0, 1.0);
-        float head = (u_widthProfile.y > 0.0) ? mix(sin(ht * 1.5707963), sqrt(max(1.0 - (1.0 - ht) * (1.0 - ht), 0.0)), u_cap.x) : 1.0;
-        float bulge = 1.0 + u_widthProfile.w * sin(3.14159265 * seg);
-        float grow = 1.0 + u_widthProfile.z * seg;
-        float shard = (u_shard.y > 0.0) ? mix(1.0, 0.2 + 0.8 * fract(-vArc * u_shard.x), u_shard.y) : 1.0;
-        hw = taper * head * bulge * grow * shard;
-    }
-
+    float hw = trailWidthProfile(seg, vDist, vArc);
     vec3 pos = c + sd * (halfWidth * hw * uAcross);
 
     if (u_deformMode >= 3.5)

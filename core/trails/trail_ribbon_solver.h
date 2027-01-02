@@ -57,7 +57,7 @@ static inline bool TrailRibbon_Initialize(TrailRibbonState *s, int count,
     Vector3 head, Vector3 tailDirection, float length, Vector3 velocity, TrailRibbonMode mode) {
     if (!s || count < 2 || count > TRAIL_RIBBON_MAX_NODES || !isfinite(length) || length <= 0.0f ||
         !Field_FiniteVector(head) || !Field_FiniteVector(tailDirection) ||
-        !Field_FiniteVector(velocity) || MotionVec_Length(tailDirection) < 1e-6f ||
+        !Field_FiniteVector(velocity) || !isfinite(MotionVec_Length(tailDirection)) || MotionVec_Length(tailDirection) < 1e-6f ||
         (mode != TRAIL_RIBBON_FREE && mode != TRAIL_RIBBON_HEAD_ANCHORED))
         return false;
     memset(s, 0, sizeof(*s));
@@ -65,6 +65,10 @@ static inline bool TrailRibbon_Initialize(TrailRibbonState *s, int count,
     s->mode = mode;
     float segLen = length / (float)(count - 1);
     Vector3 step = MotionVec_Scale(MotionVec_Normalize(tailDirection), segLen);
+    if (!(segLen > 0.0f) || !Field_FiniteVector(MotionVec_Add(head, MotionVec_Scale(step, (float)(count-1))))) {
+        s->count = 0;
+        return false;
+    }
     for (int i = 0; i < count; i++) {
         s->position[i] = MotionVec_Add(head, MotionVec_Scale(step, (float)i));
         s->previous[i] = s->position[i];
@@ -76,7 +80,7 @@ static inline bool TrailRibbon_Initialize(TrailRibbonState *s, int count,
 
 static inline void TrailRibbon_Release(TrailRibbonState *s, const TrailRibbonAnchor *anchor) {
     if (!s || s->mode != TRAIL_RIBBON_HEAD_ANCHORED) return;
-    if (anchor && anchor->valid) s->velocity[0] = anchor->velocity;
+    if (anchor && anchor->valid && Field_FiniteVector(anchor->velocity)) s->velocity[0] = anchor->velocity;
     s->mode = TRAIL_RIBBON_FREE;
 }
 
@@ -120,6 +124,7 @@ static inline void TrailRibbon_ProjectPair(TrailRibbonState *s, int a, int b, fl
  * intrinsic connected geometry; it never invents an orbit or field. */
 static inline void TrailRibbon_Step(TrailRibbonState *s, const TrailRibbonMaterial *m,
     const TrailRibbonAnchor *anchor, TrailRibbonSampleFn sampleFn, void *user, float timeOffset) {
+    if (!s || !m || s->count < 2 || s->count > TRAIL_RIBBON_MAX_NODES) return;
     const float dt = TRAIL_RIBBON_FIXED_DT;
     bool pinned = (s->mode == TRAIL_RIBBON_HEAD_ANCHORED && anchor && anchor->valid);
     if (s->mode == TRAIL_RIBBON_HEAD_ANCHORED && !pinned) TrailRibbon_Release(s, NULL);
@@ -158,10 +163,13 @@ static inline void TrailRibbon_Step(TrailRibbonState *s, const TrailRibbonMateri
             }
         }
         /* Alternate sweeps reduce directional bias without moving the pin. */
-        for (int k = 1; k < s->count; k++) {
-            int i = (pass & 1) ? (s->count - k) : k;
+        int dir = (pass & 1) ? -1 : 1;
+        int begin = dir > 0 ? 1 : s->count - 1;
+        int end = dir > 0 ? s->count : 0;
+        for (int i = begin; i != end; i += dir) {
             TrailRibbon_ProjectPairFast(s, i - 1, i, s->restLength[i],
-                alphaStretch, invMass, invDenomFreeStretch, invDenomPinnedStretch, pinned, &lambda[i]);
+                alphaStretch, invMass, invDenomFreeStretch, invDenomPinnedStretch,
+                pinned, &lambda[i]);
         }
     }
     for (int i = 0; i < s->count; i++) {
@@ -172,9 +180,15 @@ static inline void TrailRibbon_Step(TrailRibbonState *s, const TrailRibbonMateri
 
 /* At most eight fixed steps per call. Excess hitch debt is discarded rather
  * than silently integrating a large unstable dt. Caller still ages lifetime. */
-static inline int TrailRibbon_Advance(TrailRibbonState *s, const TrailRibbonMaterial *m,
-    float dt, const TrailRibbonAnchor *anchor, TrailRibbonSampleFn sampleFn, void *user) {
-    if (!s || !m || !isfinite(dt) || dt <= 0.0f || s->count < 2) return 0;
+typedef void (*TrailRibbonContactFn)(TrailRibbonState *state);
+static inline int TrailRibbon_AdvanceContacts(TrailRibbonState *s, const TrailRibbonMaterial *m,
+    float dt, const TrailRibbonAnchor *anchor, TrailRibbonSampleFn sampleFn, void *user,
+    TrailRibbonContactFn contacts) {
+    if (!s || !m || !isfinite(dt) || dt <= 0.0f || s->count < 2 ||
+        s->count > TRAIL_RIBBON_MAX_NODES || !isfinite(s->accumulator) ||
+        s->accumulator < 0.0f || s->accumulator > TRAIL_RIBBON_FIXED_DT) return 0;
+    if (anchor && (!anchor->valid || !Field_FiniteVector(anchor->position) ||
+                   !Field_FiniteVector(anchor->velocity))) anchor = NULL;
     if (s->mode == TRAIL_RIBBON_HEAD_ANCHORED && (!anchor || !anchor->valid))
         TrailRibbon_Release(s, NULL);
     if (anchor && anchor->valid && anchor->discontinuity && s->mode == TRAIL_RIBBON_HEAD_ANCHORED) {
@@ -199,8 +213,14 @@ static inline int TrailRibbon_Advance(TrailRibbonState *s, const TrailRibbonMate
         }
         float stepOffset = -fminf(dt, (float)(steps - k) * TRAIL_RIBBON_FIXED_DT);
         TrailRibbon_Step(s, m, anchor ? &sub : NULL, sampleFn, user, stepOffset);
+        if (contacts) contacts(s);
     }
     s->accumulator = fmaxf(0.0f, s->accumulator - (float)steps * TRAIL_RIBBON_FIXED_DT);
     return steps;
+}
+
+static inline int TrailRibbon_Advance(TrailRibbonState *s, const TrailRibbonMaterial *m,
+    float dt, const TrailRibbonAnchor *anchor, TrailRibbonSampleFn sampleFn, void *user) {
+    return TrailRibbon_AdvanceContacts(s, m, dt, anchor, sampleFn, user, NULL);
 }
 #endif

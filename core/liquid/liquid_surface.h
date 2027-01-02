@@ -50,11 +50,10 @@ LiquidDesc LiquidSurface_ProfileDesc(LiquidMotionProfile profile);
  * stream registered AFTER this call, until the next bind. Returns the slot.
  *
  * Slots are content-addressed: binding the same liquid twice reuses one slot, so
- * a caller that re-binds every frame does not consume the table. When all slots
- * hold liquids that were used more recently than this one, the least recently
- * used is evicted — with six slots and a handful of liquids on screen this
- * cannot bite (LIQUID BENCH puts five on screen), and the failure mode if it ever
- * does is a body changing colour, never a crash. */
+ * a caller that re-binds every frame does not consume the table. Reuse the
+ * least recently used idle slot first. An active PBD body keeps its slot.
+ * More than six distinct simultaneous liquids can recolour the least recently
+ * used non-PBD body. */
 int LiquidSurface_BindMaterial(const LiquidDesc *desc);
 
 /* The slot the next registration would land in. GPU-PBD records it at spawn so

@@ -54,8 +54,10 @@ static void TrailVolume_UpdateWake(int id, TrailEntity *entity, float dt)
             entity->hasPrevAttach = false;
         }
 
-        while (entity->historyCount > 0)
-        {
+    }
+    // A detached source stops emitting, but its existing knots still expire.
+    if (wake->memory > 0.0f) {
+        while (entity->historyCount > 0) {
             int tail = (entity->historyHead + 1 - entity->historyCount + TRAIL_HISTORY_COUNT) % TRAIL_HISTORY_COUNT;
             if (wake->time - wake->birth[tail] <= wake->memory) break;
             entity->historyCount--;
@@ -69,7 +71,7 @@ static void TrailVolume_UpdateWake(int id, TrailEntity *entity, float dt)
         float age = (float)(wake->time - wake->birth[index]);
         // Ease from zero drift velocity at birth towards the 3D drift velocity.
         // A released head drifts with the rest of its wake.
-        float travel = source && ageIndex == 0 ? 0.0f : age * (age / (age + 0.35f));
+        float travel = source && entity->hasPrevAttach && ageIndex == 0 ? 0.0f : age * (age / (age + 0.35f));
         entity->history[index].x = entity->nodeHome[index].x + driftVel.x * travel;
         entity->history[index].y = entity->nodeHome[index].y + driftVel.y * travel;
         entity->history[index].z = entity->nodeHome[index].z + driftVel.z * travel;

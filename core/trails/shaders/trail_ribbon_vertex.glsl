@@ -11,9 +11,12 @@ uniform vec4 u_color;
 out vec2 fragTexCoord;
 out vec4 fragColor;
 #if TRAIL_RIBBON_STYLED
+#include "core/trails/shaders/trail_width.glsl"
+uniform float u_time;
 out vec4 vColor;
 out vec2 vSegUV;
 out float vPathMetres;
+out float vPathDistance;
 out vec3 fragPosition;
 out vec3 fragNormal;
 uniform int u_ribbonMode;
@@ -27,48 +30,39 @@ void main() {
     int node = clamp(segment + (vertexPosition.y > 0.0 ? 1 : 0), 0, count - 1);
     int base = u_slot * 60;
 
-    // Single sliding-window pass over the SSBO: computes both parallel-transported
-    // side orientation and cumulative arc-length in 1x reads instead of 5x reads.
+    float headM = nodes[base].previous.w;
+    float arc = node > 0 ? nodes[base + node].previous.w : 0.0;
+    float nodeM = headM - arc;
+    float total = nodes[base + count - 1].previous.w;
+
+    // Preserve camera-dependent sign continuity across hairpins. Stop at the
+    // requested knot. A sign test needs no normalization of intermediate sides.
     vec3 prevPos = nodes[base].positionRest.xyz;
-    vec3 currPos = prevPos;
     vec3 nodePos = prevPos;
-    vec3 side = u_right;
-    float arc = 0.0, total = 0.0;
-
+    vec3 side = dot(u_right, u_right) > 1e-12 ? u_right : vec3(1.0, 0.0, 0.0);
     #if TRAIL_RIBBON_STYLED
-    bool cameraFacing = (u_ribbonMode == 0);
-    vec3 fixedPlaneNormal = (u_ribbonMode == 1) ? vec3(0.0, 1.0, 0.0) : u_fixedNormal;
+    vec3 plane = (u_ribbonMode == 1) ? vec3(0.0, 1.0, 0.0) : u_fixedNormal;
     #endif
-
-    for (int i = 0; i < count; i++) {
-        vec3 nextPos = nodes[base + min(i + 1, count - 1)].positionRest.xyz;
-        if (i >= 1) {
-            float segLen = length(currPos - prevPos);
-            total += segLen;
-            if (i <= node) arc += segLen;
+    for (int i = 0; i <= node; ++i) {
+        vec3 nextPos = nodes[base + min(i+1, count-1)].positionRest.xyz;
+        vec3 tangent = nextPos - prevPos;
+        vec3 normal = u_camera - nodePos;
+        #if TRAIL_RIBBON_STYLED
+        if (u_ribbonMode != 0 && dot(plane, plane) > 1e-12) normal = plane;
+        #endif
+        vec3 candidate = cross(tangent, normal);
+        if (dot(candidate, candidate) > 1e-12)
+            side = dot(candidate, side) < 0.0 ? -candidate : candidate;
+        if (i < node) {
+            prevPos = nodePos;
+            nodePos = nextPos;
         }
-        if (i <= node) {
-            vec3 tangent = nextPos - prevPos;
-            #if TRAIL_RIBBON_STYLED
-            vec3 next = cameraFacing ? cross(tangent, u_camera - currPos)
-                                     : cross(tangent, fixedPlaneNormal);
-            #else
-            vec3 next = cross(tangent, u_camera - currPos);
-            #endif
-            float lenSq = dot(next, next);
-            if (lenSq > 1e-12) {
-                next *= inversesqrt(lenSq);
-                if (dot(next, side) < 0.0) next = -next;
-                side = next;
-            }
-            if (i == node) nodePos = currPos;
-        }
-        prevPos = currPos;
-        currPos = nextPos;
     }
+    side *= inversesqrt(max(1e-12, dot(side, side)));
 
     #if TRAIL_RIBBON_STYLED
-    float widthScale = u_nodeWidth[node];
+    float seg = float(node) / float(count - 1);
+    float widthScale = u_nodeWidth[node] * trailRoll(nodeM, u_time) * trailWidthProfile(seg, arc, nodeM);
     #else
     float widthScale = 1.0;
     #endif
@@ -78,8 +72,9 @@ void main() {
     fragTexCoord = vec2(vertexPosition.x * 0.5 + 0.5, total > 1e-6 ? arc / total : 0.0);
     fragColor = u_color;
     #if TRAIL_RIBBON_STYLED
-    vSegUV = vec2(fragTexCoord.x, float(node) / float(count - 1));
-    vPathMetres = total - arc;
+    vSegUV = vec2(fragTexCoord.x, seg);
+    vPathMetres = nodeM;
+    vPathDistance = arc;
     vColor = u_nodeColor[node];
     fragPosition = p;
     fragNormal = side;

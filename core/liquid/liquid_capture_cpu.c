@@ -12,8 +12,6 @@ typedef struct LiquidCaptureCPUVertices
 {
     Vector3 position[LIQUID_CAPTURE_CPU_VERTEX_CAPACITY];
     Vector2 ndc[LIQUID_CAPTURE_CPU_VERTEX_CAPACITY];
-    Vector3 center[LIQUID_CAPTURE_CPU_VERTEX_CAPACITY];
-    unsigned char material[LIQUID_CAPTURE_CPU_VERTEX_CAPACITY][4];
     Vector4 radii[LIQUID_CAPTURE_CPU_VERTEX_CAPACITY];
 } LiquidCaptureCPUVertices;
 
@@ -72,9 +70,6 @@ bool LiquidCaptureCPU_Init(void)
     rlEnableVertexBuffer(s_vbo);
     LiquidCaptureCPU_Attribute(0, 3, offsetof(LiquidCaptureCPUVertices, position));
     LiquidCaptureCPU_Attribute(1, 2, offsetof(LiquidCaptureCPUVertices, ndc));
-    LiquidCaptureCPU_Attribute(2, 3, offsetof(LiquidCaptureCPUVertices, center));
-    rlSetVertexAttribute(3, 4, RL_UNSIGNED_BYTE, true, 0, (int)offsetof(LiquidCaptureCPUVertices, material));
-    rlEnableVertexAttribute(3);
     LiquidCaptureCPU_Attribute(4, 4, offsetof(LiquidCaptureCPUVertices, radii));
     rlDisableVertexBuffer();
     rlDisableVertexArray();
@@ -96,26 +91,51 @@ void LiquidCaptureCPU_Unload(void)
     s_preparedCount = s_vertexCount = 0;
 }
 
-static inline bool LiquidCaptureCPU_UnprojectCornerZ0(Vector4 rx, Vector4 ry, Vector3 *outView)
+/* Tangents of a projected world-axis ellipsoid. For t = coord/w + delta,
+ * the tangent condition is (delta*w)^2 = |axis - t*wAxis|^2. Solve in
+ * delta to retain precision for small particles far from the screen centre. */
+static inline void LiquidCaptureCPU_Tangents(float coord, Vector3 axis, Vector3 wAxis,
+                                            float invW, float invDen, float *lo, float *hi)
 {
-    float w = rx.w + ry.w;
-    if (!isfinite(w) || fabsf(w) <= 1e-20f)
-        return false;
-    float invW = 1.0f / w;
-    float vx = (rx.x + ry.x) * invW;
-    float vy = (rx.y + ry.y) * invW;
-    float vz = (rx.z + ry.z) * invW;
-    if (!isfinite(vx) || !isfinite(vy) || !isfinite(vz))
-        return false;
-    *outView = (Vector3){vx, vy, vz};
-    return true;
+    float t = coord * invW;
+    Vector3 r = Vector3Subtract(axis, Vector3Scale(wAxis, t));
+    float shift = -Vector3DotProduct(r, wAxis) * invDen;
+    float halfWidth = sqrtf(shift * shift + Vector3LengthSqr(r) * invDen);
+    *lo = (t + shift) - halfWidth;
+    *hi = (t + shift) + halfWidth;
+}
+
+static bool LiquidCaptureCPU_SplatBounds(Vector3 p, Vector3 r, Matrix vp, Vector4 *out)
+{
+    Vector4 c = LiquidCaptureCPU_Transform4(vp, (Vector4){p.x,p.y,p.z,1.0f});
+    if (!isfinite(c.x) || !isfinite(c.y) || !isfinite(c.z) || !isfinite(c.w)) return false;
+    Vector3 w = {vp.m3*r.x, vp.m7*r.y, vp.m11*r.z};
+    Vector3 z = {vp.m2*r.x, vp.m6*r.y, vp.m10*r.z};
+    /* Test near and far planes without dividing by a possibly negative w. */
+    float nearGap = c.z + c.w, farGap = c.w - c.z;
+    if ((nearGap < 0.0f && nearGap*nearGap > Vector3LengthSqr(Vector3Add(w,z))) ||
+        (farGap < 0.0f && farGap*farGap > Vector3LengthSqr(Vector3Subtract(w,z)))) return false;
+    float den = c.w*c.w - Vector3LengthSqr(w);
+    if (c.w <= 1e-5f || den <= 1e-5f*c.w*c.w || !isfinite(den))
+        return LiquidCaptureCPU_ProjectBoundsVP(p,r,vp,out);
+    float invW = 1.0f/c.w, invDen = 1.0f/den;
+    Vector3 x = {vp.m0*r.x, vp.m4*r.y, vp.m8*r.z};
+    Vector3 y = {vp.m1*r.x, vp.m5*r.y, vp.m9*r.z};
+    Vector4 b;
+    LiquidCaptureCPU_Tangents(c.x,x,w,invW,invDen,&b.x,&b.z);
+    LiquidCaptureCPU_Tangents(c.y,y,w,invW,invDen,&b.y,&b.w);
+    const float pad = 8e-6f;
+    if (b.z < -1.0f-pad || b.x > 1.0f+pad || b.w < -1.0f-pad || b.y > 1.0f+pad) return false;
+    *out = (Vector4){fmaxf(-1.0f,b.x-pad),fmaxf(-1.0f,b.y-pad),
+                     fminf(1.0f,b.z+pad),fminf(1.0f,b.w+pad)};
+    return out->x < out->z && out->y < out->w;
 }
 
 int LiquidCaptureCPU_Prepare(const LiquidCaptureCPUInstance *instances, int count,
                              Matrix view, Matrix projection)
 {
     /* Quad corners: 0=(minX,minY), 1=(maxX,minY), 2=(maxX,maxY), 3=(minX,maxY).
-     * Unproject the 4 unique corners once per instance and index {0,1,2, 0,2,3}. */
+     * NDC goes directly to clip space. Pack the slot in the unused radius lane. */
     static const int triCorner[6] = {0, 1, 2, 0, 2, 3};
     s_preparedCount = s_vertexCount = 0;
     if (!s_ready || !instances || count <= 0)
@@ -128,45 +148,16 @@ int LiquidCaptureCPU_Prepare(const LiquidCaptureCPUInstance *instances, int coun
     s_viewToWorld = MatrixInvert(view);
     s_orthographic = fabsf(projection.m15 - 1.0f) < 1e-6f;
 
-    /* Precompute viewProj = projection * view and z=0 inverse-projection columns once per frame. */
     Matrix viewProj = LiquidCaptureCPU_MulMat4(projection, view);
-    Vector4 invCol0 = {s_inverseProjection.m0, s_inverseProjection.m1,
-                       s_inverseProjection.m2, s_inverseProjection.m3};
-    Vector4 invCol1 = {s_inverseProjection.m4, s_inverseProjection.m5,
-                       s_inverseProjection.m6, s_inverseProjection.m7};
-    Vector4 invCol3 = {s_inverseProjection.m12, s_inverseProjection.m13,
-                       s_inverseProjection.m14, s_inverseProjection.m15};
-
     for (int i = 0; i < count; ++i)
     {
         const LiquidCaptureCPUInstance *instance = &instances[i];
-        if (!LiquidCaptureCPU_ValidRadii(instance->radii) ||
-            instance->radii.x <= 1e-5f || instance->radii.y <= 1e-5f || instance->radii.z <= 1e-5f)
+        if (!(instance->radii.x > 1e-5f && instance->radii.y > 1e-5f && instance->radii.z > 1e-5f) ||
+            !isfinite(instance->radii.x) || !isfinite(instance->radii.y) || !isfinite(instance->radii.z))
             continue;
 
         Vector4 bounds;
-        if (!LiquidCaptureCPU_ProjectBoundsVP(instance->position, instance->radii,
-                                              viewProj, &bounds))
-            continue;
-
-        Vector4 rx0 = {bounds.x * invCol0.x + invCol3.x,
-                       bounds.x * invCol0.y + invCol3.y,
-                       bounds.x * invCol0.z + invCol3.z,
-                       bounds.x * invCol0.w + invCol3.w};
-        Vector4 rx1 = {bounds.z * invCol0.x + invCol3.x,
-                       bounds.z * invCol0.y + invCol3.y,
-                       bounds.z * invCol0.z + invCol3.z,
-                       bounds.z * invCol0.w + invCol3.w};
-        Vector4 ry0 = {bounds.y * invCol1.x, bounds.y * invCol1.y,
-                       bounds.y * invCol1.z, bounds.y * invCol1.w};
-        Vector4 ry1 = {bounds.w * invCol1.x, bounds.w * invCol1.y,
-                       bounds.w * invCol1.z, bounds.w * invCol1.w};
-
-        Vector3 cornerView[4];
-        if (!LiquidCaptureCPU_UnprojectCornerZ0(rx0, ry0, &cornerView[0]) ||
-            !LiquidCaptureCPU_UnprojectCornerZ0(rx1, ry0, &cornerView[1]) ||
-            !LiquidCaptureCPU_UnprojectCornerZ0(rx1, ry1, &cornerView[2]) ||
-            !LiquidCaptureCPU_UnprojectCornerZ0(rx0, ry1, &cornerView[3]))
+        if (!LiquidCaptureCPU_SplatBounds(instance->position, instance->radii, viewProj, &bounds))
             continue;
 
         Vector2 cornerNDC[4] = {
@@ -186,20 +177,15 @@ int LiquidCaptureCPU_Prepare(const LiquidCaptureCPUInstance *instances, int coun
             matClamped = 0;
         if (matClamped > 255)
             matClamped = 255;
-        unsigned char matId = (unsigned char)matClamped;
+        radii4.w = (float)matClamped;
 
         int base = s_vertexCount;
         for (int vertex = 0; vertex < 6; ++vertex)
         {
             int c = triCorner[vertex];
             int v = base + vertex;
-            s_vertices.position[v] = cornerView[c];
+            s_vertices.position[v] = centerView;
             s_vertices.ndc[v] = cornerNDC[c];
-            s_vertices.center[v] = centerView;
-            s_vertices.material[v][0] = matId;
-            s_vertices.material[v][1] = 0;
-            s_vertices.material[v][2] = 0;
-            s_vertices.material[v][3] = 255;
             s_vertices.radii[v] = radii4;
         }
         s_vertexCount = base + 6;
@@ -217,10 +203,6 @@ int LiquidCaptureCPU_Prepare(const LiquidCaptureCPUInstance *instances, int coun
                                  (int)offsetof(LiquidCaptureCPUVertices, position));
             rlUpdateVertexBuffer(s_vbo, s_vertices.ndc, n * (int)sizeof(Vector2),
                                  (int)offsetof(LiquidCaptureCPUVertices, ndc));
-            rlUpdateVertexBuffer(s_vbo, s_vertices.center, n * (int)sizeof(Vector3),
-                                 (int)offsetof(LiquidCaptureCPUVertices, center));
-            rlUpdateVertexBuffer(s_vbo, s_vertices.material, n * 4,
-                                 (int)offsetof(LiquidCaptureCPUVertices, material));
             rlUpdateVertexBuffer(s_vbo, s_vertices.radii, n * (int)sizeof(Vector4),
                                  (int)offsetof(LiquidCaptureCPUVertices, radii));
         }

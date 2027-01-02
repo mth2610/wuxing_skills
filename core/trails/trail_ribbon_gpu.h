@@ -9,7 +9,7 @@ struct TrailEntity;
  * One workgroup owns each bounded chain. Node Motion evaluation is parallel;
  * ordered constraints stay on lane zero, with shared-memory barriers. */
 typedef struct {
-    Vector4 positionRest, velocity, previous;
+    Vector4 positionRest, velocity, previous; /* previous.w = head odometer at node 0, arc from head otherwise */
 } TrailRibbonGpuNode;
 typedef struct {
     unsigned int meta[4]; /* count, iterations/path-field handle, head-anchored, active flags (1 alive, 2 prescribed, 4 bounded field response) */
@@ -25,6 +25,7 @@ typedef char TrailRibbonGpuParamsLayout[(sizeof(TrailRibbonGpuParams)==64)?1:-1]
  * and submits one dispatch for all active slots after lifetime/attachment updates.
  * GetState is intentionally unavailable: GPU positions stay GPU-owned. */
 bool TrailRibbonGpu_IsAvailable(void);
+bool TrailRibbonGpu_AppearanceAvailable(void);
 int TrailRibbonGpu_Spawn(const TrailRibbonState *state,const TrailRibbonMaterial *material);
 void TrailRibbonGpu_BeginUpdate(float dt,float time);
 void TrailRibbonGpu_Update(int slot,float dt,const TrailRibbonAnchor *anchor);

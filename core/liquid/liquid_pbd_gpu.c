@@ -4,6 +4,7 @@
 #include "raymath.h"
 #include "core/resource_manager.h"
 #include "core/gfx_quality.h"
+#include "core/scene_targets.h"
 #include "core/liquid/liquid_surface.h"
 #include <math.h>
 #include <string.h>
@@ -45,7 +46,7 @@ static struct {
 static PBDSurfaceUniforms s_depthUni, s_backUni;
 
 static int s_gridStamp;
-#define PBD_STAMP_WRAP 500000     /* re-clear well before int overflow at x4096 */
+#define PBD_STAMP_WRAP 250000     /* re-clear before signed overflow at stride 8192 */
 static void LiquidPBDGPU_ClearGrid(void);
 static Shader s_depthShader, s_backShader;
 static Texture2D s_frontDepth;
@@ -106,11 +107,16 @@ bool LiquidPBDGPU_Init(void)
                                               "core/liquid/shaders/liquid_capture_particle_back.fs");
     static const float quad[] = {-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0};
     s_vao = rlLoadVertexArray();
-    rlEnableVertexArray(s_vao);
-    s_vbo = rlLoadVertexBuffer(quad, sizeof(quad), false);
-    rlSetVertexAttribute(0, 3, RL_FLOAT, 0, 0, 0);
-    rlEnableVertexAttribute(0);
-    rlDisableVertexArray();
+    if (s_vao) {
+        rlEnableVertexArray(s_vao);
+        s_vbo = rlLoadVertexBuffer(quad, sizeof(quad), false);
+        if (s_vbo) {
+            rlSetVertexAttribute(0, 3, RL_FLOAT, 0, 0, 0);
+            rlEnableVertexAttribute(0);
+            rlDisableVertexBuffer();
+        }
+        rlDisableVertexArray();
+    }
     if (!s_stateA || !s_stateB || !s_heads || !s_next || !s_vao || !s_vbo ||
         !s_depthShader.id || !s_backShader.id ||
         s_depthShader.id == rlGetShaderIdDefault() || s_backShader.id == rlGetShaderIdDefault()) {
@@ -143,8 +149,12 @@ bool LiquidPBDGPU_IsActive(void) { return s_active && s_particleCount > 0; }
 
 void LiquidPBDGPU_SpawnImpact(Vector3 point, Vector3 normal, Vector3 impulse, float force01, float scale)
 {
-    if (!s_active) return;
-    GPULiquidParticle particles[LIQUID_PBD_GPU_MAX_PARTICLES];
+    if (!s_active || !isfinite(scale) || scale <= 0.0f ||
+        !isfinite(point.x) || !isfinite(point.y) || !isfinite(point.z) ||
+        !isfinite(impulse.x) || !isfinite(impulse.y) || !isfinite(impulse.z)) return;
+    force01 = isfinite(force01) ? Clamp(force01, 0.0f, 1.0f) : 0.0f;
+    /* The singleton reuses staging storage, avoiding a 192 KiB stack frame. */
+    static GPULiquidParticle particles[LIQUID_PBD_GPU_MAX_PARTICLES];
     GfxQuality quality = GfxQuality_Get();
     int count = quality <= GFX_LOW ? 1024 : (quality >= GFX_HIGH ? 2048 : 1536);
     if (count > LIQUID_PBD_GPU_MAX_PARTICLES) count = LIQUID_PBD_GPU_MAX_PARTICLES;
@@ -153,7 +163,8 @@ void LiquidPBDGPU_SpawnImpact(Vector3 point, Vector3 normal, Vector3 impulse, fl
     s_reconstructionRadius = scale * 0.022f;
     float radius = scale * (quality <= GFX_LOW ? 0.010f : (quality >= GFX_HIGH ? 0.0085f : 0.0092f));
     s_gridCellSize = fmaxf(scale, 0.10f) * 0.046f;
-    normal = Vector3LengthSqr(normal) > 0.00001f ? Vector3Normalize(normal) : (Vector3){0.0f, 1.0f, 0.0f};
+    float normalSq = Vector3LengthSqr(normal);
+    normal = isfinite(normalSq) && normalSq > 0.00001f ? Vector3Normalize(normal) : (Vector3){0.0f, 1.0f, 0.0f};
     s_receiverPoint = point;
     s_receiverNormal = normal;
     s_impactAge = 0.0f;
@@ -198,7 +209,7 @@ void LiquidPBDGPU_SpawnImpact(Vector3 point, Vector3 normal, Vector3 impulse, fl
         };
     }
     rlUpdateShaderBuffer(s_stateA, particles, sizeof(GPULiquidParticle) * count, 0);
-    rlUpdateShaderBuffer(s_stateB, particles, sizeof(GPULiquidParticle) * count, 0);
+    /* The first integration dispatch overwrites every live lane of stateB. */
     LiquidPBDGPU_ClearGrid();
 }
 
@@ -217,7 +228,7 @@ static void LiquidPBDGPU_ClearGrid(void)
 void LiquidPBDGPU_Update(float dt, float groundY)
 {
     (void)groundY;
-    if (!s_active || s_particleCount <= 0 || dt <= 0.0f) return;
+    if (!s_active || s_particleCount <= 0 || !(dt > 0.0f) || !isfinite(dt)) return;
     s_impactAge += dt;
     if (s_impactAge >= LIQUID_PBD_LIFETIME) { s_particleCount = 0; return; }
 
@@ -226,6 +237,13 @@ void LiquidPBDGPU_Update(float dt, float groundY)
     unsigned int groups = (s_particleCount + 255) / 256;
     int phase, count = s_particleCount, cells = GPU_GRID_CELLS;
     float cell = s_gridCellSize;
+
+    GfxQuality quality = GfxQuality_Get();
+    int iterations = quality <= GFX_LOW ? 2 : (quality >= GFX_HIGH ? 4 : 3);
+    /* Last settling age is 1.04s plus at most 0.07s of seed jitter. */
+    if (s_impactAge >= 1.111f) iterations = 0;
+    else if (s_impactAge >= 0.85f) iterations = 1;
+    else if (s_impactAge >= 0.45f && iterations > 2) iterations = 2;
 
     if (s_gridStamp > PBD_STAMP_WRAP) LiquidPBDGPU_ClearGrid();
 
@@ -245,6 +263,8 @@ void LiquidPBDGPU_Update(float dt, float groundY)
 
     s_gridStamp++;
     rlSetUniform(s_uniform.gridStamp, &s_gridStamp, RL_SHADER_UNIFORM_INT, 1);
+    int firstIteration = iterations ? 0 : -1;
+    rlSetUniform(s_uniform.solverIteration, &firstIteration, RL_SHADER_UNIFORM_INT, 1);
     phase = 1;
     rlSetUniform(s_uniform.phase, &phase, RL_SHADER_UNIFORM_INT, 1);
     rlComputeShaderDispatch(groups, 1, 1);
@@ -255,21 +275,19 @@ void LiquidPBDGPU_Update(float dt, float groundY)
     rlBindShaderBuffer(s_stateA, 0);
     rlBindShaderBuffer(s_stateB, 1);
 
-    int baseIterations = GfxQuality_Get() <= GFX_LOW ? 2 : (GfxQuality_Get() >= GFX_HIGH ? 4 : 3);
-    int iterations = baseIterations;
-    if (s_impactAge >= 1.24f) iterations = 0;
-    else if (s_impactAge >= 0.85f) iterations = 1;
-    else if (s_impactAge >= 0.45f && iterations > 2) iterations = 2;
-
     for (int i = 0; i < iterations; i++) {
-        s_gridStamp++;
-        rlSetUniform(s_uniform.gridStamp, &s_gridStamp, RL_SHADER_UNIFORM_INT, 1);
-        phase = 3;
-        rlSetUniform(s_uniform.phase, &phase, RL_SHADER_UNIFORM_INT, 1);
-        rlComputeShaderDispatch(groups, 1, 1);
+        /* Integration already indexed the exact positions now in stateA.
+         * Rebuild only after a Jacobi pass has actually moved them. */
+        if (i > 0) {
+            ++s_gridStamp;
+            rlSetUniform(s_uniform.gridStamp, &s_gridStamp, RL_SHADER_UNIFORM_INT, 1);
+            phase = 3;
+            rlSetUniform(s_uniform.phase, &phase, RL_SHADER_UNIFORM_INT, 1);
+            rlComputeShaderDispatch(groups, 1, 1);
+            rlSetUniform(s_uniform.solverIteration, &i, RL_SHADER_UNIFORM_INT, 1);
+        }
         phase = 2;
         rlSetUniform(s_uniform.phase, &phase, RL_SHADER_UNIFORM_INT, 1);
-        rlSetUniform(s_uniform.solverIteration, &i, RL_SHADER_UNIFORM_INT, 1);
         rlComputeShaderDispatch(groups, 1, 1);
         t = s_stateA;
         s_stateA = s_stateB;
@@ -303,7 +321,9 @@ static void LiquidPBDGPU_Draw(Camera3D camera, Shader shader, const PBDSurfaceUn
 {
     if (!s_active || s_particleCount <= 0) return;
     Matrix view = MatrixLookAt(camera.position, camera.target, camera.up);
-    float aspect = (float)GetScreenWidth() / (float)fmaxf((float)GetScreenHeight(), 1.0f);
+    int w = SceneTargets_GetWidth(), h = SceneTargets_GetHeight();
+    if (w <= 0 || h <= 0) { w = GetScreenWidth(); h = GetScreenHeight(); }
+    float aspect = w > 0 && h > 0 ? (float)w / (float)h : 1.0f;
     Matrix projection;
     if (camera.projection == CAMERA_ORTHOGRAPHIC) {
         double top = camera.fovy * 0.5;

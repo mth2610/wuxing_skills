@@ -28,12 +28,16 @@ float LmFresnelSchlick(float ndv, float f0)
     return f0 + (1.0 - f0) * (t2 * t2 * t);
 }
 
-float LmFilteredRoughness(vec3 N, float perceptualRoughness)
+float LmNormalVariance(vec3 N)
 {
     vec3 dNdx = dFdx(N);
     vec3 dNdy = dFdy(N);
     float variance = 0.16 * (dot(dNdx, dNdx) + dot(dNdy, dNdy));
-    float kernelR = min(2.0 * variance, 0.25);
+    return min(2.0 * variance, 0.25);
+}
+
+float LmFilteredRoughness(float kernelR, float perceptualRoughness)
+{
     float a = perceptualRoughness * perceptualRoughness;
     return sqrt(sqrt(clamp(a * a + kernelR, 0.0, 1.0)));
 }
@@ -90,7 +94,7 @@ void main()
         float stock    = v_sheetData.y;
         float fingerL  = v_sheetData.z;
         float weight   = clamp(v_data.a, 0.0, 1.0);
-        if (ageRatio <= 0.001 || weight <= 0.005) discard;
+
 
         // Exact physical film thickness h = dV / dA independent of camera distance or angle
         float thickness = stock * abs(du.x * dv.y - du.y * dv.x) * invArea;
@@ -111,7 +115,7 @@ void main()
                       * (1.0 - smoothstep(1.12, 1.52, ageRatio));
         float birthFade = smoothstep(0.0, 0.055, ageRatio);
         float sheetMask = birthFade * support * weight * fade;
-        if (sheetMask <= 0.006) discard;
+
 
         vec3 V = normalize(viewPos - v_worldPos);
         vec3 baseN = area * invArea;
@@ -119,6 +123,8 @@ void main()
         vec3 perturb = vec3(folds.r - 0.5, veins.g - 0.5, folds.g - 0.5) * 0.62;
         perturb -= baseN * dot(perturb, baseN);
         vec3 n = normalize(baseN + perturb);
+        float kernelR = LmNormalVariance(n);
+        if (ageRatio <= 0.001 || weight <= 0.005 || sheetMask <= 0.006) discard;
 
         float ndv = clamp(dot(n, V), 0.0, 1.0);
         float baseNdv = clamp(dot(baseN, V), 0.0, 1.0);
@@ -177,9 +183,9 @@ void main()
                  * (skyBase * 0.38 + sunBase * (0.16 + 0.32 * ndl + 0.36 * backlight))
                  * (0.18 + 0.38 * mass + 0.24 * holeEdge);
 
-        float filtRough = LmFilteredRoughness(n, clamp(u_matParams.y, 0.045, 0.45));
+        float filtRough = LmFilteredRoughness(kernelR, clamp(u_matParams.y, 0.045, 0.45));
         float specSun = LmGGXSpecular(n, V, sunDir, filtRough, f0);
-        float specSheen = LmGGXSpecular(n, V, sunDir, LmFilteredRoughness(n, 0.16), 0.04);
+        float specSheen = LmGGXSpecular(n, V, sunDir, LmFilteredRoughness(kernelR, 0.16), 0.04);
 
         float reflMix = clamp(0.08 + F * 0.86, 0.0, 0.94);
         vec3 c = mix(baseBody + sss, envRefl, reflMix);
@@ -218,7 +224,7 @@ void main()
         float lipProgress = clamp(uv.y * 2.45, 0.0, 1.2);
         float erode = lipProgress * 0.72 + a.z * 0.58 + b.z * 0.42 + m.z * 0.30;
         sheetAlpha = 1.0 - smoothstep(0.54, 0.86, erode);
-        if (sheetAlpha <= 0.015) discard;
+
     }
 
     vec3 wavePerturb = vec3(a.x * 0.36 + b.x * 0.18 + m.x * 0.22,
@@ -227,6 +233,8 @@ void main()
     // Project perturbation tangent to geometric normal so curved silhouettes stay physically coherent
     wavePerturb -= base * dot(wavePerturb, base);
     vec3 n = normalize(base + wavePerturb);
+    float kernelR = LmNormalVariance(n);
+    if (sheetAlpha <= 0.015) discard;
 
     float ndv = clamp(dot(n, V), 0.0, 1.0);
     float baseNdv = clamp(dot(base, V), 0.0, 1.0);
@@ -303,11 +311,11 @@ void main()
     vec3 sss = u_shallowColor * sunBase * (backlight * 0.42 + 0.08 * ndl) * thinness * transmission + inScatter;
 
     // Physically based GGX microfacet specular (razor-sharp sun glints + glossy liquid sheen)
-    float filtRough = LmFilteredRoughness(n, baseRough);
+    float filtRough = LmFilteredRoughness(kernelR, baseRough);
     float specSun = LmGGXSpecular(n, V, sunDir, filtRough, max(f0, 0.025));
-    float specSheen = LmGGXSpecular(n, V, sunDir, LmFilteredRoughness(n, max(baseRough * 2.8, 0.16)), 0.04);
+    float specSheen = LmGGXSpecular(n, V, sunDir, LmFilteredRoughness(kernelR, max(baseRough * 2.8, 0.16)), 0.04);
     vec3 skyKeyDir = normalize(vec3(-sunDir.x * 0.35, 0.94, -sunDir.z * 0.35));
-    float specSky = LmGGXSpecular(n, V, skyKeyDir, LmFilteredRoughness(n, max(baseRough * 3.0, 0.18)), 0.04);
+    float specSky = LmGGXSpecular(n, V, skyKeyDir, LmFilteredRoughness(kernelR, max(baseRough * 3.0, 0.18)), 0.04);
 
     // Front + internal back-wall reflection of a 3D curved water volume
     float reflMix = clamp((0.08 * transmission + F * 0.88) * mix(0.95, 0.72, 1.0 - transmission), 0.0, 0.94);
