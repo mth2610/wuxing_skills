@@ -78,8 +78,10 @@ void main()
             bendSq = maxAllowedBend * maxAllowedBend;
         }
 
+        float flutter = sin(mod(u_time * 4.5, 6283.185307) + phase * 6.2831853 + lp.x * 3.1 + lp.z * 2.7) *
+                        (0.014 * min(u_windStrength, 0.25) + 0.004) * compliance;
         float bendFactor = hNorm * (0.35 + 0.65 * hNorm);
-        world.xz += windBend * bendFactor;
+        world.xz += windBend * bendFactor + vec2(flutter, flutter * 0.7);
         world.y  -= bendSq * (0.14 * bendFactor);
     }
 

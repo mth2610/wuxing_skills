@@ -134,7 +134,11 @@ void GpuParticleSystem_Unload(void);
 void GpuParticleSystem_SetVectorFieldTexture(int slot, Texture2D tex);
 
 // Query trạng thái
+bool GpuParticleSystem_CanCaptureSurface(void);
+bool GpuParticleSystem_HasEmissionParticles(void);
 bool GpuParticleSystem_IsComputeActive(void);  // true = GPU compute, false = CPU/VBO
+/* Parents only. Compute reports a conservative count until lifetime expiry:
+ * early GPU kills do not require a synchronous SSBO readback. */
 int  GpuParticleSystem_ActiveCount(void);
 
 // Debug overlay — vẽ thẳng lên màn hình, gọi trong 2D draw phase

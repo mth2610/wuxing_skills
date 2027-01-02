@@ -24,9 +24,17 @@ static bool s_activeThisFrame = false;
 static bool s_hasCachedCloud = false;
 static Vector3 s_lastCamPos = {0};
 static Vector3 s_lastCamFwd = {0};
+static Vector3 s_lastCamUp = {0};
+static float s_lastFovy;
+static int s_fullWidth, s_fullHeight, s_resizeRetry;
+static int s_cloudLoc[8];
 static int  s_userOverride = -1; // -1 = tier default (>= ULTRA), 0 = OFF, 1 = ON
 
-void VolumetricClouds_SetEnabled(bool enabled) { s_userOverride = enabled ? 1 : 0; }
+void VolumetricClouds_SetEnabled(bool enabled) {
+    int next = enabled ? 1 : 0;
+    if (s_userOverride != next) { s_hasCachedCloud = false; s_activeThisFrame = false; }
+    s_userOverride = next;
+}
 bool VolumetricClouds_IsEnabled(void) {
     return (s_userOverride >= 0) ? (s_userOverride != 0) : (GfxQuality_Get() >= GFX_ULTRA);
 }
@@ -43,7 +51,7 @@ static unsigned int VC_LoadCompute(const char *path)
 
 static bool VC_AllocTarget(int fullW, int fullH)
 {
-    if (s_cloudTex.id) { rlUnloadTexture(s_cloudTex.id); s_cloudTex = (Texture2D){0}; }
+    if (fullW <= 0 || fullH <= 0) return false;
 #if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
     if (!rlvkLoadTexture2DMips) return false;
     // Quarter-res cloud slab (320x180 at 720p): clouds are soft high-altitude billows
@@ -57,11 +65,15 @@ static bool VC_AllocTarget(int fullW, int fullH)
         return false;
     unsigned int id = rlvkLoadTexture2DMips(w, h, fmt, 1);
     if (!id) return false;
+    if (s_cloudTex.id) rlUnloadTexture(s_cloudTex.id);
     s_cloudTex = (Texture2D){.id = id, .width = w, .height = h, .mipmaps = 1, .format = fmt};
     SetTextureFilter(s_cloudTex, TEXTURE_FILTER_BILINEAR);
     SetTextureWrap(s_cloudTex, TEXTURE_WRAP_CLAMP);
     s_width = w;
     s_height = h;
+    s_hasCachedCloud = false;
+    s_activeThisFrame = false;
+    s_resizeRetry = 0;
     return true;
 #else
     (void)fullW; (void)fullH;
@@ -77,11 +89,17 @@ void VolumetricClouds_Init(int width, int height)
         return;
     s_cloudComp = VC_LoadCompute("environment/volumetric/shaders/volumetric_clouds.comp");
     if (!s_cloudComp) return;
-    if (!VC_AllocTarget(width, height)) {
-        VolumetricClouds_Shutdown();
-        return;
-    }
+    s_fullWidth = width; s_fullHeight = height;
     s_ready = true;
+    s_cloudLoc[0] = rlGetLocationUniform(s_cloudComp, "u_invViewProj");
+    s_cloudLoc[1] = rlGetLocationUniform(s_cloudComp, "u_camPos");
+    s_cloudLoc[2] = rlGetLocationUniform(s_cloudComp, "u_sunDir");
+    s_cloudLoc[3] = rlGetLocationUniform(s_cloudComp, "u_sunColor");
+    s_cloudLoc[4] = rlGetLocationUniform(s_cloudComp, "u_skyColor");
+    s_cloudLoc[5] = rlGetLocationUniform(s_cloudComp, "u_outSize");
+    s_cloudLoc[6] = rlGetLocationUniform(s_cloudComp, "u_cloudMeta");
+    s_cloudLoc[7] = rlGetLocationUniform(s_cloudComp, "u_frameMod");
+    if (!VC_AllocTarget(width, height)) { s_resizeRetry = 60; return; }
     TraceLog(LOG_INFO, "VOLUMETRIC_CLOUDS: temporal cloud layer ready (%dx%d RGBA16F, GFX_ULTRA)",
              s_width, s_height);
 #else
@@ -91,13 +109,19 @@ void VolumetricClouds_Init(int width, int height)
 
 void VolumetricClouds_Resize(int width, int height)
 {
-    if (!s_ready) return;
+    if (!s_ready || width <= 0 || height <= 0) return;
+    if (width != s_fullWidth || height != s_fullHeight) {
+        s_fullWidth = width; s_fullHeight = height;
+        s_resizeRetry = 0;
+        s_hasCachedCloud = false;
+        s_activeThisFrame = false;
+    }
     int w = width / 4, h = height / 4;
     if (w < 16) w = 16;
     if (h < 16) h = 16;
-    if (w == s_width && h == s_height) return;
-    s_hasCachedCloud = false;
-    s_ready = VC_AllocTarget(width, height);
+    if (s_cloudTex.id && w == s_width && h == s_height) return;
+    if (s_resizeRetry > 0) return;
+    if (!VC_AllocTarget(width, height)) s_resizeRetry = 60;
 }
 
 void VolumetricClouds_Shutdown(void)
@@ -105,60 +129,60 @@ void VolumetricClouds_Shutdown(void)
     if (s_cloudTex.id)  { rlUnloadTexture(s_cloudTex.id);  s_cloudTex = (Texture2D){0}; }
     if (s_shadowTex.id) { rlUnloadTexture(s_shadowTex.id); s_shadowTex = (Texture2D){0}; }
     if (s_cloudComp)    { rlUnloadShaderProgram(s_cloudComp); s_cloudComp = 0; }
-    s_width = s_height = 0;
+    s_width = s_height = s_fullWidth = s_fullHeight = s_resizeRetry = 0;
+    s_frameIdx = 0;
     s_ready = false;
     s_activeThisFrame = false;
     s_hasCachedCloud = false;
 }
 
-static bool VC_FrustumSeesCloudSlab(Matrix invVP, Vector3 camPos)
+// Conservative upper bound on ray.y across the entire perspective frustum.
+// Unlike corner probes this cannot miss an interior ray or a rolled camera.
+static bool VC_FrustumSeesCloudSlab(Vector3 fwd, Vector3 right, Vector3 up,
+                                    float tanHalf, float aspect)
 {
-    // Test the two top frustum corners (plus top center); clouds only exist for rayDir.y > 0.03.
-    static const float kTestX[3] = { -1.0f, 0.0f, 1.0f };
-    for (int i = 0; i < 3; ++i) {
-        Quaternion c = { kTestX[i], 1.0f, 1.0f, 1.0f };
-        Quaternion w = {
-            invVP.m0 * c.x + invVP.m4 * c.y + invVP.m8  * c.z + invVP.m12 * c.w,
-            invVP.m1 * c.x + invVP.m5 * c.y + invVP.m9  * c.z + invVP.m13 * c.w,
-            invVP.m2 * c.x + invVP.m6 * c.y + invVP.m10 * c.z + invVP.m14 * c.w,
-            invVP.m3 * c.x + invVP.m7 * c.y + invVP.m11 * c.z + invVP.m15 * c.w
-        };
-        float invW = (fabsf(w.w) > 1e-5f) ? (1.0f / w.w) : 1.0f;
-        Vector3 dir = Vector3Normalize((Vector3){
-            w.x * invW - camPos.x,
-            w.y * invW - camPos.y,
-            w.z * invW - camPos.z
-        });
-        if (dir.y > 0.025f) return true;
-    }
-    return false;
+    return fwd.y + tanHalf * (fabsf(right.y) * aspect + fabsf(up.y)) > 0.03f;
 }
 
 void VolumetricClouds_Update(Camera3D camera)
 {
     s_activeThisFrame = false;
 #if defined(GRAPHICS_API_VULKAN) && (defined(__GNUC__) || defined(__clang__))
-    if (!s_ready || !VolumetricClouds_IsEnabled() || !s_cloudTex.id) return;
-
-    Matrix view = MatrixLookAt(camera.position, camera.target, camera.up);
-    double aspect = (s_height > 0) ? ((double)s_width / (double)s_height) : (16.0 / 9.0);
-    Matrix proj = MatrixPerspective((double)camera.fovy * DEG2RAD, aspect, 1.0, 2000.0);
-    Matrix invVP = MatrixInvert(MatrixMultiply(view, proj));
-
-    // Skip dispatch entirely when no pixel in the frustum looks above the cloud horizon.
-    if (!VC_FrustumSeesCloudSlab(invVP, camera.position)) {
-        s_hasCachedCloud = false;
-        return;
+    if (!s_ready || !VolumetricClouds_IsEnabled()) { s_hasCachedCloud = false; return; }
+    if (s_resizeRetry > 0) --s_resizeRetry;
+    VolumetricClouds_Resize(s_fullWidth, s_fullHeight);
+    int targetW = s_fullWidth / 4, targetH = s_fullHeight / 4;
+    if (targetW < 16) targetW = 16;
+    if (targetH < 16) targetH = 16;
+    if (!s_cloudTex.id || s_width != targetW || s_height != targetH ||
+        s_fullWidth <= 0 || s_fullHeight <= 0) return;
+    Vector3 fwd = Vector3Subtract(camera.target, camera.position);
+    Vector3 right = Vector3CrossProduct(fwd, camera.up);
+    if (camera.projection != CAMERA_PERSPECTIVE || !isfinite(camera.fovy) ||
+        camera.fovy <= 0.0f || camera.fovy >= 179.0f ||
+        !isfinite(Vector3LengthSqr(right)) || Vector3LengthSqr(right) < 1e-12f ||
+        !isfinite(Vector3LengthSqr(camera.position))) {
+        s_hasCachedCloud = false; return;
+    }
+    fwd = Vector3Normalize(fwd);
+    right = Vector3Normalize(right);
+    Vector3 up = Vector3CrossProduct(right, fwd);
+    double aspect = (double)s_fullWidth / s_fullHeight;
+    float tanHalf = tanf(camera.fovy * DEG2RAD * 0.5f);
+    if (!VC_FrustumSeesCloudSlab(fwd, right, up, tanHalf, (float)aspect)) {
+        s_hasCachedCloud = false; return;
     }
 
     // Reuse previous cloud slab across frames: clouds sit at 1200-2400m altitude
     // and drift slowly (~1 px every few seconds), so 4-frame cadence when steady
     // (2-frame while moving slowly) looks silky smooth at 75% lower compute cost.
-    Vector3 fwd = Vector3Normalize(Vector3Subtract(camera.target, camera.position));
-    bool camSteady = s_hasCachedCloud &&
+    bool projectionStable = s_hasCachedCloud &&
+        fabsf(camera.fovy - s_lastFovy) < 0.001f &&
+        Vector3DotProduct(up, s_lastCamUp) > 0.999995f;
+    bool camSteady = projectionStable &&
                      Vector3DistanceSqr(camera.position, s_lastCamPos) < 0.04f &&
                      Vector3DotProduct(fwd, s_lastCamFwd) > 0.99995f;
-    bool camSlowMove = s_hasCachedCloud &&
+    bool camSlowMove = projectionStable &&
                        Vector3DistanceSqr(camera.position, s_lastCamPos) < 4.0f &&
                        Vector3DotProduct(fwd, s_lastCamFwd) > 0.9985f;
     // Stagger cloud update onto frame slot 3 (the HiZ/CS/SSGI breathing slot)
@@ -171,6 +195,11 @@ void VolumetricClouds_Update(Camera3D camera)
     }
     s_lastCamPos = camera.position;
     s_lastCamFwd = fwd;
+    s_lastCamUp = up;
+    s_lastFovy = camera.fovy;
+    Matrix view = MatrixLookAt(camera.position, camera.target, camera.up);
+    Matrix proj = MatrixPerspective((double)camera.fovy * DEG2RAD, aspect, 1.0, 2000.0);
+    Matrix invVP = MatrixInvert(MatrixMultiply(view, proj));
     s_hasCachedCloud = true;
 
     Vector3 sunDir = Vector3Normalize(Vector3Negate(Environment_GetSunDirection()));
@@ -185,14 +214,14 @@ void VolumetricClouds_Update(Camera3D camera)
     int frameMod   = (int)(s_frameIdx & 15u);
 
     rlEnableShader(s_cloudComp);
-    int locInvVP = rlGetLocationUniform(s_cloudComp, "u_invViewProj");
-    int locCam   = rlGetLocationUniform(s_cloudComp, "u_camPos");
-    int locSunD  = rlGetLocationUniform(s_cloudComp, "u_sunDir");
-    int locSunC  = rlGetLocationUniform(s_cloudComp, "u_sunColor");
-    int locSkyC  = rlGetLocationUniform(s_cloudComp, "u_skyColor");
-    int locOut   = rlGetLocationUniform(s_cloudComp, "u_outSize");
-    int locMeta  = rlGetLocationUniform(s_cloudComp, "u_cloudMeta");
-    int locFMod  = rlGetLocationUniform(s_cloudComp, "u_frameMod");
+    int locInvVP = s_cloudLoc[0];
+    int locCam   = s_cloudLoc[1];
+    int locSunD  = s_cloudLoc[2];
+    int locSunC  = s_cloudLoc[3];
+    int locSkyC  = s_cloudLoc[4];
+    int locOut   = s_cloudLoc[5];
+    int locMeta  = s_cloudLoc[6];
+    int locFMod  = s_cloudLoc[7];
     if (locInvVP >= 0) rlSetUniformMatrix(locInvVP, invVP);
     if (locCam   >= 0) rlSetUniform(locCam,  &camera.position, RL_SHADER_UNIFORM_VEC3, 1);
     if (locSunD  >= 0) rlSetUniform(locSunD, &sunDir,          RL_SHADER_UNIFORM_VEC3, 1);
@@ -201,6 +230,7 @@ void VolumetricClouds_Update(Camera3D camera)
     if (locOut   >= 0) rlSetUniform(locOut,  outSize,          RL_SHADER_UNIFORM_IVEC2, 1);
     if (locMeta  >= 0) rlSetUniform(locMeta, meta,             RL_SHADER_UNIFORM_VEC4, 1);
     if (locFMod  >= 0) rlSetUniform(locFMod, &frameMod,        RL_SHADER_UNIFORM_INT, 1);
+    rlvkMemoryBarrierImage(s_cloudTex.id, false);
     rlvkBindComputeStorageImage(0, s_cloudTex.id, 0, false);
     rlComputeShaderDispatch((unsigned int)((s_width + 7) / 8),
                             (unsigned int)((s_height + 7) / 8), 1);

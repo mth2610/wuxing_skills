@@ -1091,8 +1091,6 @@ static Shader s_shrubShader = {0};
 static unsigned int s_shrubShaderId = 0;
 static int s_shrubLocInstTex = -1;
 static int s_shrubLocWorldOffset = -1;
-static int s_shrubLocLightVP = -1;
-static int s_shrubLocStaticLightVP = -1;
 
 static Shader Shrub_GetShader(void)
 {
@@ -1106,8 +1104,6 @@ static Shader Shrub_GetShader(void)
     {
         s_shrubLocInstTex = GetShaderLocation(s_shrubShader, "u_shrubInstanceTex");
         s_shrubLocWorldOffset = GetShaderLocation(s_shrubShader, "u_worldOffset");
-        s_shrubLocLightVP = GetShaderLocation(s_shrubShader, "u_lightVP");
-        s_shrubLocStaticLightVP = GetShaderLocation(s_shrubShader, "u_staticLightVP");
         VFXLight_RegisterShader(s_shrubShader);
         MapShadow_ConfigureShader(s_shrubShader);
         (void)Nature_GetCachedLocs(s_shrubShader);
@@ -2099,19 +2095,11 @@ void MapProp_DrawShrubSystem(const MapShrubSystem *sys, Vector3 worldOffset,
     if (!sh.id || !sh.locs || sh.id == rlGetShaderIdDefault())
         return;
 
-    Nature_BeginWindReceiverShader(sh);
+    Nature_BeginInstanceReceiver(sh);
     Nature_UpdateShader(sh, time, windDirection, windStrength,
                         false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
     if (s_shrubLocWorldOffset >= 0)
         SetShaderValue(sh, s_shrubLocWorldOffset, &worldOffset, SHADER_UNIFORM_VEC3);
-
-    const Matrix lightVP = EnvShadow_GetLightVP();
-    const Matrix staticLightVP = EnvShadow_GetStaticLightVP();
-    if (s_shrubLocLightVP >= 0)
-        SetShaderValueMatrix(sh, s_shrubLocLightVP, lightVP);
-    if (s_shrubLocStaticLightVP >= 0)
-        SetShaderValueMatrix(sh, s_shrubLocStaticLightVP, staticLightVP);
-    MapShadow_UpdateShader(sh);
 
     const Matrix mvp = MatrixMultiply(MatrixMultiply(rlGetMatrixTransform(), rlGetMatrixModelview()), rlGetMatrixProjection());
     SetShaderValueMatrix(sh, sh.locs[SHADER_LOC_MATRIX_MVP], mvp);
@@ -2206,7 +2194,7 @@ void MapProp_DrawShrubShadowCasters(const MapShrubSystem *sys, Vector3 worldOffs
         shadowLocsKey = (uintptr_t)s_shrubShadowShader.locs;
     }
 
-    Nature_BeginWindReceiverShader(s_shrubShadowShader);
+    Nature_BeginInstanceReceiver(s_shrubShadowShader);
     Nature_UpdateShadowShader(s_shrubShadowShader, time, windDirection, windStrength,
                               false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
     rlDisableBackfaceCulling();
@@ -2217,7 +2205,7 @@ void MapProp_DrawShrubShadowCasters(const MapShrubSystem *sys, Vector3 worldOffs
     }
     // New shadow VS evaluates deformation in absolute world coordinates.
     // Preserve the old local-space MVP only when loading a legacy shader.
-    const Matrix lightVP = EnvShadow_GetLightVP();
+    const Matrix lightVP = EnvShadow_GetActiveLightVP();
     Matrix mvp = lightVP;
     if (s_shrubShadowLocWorldOffset >= 0)
         SetShaderValue(s_shrubShadowShader, s_shrubShadowLocWorldOffset, &worldOffset, SHADER_UNIFORM_VEC3);

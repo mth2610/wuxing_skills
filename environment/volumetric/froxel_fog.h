@@ -5,10 +5,10 @@
 #include <stdbool.h>
 
 // AAA Phase 6 — 3D Frustum-Aligned Froxel Volumetric Fog (160x90x64 RGBA16F).
-// Unifies height/sigmoid fog, local fog volumes, carvers, directional sun shafts,
-// and Clustered Forward+ point/spot light scattering into a single 3D texture
-// sampled cleanly by opaques, water, and transparent VFX with zero depth-ordering seam.
-// Automatically falls back to legacy volumetric_fog.fs below GFX_HIGH or without Vulkan compute.
+// Integrates height/sigmoid fog, directional sun shadows and clustered point-like
+// lighting into a single 3D texture. Local volumes and carvers remain in the legacy fog pass.
+// Sampled by opaques, water, and transparent VFX with zero depth-ordering seam.
+// Requires Vulkan compute and a perspective camera; consumers must use legacy fog if inactive.
 
 #define FROXEL_GRID_X 160
 #define FROXEL_GRID_Y 90

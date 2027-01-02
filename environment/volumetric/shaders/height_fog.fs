@@ -266,7 +266,7 @@ void main() {
     }
 
     // 4. In-scattered sunlight & Mie forward-scattering + golden-hour aerial sun glow
-    vec3 sunToLight = normalize(-u_sunDir);
+    vec3 sunToLight = (-u_sunDir / max(length(u_sunDir), 1e-5));
     float cosTheta = clamp(dot(rayDir, sunToLight), -1.0, 1.0);
     float miePhase = HenyeyGreenstein(cosTheta, clamp(u_mieAnisotropy, 0.4, 0.85));
     float forwardGlow = pow(max(cosTheta, 0.0), 6.0) * smoothstep(18.0, 90.0, rayDist);

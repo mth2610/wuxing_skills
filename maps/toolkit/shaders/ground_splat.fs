@@ -182,7 +182,7 @@ void main()
     TerrainTiles tiles = TerrainProject(fragWorldPos.xz);
     vec3 viewVec = viewPos - fragWorldPos;
     float camDistSqXZ = dot(viewVec.xz, viewVec.xz);
-    float footprint = max(length(wpDx), length(wpDy));
+    float footprint = sqrt(pixelMetersSq);
     float grainFade = 1.0 - smoothstep(0.020, 0.095, footprint);
     float reliefFade = detailResolve * (1.0 - smoothstep(324.0, 784.0, camDistSqXZ));
     vec2 bed = TerrainSedimentLod(

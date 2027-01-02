@@ -10,11 +10,8 @@ layout(set = 1, binding = 0, rgba16f) writeonly uniform image3D u_outScatter;
 
 uniform sampler3D u_mediaVol;
 uniform ivec4 u_gridDims;
+uniform vec2 u_rayScale; // tan(horizontal/vertical half-FOV)
 uniform vec4  u_depthMeta; // x=near, y=far, z=log(far/near)
-
-float SliceZ(float sliceF, float countZ, float nearP, float logRatio) {
-    return nearP * exp(logRatio * (sliceF / countZ));
-}
 
 void main() {
     ivec2 xy = ivec2(gl_GlobalInvocationID.xy);
@@ -22,26 +19,33 @@ void main() {
 
     vec2 uv = (vec2(xy) + 0.5) / vec2(u_gridDims.xy);
     float countZ = float(u_gridDims.z);
+    vec2 rayXY = (uv * 2.0 - 1.0) * u_rayScale;
+    float rayFactor = sqrt(1.0 + dot(rayXY, rayXY));
+    float ratio = exp(u_depthMeta.z / countZ);
+    float z0 = u_depthMeta.x;
 
     vec3 accumLight = vec3(0.0);
     float transmittance = 1.0;
 
-    for (int z = 0; z < 64; ++z) {
-        if (z >= u_gridDims.z) break;
-        float z0 = SliceZ(float(z),     countZ, u_depthMeta.x, u_depthMeta.z);
-        float z1 = SliceZ(float(z + 1), countZ, u_depthMeta.x, u_depthMeta.z);
-        float dz = max(z1 - z0, 0.01);
-
-        vec4 media = texture(u_mediaVol, vec3(uv, (float(z) + 0.5) / countZ));
-        vec3 S = media.rgb;
-        float sigmaT = max(media.a, 1e-6);
-
-        float sliceT = exp(-sigmaT * dz);
-        vec3 sliceInt = (S - S * sliceT) / sigmaT;
-        accumLight += transmittance * sliceInt;
-        transmittance *= sliceT;
-        // Maintain visual transmittance floor matching volumetric_fog.h
-        float clampedT = max(transmittance, 0.20);
-        imageStore(u_outScatter, ivec3(xy, z), vec4(accumLight, clampedT));
+    for (int z = 0; z < u_gridDims.z; ++z) {
+        float z1 = z + 1 == u_gridDims.z ? u_depthMeta.y : z0 * ratio;
+        float dz = max(z1 - z0, 0.0) * rayFactor;
+        z0 = z1;
+        // Once the visibility floor is hit, all later slices are identical.
+        if (transmittance > 0.20) {
+            vec4 media = texelFetch(u_mediaVol, ivec3(xy, z), 0);
+            float sigmaT = max(media.a, 0.0);
+            float tau = sigmaT * dz;
+            float naturalT = exp(-tau);
+            float sliceT = max(naturalT, 0.20 / transmittance);
+            float integral = tau < 1e-3
+                ? dz * (1.0 - 0.5 * tau + tau * tau / 6.0)
+                : (1.0 - sliceT) / sigmaT;
+            if (tau < 1e-3 && sigmaT > 0.0 && sliceT > naturalT)
+                integral = (1.0 - sliceT) / sigmaT;
+            accumLight += (transmittance * integral) * media.rgb;
+            transmittance = max(transmittance * sliceT, 0.20);
+        }
+        imageStore(u_outScatter, ivec3(xy,z), vec4(min(accumLight, vec3(65504.0)), transmittance));
     }
 }

@@ -132,7 +132,7 @@ void main()
     fragColor = vec4(tintedCol, partMask);
     v_shrubParams = vec4(hNorm, dryness, scorch, frost);
 
-    vec3 toCam = world - u_viewPos;
+    vec3 toCam = instPos - u_viewPos;
     if (dot(toCam, toCam) <= 2304.0) { // 48m shadow receiver cutoff
         vec4 world4 = vec4(world, 1.0);
         v_lightSpace = u_lightVP * world4;

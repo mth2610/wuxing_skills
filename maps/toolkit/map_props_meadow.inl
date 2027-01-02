@@ -2558,7 +2558,10 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
     if (!shader.id || !shader.locs || shader.id == rlGetShaderIdDefault())
         return;
 
-    Nature_BeginWindReceiverShader(shader);
+    if (meadow->parametric)
+        Nature_BeginInstanceReceiver(shader);
+    else
+        Nature_BeginWindReceiverShader(shader);
     Nature_UpdateShader(shader, time, windDirection, windStrength,
                         meadow->textured, meadow->alphaCutoff,
                         NATURE_WIND_RESPONSE_GRASS);
@@ -2807,7 +2810,10 @@ void MapProp_DrawMeadowShadowCasters(MapMeadowSurface *meadow, Vector3 worldOffs
     if (!shader.id || !shader.locs || shader.id == rlGetShaderIdDefault())
         return;
 
-    Nature_BeginWindReceiverShader(shader);
+    if (meadow->parametric)
+        Nature_BeginInstanceReceiver(shader);
+    else
+        Nature_BeginWindReceiverShader(shader);
     Nature_UpdateShadowShader(shader, time, windDirection, windStrength,
                               meadow->textured, meadow->alphaCutoff,
                               NATURE_WIND_RESPONSE_GRASS);

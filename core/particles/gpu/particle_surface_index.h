@@ -32,6 +32,16 @@ static inline GpuSurfaceRouting GpuSurfaceRouting_Read(const void *slot,
     return routing;
 }
 
+/* Open addressing for several streams. The float comparison below remains
+ * authoritative. Fold +/-0 to the same key and keep the first duplicate. */
+static inline unsigned GpuSurfaceIndex_Hash(float owner)
+{
+    uint32_t bits = 0;
+    if (owner != 0.0f) memcpy(&bits, &owner, sizeof bits);
+    bits ^= bits >> 16;
+    return (bits * UINT32_C(2654435761)) >> 26;
+}
+
 /* Routing metadata is written at spawn and remains valid until ring overwrite.
  * Deliberately do not inspect CPU active/life: GPU arrival may differ from the
  * event shadow. GPU vertex/fragment stages retain authoritative life rejection.
@@ -45,7 +55,8 @@ static inline int GpuSurfaceIndex_Build(const void *particles, int particleCount
 {
     if (!particles || !routes || !output || particleCount < 0 || capacity < 0 ||
         routeCount < 0 || routeCount > GPU_SURFACE_MAX_STREAMS ||
-        emitterOffset + sizeof(float) > stride || modeOffset + sizeof(float) > stride)
+        stride < sizeof(float) || emitterOffset > stride - sizeof(float) ||
+        modeOffset > stride - sizeof(float) || (size_t)particleCount > SIZE_MAX / stride)
         return -1;
     if (particleCount == 0 || routeCount == 0)
         return 0;
@@ -69,6 +80,28 @@ static inline int GpuSurfaceIndex_Build(const void *particles, int particleCount
                 continue;
             if (count >= capacity) return -1;
             output[count++] = (GpuSurfaceIndex){(uint32_t)i, targetMaterial};
+        }
+        return count;
+    }
+
+    if (routeCount > 4 && sizeof(float) == sizeof(uint32_t)) {
+        /* 64 entries, at most 32 keys. Store route + 1, zero is empty. */
+        unsigned char table[64] = {0};
+        for (int r = 0; r < routeCount; ++r) {
+            unsigned h = GpuSurfaceIndex_Hash(routeEmitterIds[r]);
+            while (table[h] && routeEmitterIds[table[h]-1] != routeEmitterIds[r])
+                h = (h+1u) & 63u;
+            if (!table[h]) table[h] = (unsigned char)(r+1);
+        }
+        for (int i = 0; i < particleCount; ++i, cursor += stride) {
+            GpuSurfaceRouting routing = GpuSurfaceRouting_Read(cursor, emitterOffset, modeOffset);
+            if (routing.renderMode != 3.0f) continue;
+            unsigned h = GpuSurfaceIndex_Hash(routing.emitterId);
+            while (table[h] && routeEmitterIds[table[h]-1] != routing.emitterId)
+                h = (h+1u) & 63u;
+            if (!table[h]) continue;
+            if (count >= capacity) return -1;
+            output[count++] = (GpuSurfaceIndex){(uint32_t)i, routes[table[h]-1].materialId};
         }
         return count;
     }

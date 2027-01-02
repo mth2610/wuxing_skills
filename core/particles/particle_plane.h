@@ -13,7 +13,7 @@ static inline bool ParticlePlane_Resolve(Vector3 point, Vector3 normal,
     Vector3 *position, Vector3 *velocity)
 {
     float length = sqrtf(normal.x*normal.x + normal.y*normal.y + normal.z*normal.z);
-    if (length < 1e-6f) return false;
+    if (!position || !velocity || !(length >= 1e-6f) || !isfinite(length)) return false;
     normal.x /= length; normal.y /= length; normal.z /= length;
     float distance = (position->x-point.x)*normal.x +
                      (position->y-point.y)*normal.y +

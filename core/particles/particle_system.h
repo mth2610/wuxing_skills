@@ -1,8 +1,10 @@
 #ifndef PARTICLE_SYSTEM_H
 #define PARTICLE_SYSTEM_H
 
+#include <stddef.h>
 #include "core/color_gradient.h"
 #include "core/force_field.h"
+#include "core/particles/particle_travel.h"
 #include "core/skill_curve.h"
 #include "core/sprite_anim.h"
 #include "core/vfx_config.h"
@@ -198,15 +200,12 @@ static inline void ParticleConfig_Unify(ParticleConfig *cfg) {
   if (!cfg->animation.speedCurve) cfg->animation.speedCurve = cfg->speedCurve;
   if (!cfg->animation.alphaCurve) cfg->animation.alphaCurve = cfg->alphaCurve;
   if (!cfg->animation.emissiveCurve) cfg->animation.emissiveCurve = cfg->emissiveCurve;
-  if (cfg->render.gradient == NULL && cfg->gradient != NULL) {
+  if (cfg->render.gradient == NULL && cfg->gradient != NULL)
     cfg->render.gradient = cfg->gradient;
+  if (cfg->render.colorStart.a == 0 && cfg->render.colorEnd.a == 0 &&
+             (cfg->colorStart.a != 0 || cfg->colorEnd.a != 0)) {
     cfg->render.colorStart = cfg->colorStart;
     cfg->render.colorEnd = cfg->colorEnd;
-    cfg->render.tint = WHITE;
-  } else if (cfg->render.colorStart.a == 0 && cfg->colorStart.a != 0) {
-    cfg->render.colorStart = cfg->colorStart;
-    cfg->render.colorEnd = cfg->colorEnd;
-    cfg->render.gradient = cfg->gradient;
     cfg->render.tint = WHITE;
   }
   if (cfg->render.stretchStrength == 0.0f && cfg->stretchStrength != 0.0f) {
@@ -284,7 +283,8 @@ static inline void ParticleConfig_Unify(ParticleConfig *cfg) {
   if (cfg->gradient == NULL && cfg->render.gradient != NULL) {
     cfg->gradient = cfg->render.gradient;
   }
-  if (cfg->colorStart.a == 0 && cfg->render.colorStart.a != 0) {
+  if (cfg->colorStart.a == 0 && cfg->colorEnd.a == 0 &&
+      (cfg->render.colorStart.a != 0 || cfg->render.colorEnd.a != 0)) {
     cfg->colorStart = cfg->render.colorStart;
     cfg->colorEnd = cfg->render.colorEnd;
   }
@@ -324,6 +324,8 @@ void ParticleSystem_SpawnLegacy(ParticleConfig config);
 enum { PS_SURFACE_OVERLAY = -1 };
 void ParticleSystem_ClearSurfaceOverlay(int owner);
 void ParticleSystem_DrawSurfaceOverlays(Camera3D camera, Texture2D texture);
+/* Internal. The manager already unified this copy. Returns true only on allocation. */
+bool ParticleSystem_TrySpawnCanonical(ParticleConfig config, int emitterId, int renderMode);
 void ParticleSystem_SpawnFromEmitter(ParticleConfig config, int emitterId, int renderMode);
 typedef struct ParticleSurfaceSample { Vector3 position; float radius; } ParticleSurfaceSample;
 int ParticleSystem_GetSurfaceSamples(int emitterId, ParticleSurfaceSample *outSamples, int maxSamples);
@@ -479,15 +481,12 @@ static inline void ParticleRadialBurstConfig_Unify(ParticleRadialBurstConfig *cf
       cfg->physics.velocity = (Vector3){0.0f, cfg->upwardBias, 0.0f};
   }
   if (!cfg->physics.forceField) cfg->physics.forceField = cfg->forceField;
-  if (cfg->render.gradient == NULL && cfg->gradient != NULL) {
+  if (cfg->render.gradient == NULL && cfg->gradient != NULL)
     cfg->render.gradient = cfg->gradient;
+  if (cfg->render.colorStart.a == 0 && cfg->render.colorEnd.a == 0 &&
+             (cfg->colorStart.a != 0 || cfg->colorEnd.a != 0)) {
     cfg->render.colorStart = cfg->colorStart;
     cfg->render.colorEnd = cfg->colorEnd;
-    cfg->render.tint = WHITE;
-  } else if (cfg->render.colorStart.a == 0 && cfg->colorStart.a != 0) {
-    cfg->render.colorStart = cfg->colorStart;
-    cfg->render.colorEnd = cfg->colorEnd;
-    cfg->render.gradient = cfg->gradient;
     cfg->render.tint = WHITE;
   }
 
@@ -510,7 +509,8 @@ static inline void ParticleRadialBurstConfig_Unify(ParticleRadialBurstConfig *cf
   if (cfg->gradient == NULL && cfg->render.gradient != NULL) {
     cfg->gradient = cfg->render.gradient;
   }
-  if (cfg->colorStart.a == 0 && cfg->render.colorStart.a != 0) {
+  if (cfg->colorStart.a == 0 && cfg->colorEnd.a == 0 &&
+      (cfg->render.colorStart.a != 0 || cfg->render.colorEnd.a != 0)) {
     cfg->colorStart = cfg->render.colorStart;
     cfg->colorEnd = cfg->render.colorEnd;
   }

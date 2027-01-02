@@ -1,6 +1,8 @@
 #ifndef WUXING_GAS_OPTICS_INTERNAL_INL
 #define WUXING_GAS_OPTICS_INTERNAL_INL
 
+#include <math.h>
+
 typedef struct GasOpticalControls {
     float detailStrength;
     float shadowStrength;
@@ -29,11 +31,11 @@ static GasOpticalControls GasOpticalControls_Resolve(int kind,
         controls.detailStrength = 1.25f;
         controls.shadowStrength = 0.25f;
     }
-    if (detailStrength != 0.0f)
+    if (isfinite(detailStrength) && detailStrength != 0.0f)
         controls.detailStrength = GasOpticalControls_Clamp(detailStrength, 0.0f, 2.0f);
-    if (shadowStrength != 0.0f)
+    if (isfinite(shadowStrength) && shadowStrength != 0.0f)
         controls.shadowStrength = GasOpticalControls_Clamp(shadowStrength, 0.0f, 2.0f);
-    if (backgroundAdapt != 0.0f)
+    if (isfinite(backgroundAdapt) && backgroundAdapt != 0.0f)
         controls.backgroundAdapt = GasOpticalControls_Clamp(backgroundAdapt, 0.0f, 1.0f);
     return controls;
 }

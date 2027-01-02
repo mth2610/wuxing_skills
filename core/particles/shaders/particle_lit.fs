@@ -376,13 +376,19 @@ vec3 CompressFlameRadiance(vec3 col, float heat)
     return col;
 }
 
+float ParticleBackgroundLuma()
+{
+    if (u_bgAdapt <= 0.001 || any(lessThanEqual(u_resolution, vec2(0.0)))) return 0.0;
+    return texture(u_bgLuma, gl_FragCoord.xy / u_resolution).r * clamp(u_bgAdapt, 0.0, 1.0);
+}
+
 // Unified clean translucent fire shading shared across Shader Tongue (Mode 5),
 // Shader Puff (Mode 6), and Flipbook Flame Volume (Path A). Zero black soot;
 // gentle u_bgLuma-adaptive chromatic opacity prevents blue-snow washout without
 // turning low-heat wisps into opaque blood-red paint.
 vec4 ShadeTranslucentFire(vec3 rampCol, float heat, float mask, float heatBoost, float flicker)
 {
-    float bg = (u_resolution.x > 0.0) ? texture(u_bgLuma, gl_FragCoord.xy / u_resolution).r : 0.0;
+    float bg = ParticleBackgroundLuma();
     float brightBg = smoothstep(0.12, 0.50, bg);
 
     // Keep outer flame wisps rich vermilion-tangerine on snow without muddy soot
@@ -441,6 +447,8 @@ void main()
         float rnd = fragColor.b;
         float distort = (u_motionWarp > 0.0) ? u_motionWarp : 0.40;
         vec2 p = (fragTexCoord - 0.5) * 2.0;
+        float rawR = length(p);
+        if (rawR >= 1.0) discard;
         vec2 off = vec2(0.0, -age * 0.35);
 
         float w = texture(texture0, p * 0.22 + rnd * 1.3 + off).r - 0.5;
@@ -454,8 +462,7 @@ void main()
 
         float soft = (u_softFade > 0.0) ? SoftParticle_Factor(u_softFade) : 1.0;
         // Unwarped radial quad-border fade prevents warped billow from clipping at square UV edges
-        float rawR = length((fragTexCoord - 0.5) * 2.0);
-        float edgeMask = smoothstep(1.0, 0.62, rawR);
+        float edgeMask = 1.0 - smoothstep(0.62, 1.0, rawR);
         float fade = smoothstep(0.0, 0.05, age) * (1.0 - smoothstep(0.55, 1.0, age)) * edgeMask;
         float softVal = (u_smokeGain > 0.0) ? u_smokeGain : 0.5;
         float density = smoothstep(0.05, 0.05 + softVal * 0.5, field);
@@ -525,7 +532,7 @@ void main()
         float mask = mix(cloudMask, gritMask, isGrit);
 
         float soft = (u_softFade > 0.0) ? SoftParticle_Factor(u_softFade) : 1.0;
-        float bg = (u_resolution.x > 0.0) ? texture(u_bgLuma, gl_FragCoord.xy / u_resolution).r : 0.0;
+        float bg = ParticleBackgroundLuma();
         float brightBg = smoothstep(0.18, 0.65, bg);
         float alpha = clamp(mask * mix(1.08, 1.24, brightBg), 0.0, 1.0) * fadeA * soft;
         if (alpha < 0.005) discard;
@@ -578,9 +585,12 @@ void main()
     }
 
     // ── Precompute derivatives BEFORE any non-uniform discard in Modes 0..4 ──
-    vec3 V = SafeNormalize(viewPos - fragPosition, vec3(0.0, 0.0, 1.0));
-    vec3 quadT, quadB;
-    ParticleTangentBasis(V, quadT, quadB);
+    bool needsLighting = u_lightingStrength > 0.0 || u_sixWayLighting > 0.5 || u_volumeSheet > 0.5;
+    vec3 V = vec3(0.0, 0.0, 1.0), quadT = vec3(1,0,0), quadB = vec3(0,-1,0);
+    if (needsLighting) {
+        V = SafeNormalize(viewPos - fragPosition, V);
+        ParticleTangentBasis(V, quadT, quadB);
+    }
     vec2 quadLocalUV = GetQuadLocalUV(fragTexCoord);
 
     vec2 sampleUV = fragTexCoord;
@@ -657,7 +667,9 @@ void main()
     // Compute analytic/derivative local normal BEFORE any discard so dFdx(texA)
     // is always evaluated in uniform control flow across the 2x2 pixel quad.
     float normalSourceAlpha = (u_volumeSheet > 0.5) ? texelColor.a : (texelColor.a * vtxColor.a);
-    vec3 localHemisphereN = ParticleNormalLocal(quadLocalUV, normalSourceAlpha);
+    vec3 localHemisphereN = vec3(0.0,0.0,1.0);
+    if (needsLighting) localHemisphereN = ParticleNormalLocal(quadLocalUV, normalSourceAlpha);
+    if (u_volumeSheet < 0.5 && normalSourceAlpha < 0.01) discard;
 
     float soft = (u_softFade > 0.0) ? SoftParticle_Factor(u_softFade) : 1.0;
 
@@ -714,7 +726,7 @@ void main()
             // preserves 3D puff relief via a bounded lighting floor so white mist
             // never collapses to black soot under night lighting, while u_bgLuma
             // deepens internal shadow folds toward u_smokeTint on bright white plates.
-            float bg = (u_resolution.x > 0.0) ? texture(u_bgLuma, gl_FragCoord.xy / u_resolution).r : 0.0;
+            float bg = ParticleBackgroundLuma();
             float brightBg = smoothstep(0.18, 0.65, bg);
             float relief = clamp(ao * (0.58 + 1.15 * texelColor.r), 0.0, 1.0);
             float ndotl = clamp(dot(smokeN, L) * 0.5 + 0.5, 0.0, 1.0);
@@ -836,7 +848,6 @@ void main()
 
     // ── STANDARD SPRITE / SIX-WAY SMOKE PATH ─────────────────────────────────
     vec4 base = texelColor * vtxColor;
-    if (base.a < 0.01) discard;
 
     if (u_softDebug > 0.5)
     {

@@ -1,4 +1,4 @@
-#include "maps/toolkit/map_shadow.h"
+#include "maps/toolkit/map_shadow_world.h"
 
 #include "core/gfx_quality.h"
 #include "environment/env_shadow.h"
@@ -122,7 +122,7 @@ void MapShadow_AttachMaterial(Material *material)
 
 // Must run inside the shader's active scope (BeginShaderMode ... EndShaderMode), like every
 // other custom-uniform upload in this toolkit.
-void MapShadow_UpdateShader(Shader shader)
+static void MapShadow_UpdateInternal(Shader shader, bool worldSpace)
 {
     if (shader.id == 0)
         return;
@@ -189,12 +189,13 @@ void MapShadow_UpdateShader(Shader shader)
     // shader/view space despite its historical world-space name. Fold the
     // inverse view into both light matrices, exactly like ground_shadow.c does
     // for immediate geometry.
-    const Matrix worldFromShaderSpace = MatrixInvert(rlGetMatrixTransform());
+    // Instanced nature shaders already construct positions in absolute world space.
+    const Matrix worldFromShaderSpace = worldSpace ? (Matrix){0} : MatrixInvert(rlGetMatrixTransform());
 
     float shadowMetrics[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     if (needDynamicVP)
     {
-        const Matrix dynVP = MatrixMultiply(worldFromShaderSpace, EnvShadow_GetLightVP());
+        const Matrix dynVP = worldSpace ? EnvShadow_GetLightVP() : MatrixMultiply(worldFromShaderSpace, EnvShadow_GetLightVP());
         if (needMetrics)
         {
             const float r0Sq = fmaxf(dynVP.m0 * dynVP.m0 + dynVP.m4 * dynVP.m4 + dynVP.m8 * dynVP.m8, 1e-12f);
@@ -207,7 +208,7 @@ void MapShadow_UpdateShader(Shader shader)
 
     if (needStaticVP)
     {
-        const Matrix statVP = MatrixMultiply(worldFromShaderSpace, EnvShadow_GetStaticLightVP());
+        const Matrix statVP = worldSpace ? EnvShadow_GetStaticLightVP() : MatrixMultiply(worldFromShaderSpace, EnvShadow_GetStaticLightVP());
         if (needMetrics)
         {
             const float r0Sq = fmaxf(statVP.m0 * statVP.m0 + statVP.m4 * statVP.m4 + statVP.m8 * statVP.m8, 1e-12f);
@@ -219,4 +220,14 @@ void MapShadow_UpdateShader(Shader shader)
     }
     if (cache->locShadowMetrics >= 0)
         SetShaderValue(shader, cache->locShadowMetrics, shadowMetrics, SHADER_UNIFORM_VEC4);
+}
+
+void MapShadow_UpdateShader(Shader shader)
+{
+    MapShadow_UpdateInternal(shader, false);
+}
+
+void MapShadow_UpdateWorldShader(Shader shader)
+{
+    MapShadow_UpdateInternal(shader, true);
 }

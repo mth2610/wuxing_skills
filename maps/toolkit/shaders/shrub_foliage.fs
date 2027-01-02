@@ -61,7 +61,7 @@ void main()
     }
 
     float dynCov = 0.0;
-    float shadow = (v_lightSpace.w > 0.0)
+    float shadow = (v_lightSpace.w > 0.0 || v_staticLightSpace.w > 0.0)
         ? MapShadowVisibilityCovLS(v_lightSpace, v_staticLightSpace, N, L, dynCov)
         : 1.0;
     float directVis = shadow * Environment_CloudVisibility(u_cloudNoise, fragPosition);

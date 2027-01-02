@@ -13,10 +13,19 @@ typedef struct GpuParticleFieldLease {
  * Axis values are copied, never borrowed. Zero lifetime is lookup-only. */
 typedef struct GpuParticleFieldLeaseKey { float origin[3], direction[3]; } GpuParticleFieldLeaseKey;
 
-static inline int GpuParticleFieldLease_RegisterKeyed(GpuParticleFieldLease *leases,
+/* At most two keys change on spawn. Save only the records actually modified.
+ * Undo in reverse order when parent registration fails, even for equal keys. */
+typedef struct GpuParticleFieldUndo {
+    int slot;
+    GpuParticleFieldLease lease;
+    GpuParticleFieldLeaseKey key;
+} GpuParticleFieldUndo;
+
+static inline int GpuParticleFieldLease_RegisterTracked(GpuParticleFieldLease *leases,
     GpuParticleFieldLeaseKey *keys, int capacity, const void *field,
-    const GpuParticleFieldLeaseKey *key, float lifetime)
+    const GpuParticleFieldLeaseKey *key, float lifetime, GpuParticleFieldUndo *undo)
 {
+    if (undo) undo->slot = -1;
     if (!leases || !field || capacity <= 0 || !isfinite(lifetime) || lifetime < 0.0f ||
         ((keys == NULL) != (key == NULL))) return -1;
     if (key) for (int j=0;j<3;j++)
@@ -30,13 +39,33 @@ static inline int GpuParticleFieldLease_RegisterKeyed(GpuParticleFieldLease *lea
         if (keys) for (int j=0;j<3;j++)
             if (keys[i].origin[j] != key->origin[j] || keys[i].direction[j] != key->direction[j]) match=false;
         if (!match) continue;
-        if (lifetime > leases[i].remaining) leases[i].remaining = lifetime;
+        if (lifetime > leases[i].remaining) {
+            if (undo) {
+                undo->slot = i;
+                undo->lease = leases[i];
+                if (keys) undo->key = keys[i];
+            }
+            leases[i].remaining = lifetime;
+        }
         return i;
     }
     if (freeSlot < 0 || lifetime <= 0.0f) return -1;
+    if (undo) {
+        undo->slot = freeSlot;
+        undo->lease = leases[freeSlot];
+        if (keys) undo->key = keys[freeSlot];
+    }
     leases[freeSlot] = (GpuParticleFieldLease){field, lifetime};
     if (keys) keys[freeSlot] = *key;
     return freeSlot;
+}
+
+static inline int GpuParticleFieldLease_RegisterKeyed(GpuParticleFieldLease *leases,
+    GpuParticleFieldLeaseKey *keys, int capacity, const void *field,
+    const GpuParticleFieldLeaseKey *key, float lifetime)
+{
+    return GpuParticleFieldLease_RegisterTracked(leases, keys, capacity,
+                                                  field, key, lifetime, NULL);
 }
 
 /* Legacy pointer-only registry for callers that do not need dynamic axes. */

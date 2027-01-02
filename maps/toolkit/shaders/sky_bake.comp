@@ -88,7 +88,7 @@ float fbm3(vec3 p) {
 
 void main() {
     ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
-    if (coord.x >= u_outSize.x || coord.y >= u_outSize.y) return;
+    if (any(greaterThanEqual(coord, min(u_outSize, imageSize(u_outSky))))) return;
 
     vec2 uv = (vec2(coord) + 0.5) / vec2(u_outSize);
     float az = (uv.x - 0.5) * 6.2831853;

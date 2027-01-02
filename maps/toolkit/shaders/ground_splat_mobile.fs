@@ -132,10 +132,6 @@ void main()
         uvDx = dFdx(tiledUV);
         uvDy = dFdy(tiledUV);
     }
-    TerrainTiles tiles = TerrainProject(fragWorldPos.xz);
-    vec2 bed = TerrainSediment(fragWorldPos.xz);
-    float footprint = max(length(wpDx), length(wpDy));
-    float grainFade = 1.0 - smoothstep(0.020, 0.095, footprint);
 
     float lightLenSq = dot(lightDir, lightDir);
     vec3 light = (lightLenSq > 0.01) ? (-lightDir * inversesqrt(lightLenSq)) : vec3(0.0, 1.0, 0.0);
@@ -160,21 +156,28 @@ void main()
         }
     }
 
+    TerrainTiles tiles = TerrainProject(fragWorldPos.xz);
+    float footprint = sqrt(max(dot(wpDx, wpDx), dot(wpDy, wpDy)));
+    float grainFade = 1.0 - smoothstep(0.020, 0.095, footprint);
+    vec2 bed = TerrainSedimentLod(fragWorldPos.xz, grainFade > 0.0);
     vec3 viewVec = viewPos - fragWorldPos;
     float camDistSqXZ = dot(viewVec.xz, viewVec.xz);
 
     // ---- 2. Path & Shoreline Distance ----
     float meadowRoots = 0.0;
-    vec4 ecology = vec4(1.0, 0.6, 0.0, 0.5);
+    float colony = 0.0;
     float distToPath = 1000.0;
     float shoreFactor = 0.0;
     float lakeDepthFactor = 0.0;
     float smoothSignedShore = 1000.0;
     if (u_ecologyEnabled != 0) {
         vec2 ecoUV = clamp((fragWorldPos.xz - u_ecologyRect.xy) / max(u_ecologyRect.zw, vec2(0.0001)), vec2(0.0), vec2(1.0));
-        ecology = textureLod(u_ecology, ecoUV, 0.0);
         vec3 decodedDist = textureLod(u_ecologyDistance, ecoUV, 0.0).rgb;
-        if (u_ecologyEnabled == 2) meadowRoots = decodedDist.b;
+        if (u_ecologyEnabled == 2) {
+            meadowRoots = decodedDist.b;
+            if (meadowRoots != 0.0)
+                colony = textureLod(u_ecology, ecoUV, 0.0).r * meadowRoots;
+        }
         distToPath = decodedDist.r * 5.1 - 0.5;
         smoothSignedShore = decodedDist.g * 5.5 - 3.1;
         if (smoothSignedShore < 0.0) {
@@ -326,7 +329,7 @@ void main()
         if (u_ecologyEnabled == 2) {
             float eligible = 1.0 - max(nonLushBiome, U_ALPINE_BIOME);
             grassAlbedo = MeadowGround(grassAlbedo, targetCanopyColor, meadowRoots,
-                                       ecology.r * meadowRoots, eligible, length(viewVec));
+                                       colony, eligible, length(viewVec));
         }
         float gluma = dot(grassAlbedo, vec3(0.2126, 0.7152, 0.0722));
         grassAlbedo = mix(vec3(gluma), grassAlbedo, GS_GRASS_CHROMA);

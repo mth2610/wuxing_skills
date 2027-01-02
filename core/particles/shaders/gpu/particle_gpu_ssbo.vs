@@ -14,7 +14,7 @@ struct GpuParticleData {
     vec4 ff_data;        // y = stretchStrength (ff_pad0)
     vec4 route_data;     // x=emitter id, y=render mode, z=travel slot, w=waypoint
     vec4 impact_data;    // x=impact age, y=impact active, z=wind, w=blendMode
-    vec4 formation_data; // xyz = per-particle offset from formation origin
+    vec4 formation_data; // xyz = formation offset, w = minimum stretch speed
 };
 
 layout(std430, binding = 0) readonly buffer ParticleBuffer {
@@ -79,7 +79,8 @@ void main() {
         float vy = dot(vel, u_up);
         float screenSpeedSq = vx * vx + vy * vy;
 
-        if (screenSpeedSq > 0.0025) { // > 0.05^2
+        float minSpeed = max(0.05, particles[id].formation_data.w);
+        if (screenSpeedSq > minSpeed * minSpeed) {
             float invSpeed    = inversesqrt(screenSpeedSq);
             float screenSpeed = screenSpeedSq * invSpeed;
             vec2 dir2D        = vec2(vx, vy) * invSpeed;

@@ -91,7 +91,7 @@ float FogLayerModulation(vec3 a, vec3 b) {
     float banks = FogValueNoise2D(q * vec2(0.028, 0.049), 5.37);
     float wisps = (fine > 0.02) ? FogValueNoise2D(q * vec2(0.082, 0.182), 17.8) : 0.5;
     float field = banks + 0.48 * fine * (wisps - 0.5);
-    return 1.0 + u_layerVariation * broad * (1.8 * smoothstep(0.19, 0.81, field) - 0.9);
+    return max(0.0, 1.0 + u_layerVariation * broad * (1.8 * smoothstep(0.19, 0.81, field) - 0.9));
 }
 
 // Shared world-space wind-mist wisp field (mode == 6): 4-corner 2D noise with

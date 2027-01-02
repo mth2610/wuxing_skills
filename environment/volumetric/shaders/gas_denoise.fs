@@ -49,7 +49,11 @@ void main() {
     float weight2 = exp2(-abs(sampleDepth - centerDepth) * 1.5);
     sampleDepth = Gas_ViewDepth(uv3);
     float weight3 = exp2(-abs(sampleDepth - centerDepth) * 1.5);
-    float weightSum = max(weight0 + weight1 + weight2 + weight3, 1e-5);
+    float weightSum = weight0 + weight1 + weight2 + weight3;
+    if (weightSum <= 1e-5) {
+        finalColor = texture(texture0, fragTexCoord) * fragColor;
+        return;
+    }
     finalColor = (color0 * weight0 + color1 * weight1 +
                   color2 * weight2 + color3 * weight3) /
                  weightSum * fragColor;

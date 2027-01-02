@@ -2,6 +2,7 @@
 // once at map init and submitted as a small number of opaque draw calls.
 
 #include <limits.h>
+#include "maps/toolkit/map_shadow_world.h"
 
 static Shader s_natureOpaqueShader = {0};
 static Shader s_natureCutoutShader = {0};
@@ -358,8 +359,9 @@ typedef struct
     int windImpactRadius;
     int windImpactStrength;
     int windImpactAge;
-    int lightVP;
-    int staticLightVP;
+    int shadowMap;
+    int staticShadowMap;
+    int cloudNoise;
     int windCacheEnabled;
     int windCacheRegion;
     int windCacheScale;
@@ -466,8 +468,9 @@ static NatureShaderLocs *Nature_GetCachedLocsMutable(Shader shader)
     locs->windImpactRadius = GetShaderLocation(shader, "u_windImpactRadius");
     locs->windImpactStrength = GetShaderLocation(shader, "u_windImpactStrength");
     locs->windImpactAge = GetShaderLocation(shader, "u_windImpactAge");
-    locs->lightVP = GetShaderLocation(shader, "u_lightVP");
-    locs->staticLightVP = GetShaderLocation(shader, "u_staticLightVP");
+    locs->shadowMap = GetShaderLocation(shader, "shadowMap");
+    locs->staticShadowMap = GetShaderLocation(shader, "staticShadowMap");
+    locs->cloudNoise = GetShaderLocation(shader, "u_cloudNoise");
     locs->windCacheEnabled = GetShaderLocation(shader, "u_windCacheEnabled");
     locs->windCacheRegion = GetShaderLocation(shader, "u_windCacheRegion");
     locs->windCacheScale = GetShaderLocation(shader, "u_windCacheScale");
@@ -763,8 +766,58 @@ static void Nature_BeginWindReceiverShader(Shader shader)
     BeginShaderMode(shader); // WIND_RECEIVER_UNIFORM_SCOPE
 }
 
+// Raw instanced draws bypass DrawMesh's material bindings. Reserve 0 for
+// instances, 6 for the atlas and 7 for bark/waves, as in the meadow path.
+static bool s_natureInstancePass;
+static unsigned int s_natureInstanceMask;
+
+static void Nature_BeginInstanceReceiver(Shader shader)
+{
+    Nature_BeginWindReceiverShader(shader);
+    s_natureInstancePass = true;
+}
+
+static void Nature_BindInstanceTexture(Shader shader, int loc, int unit, unsigned int id)
+{
+    if (loc < 0) return;
+    rlActiveTextureSlot(unit);
+    rlEnableTexture(id ? id : rlGetTextureIdDefault());
+    SetShaderValue(shader, loc, &unit, SHADER_UNIFORM_INT);
+    s_natureInstanceMask |= 1u << unit;
+}
+
+static void Nature_BindInstanceReceivers(Shader shader, const NatureShaderLocs *locs, bool caster)
+{
+    if (!s_natureInstancePass || s_natureInstanceMask) return;
+    Nature_BindInstanceTexture(shader, locs->windCacheMap, 1, s_natureMacroTexture.id);
+    Nature_BindInstanceTexture(shader, locs->interactionMap, 2, s_natureInteractionTexture.id);
+    if (!caster)
+    {
+        // Velocity shaders use unit 3 for previous interaction and have no cloud sampler.
+        if (locs->cloudNoise >= 0)
+            Nature_BindInstanceTexture(shader, locs->cloudNoise, 3, Environment_GetCloudShadowFrame().noiseTexture.id);
+        if (locs->shadowMap >= 0)
+            Nature_BindInstanceTexture(shader, locs->shadowMap, 4, EnvShadow_GetShadowMap().id);
+        if (locs->staticShadowMap >= 0)
+            Nature_BindInstanceTexture(shader, locs->staticShadowMap, 5, EnvShadow_GetStaticShadowMap().id);
+    }
+    rlActiveTextureSlot(0);
+}
+
 static void Nature_EndWindReceiverShader(void)
 {
+    if (s_natureInstancePass)
+    {
+        for (int i = 1; i <= 5; ++i)
+        {
+            if (!(s_natureInstanceMask & (1u << i))) continue;
+            rlActiveTextureSlot(i);
+            rlDisableTexture();
+        }
+        rlActiveTextureSlot(0);
+        s_natureInstanceMask = 0;
+        s_natureInstancePass = false;
+    }
     EndShaderMode(); // WIND_RECEIVER_UNIFORM_SCOPE
 }
 
@@ -2836,7 +2889,7 @@ static void Nature_UpdateWindFieldShader(Shader shader, NatureShaderLocs *locs,
                 SetShaderValue(shader, locs->windCacheScale, &s_natureMacroScale, SHADER_UNIFORM_FLOAT);
             if (locs->windCacheTimeRange >= 0)
                 SetShaderValue(shader, locs->windCacheTimeRange, &s_natureMacroTimeRange, SHADER_UNIFORM_VEC2);
-            if (locs->windCacheMap >= 0)
+            if (!s_natureInstancePass && locs->windCacheMap >= 0)
                 SetShaderValueTexture(shader, locs->windCacheMap, s_natureMacroTexture);
         }
         locs->lastWindCacheEnabled = cacheEnabled;
@@ -3005,7 +3058,7 @@ static void Nature_UpdateShader(Shader shader, float time, Vector2 windDirection
         {
             if (locs->interactionCenter >= 0)
                 SetShaderValue(shader, locs->interactionCenter, &s_natureInteractionCenter, SHADER_UNIFORM_VEC2);
-            if (locs->interactionMap >= 0)
+            if (!s_natureInstancePass && locs->interactionMap >= 0)
                 SetShaderValueTexture(shader, locs->interactionMap, s_natureInteractionTexture);
         }
 
@@ -3045,11 +3098,8 @@ static void Nature_UpdateShader(Shader shader, float time, Vector2 windDirection
             }
         }
 
-        MapShadow_UpdateShader(shader);
-        if (EnvShadow_IsEnabled() && locs->lightVP >= 0)
-            SetShaderValueMatrix(shader, locs->lightVP, EnvShadow_GetLightVP());
-        if (EnvShadow_HasStaticCache() && locs->staticLightVP >= 0)
-            SetShaderValueMatrix(shader, locs->staticLightVP, EnvShadow_GetStaticLightVP());
+        if (locs->shadowMap >= 0 || locs->staticShadowMap >= 0)
+            MapShadow_UpdateWorldShader(shader);
     }
 
     // Version-stamped: zero GPU upload when unchanged across frames, instant update if changed mid-frame
@@ -3063,6 +3113,7 @@ static void Nature_UpdateShader(Shader shader, float time, Vector2 windDirection
     }
 
     Nature_UpdateWindFieldShader(shader, locs, windDirection, responseKind, windStrength, firstUploadThisFrame);
+    Nature_BindInstanceReceivers(shader, locs, false);
 
     int textured = useTexture ? 1 : 0;
     if (firstUploadThisFrame || locs->lastUseTexture != textured)
@@ -3136,7 +3187,7 @@ static void Nature_UpdateShadowShader(Shader shader, float time, Vector2 windDir
         {
             if (locs->interactionCenter >= 0)
                 SetShaderValue(shader, locs->interactionCenter, &s_natureInteractionCenter, SHADER_UNIFORM_VEC2);
-            if (locs->interactionMap >= 0)
+            if (!s_natureInstancePass && locs->interactionMap >= 0)
                 SetShaderValueTexture(shader, locs->interactionMap, s_natureInteractionTexture);
         }
 
@@ -3173,6 +3224,7 @@ static void Nature_UpdateShadowShader(Shader shader, float time, Vector2 windDir
     }
 
     Nature_UpdateWindFieldShader(shader, locs, windDirection, responseKind, windStrength, firstUploadThisFrame);
+    Nature_BindInstanceReceivers(shader, locs, true);
 
     int textured = useTexture ? 1 : 0;
     if (firstUploadThisFrame || locs->lastUseTexture != textured)

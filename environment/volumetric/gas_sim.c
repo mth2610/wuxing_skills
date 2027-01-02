@@ -4,6 +4,17 @@
 #include <stddef.h>
 #include <string.h>
 
+static bool GasSim_Valid(const GasSim *sim) {
+    return sim && sim->width >= 3 && sim->width <= GAS_SIM_MAX_X &&
+        sim->height >= 3 && sim->height <= GAS_SIM_MAX_Y &&
+        sim->depth >= 3 && sim->depth <= GAS_SIM_MAX_Z &&
+        sim->cellCount == sim->width * sim->height * sim->depth;
+}
+
+static bool GasSim_FiniteVec(GasSimVec3 v) {
+    return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
+}
+
 static int GasSim_Index(const GasSim *sim, int x, int y, int z) {
     return (z * sim->height + y) * sim->width + x;
 }
@@ -15,7 +26,7 @@ static int GasSim_ClampInt(int value, int low, int high) {
 }
 
 static float GasSim_Clamp01(float value) {
-    if (value < 0.0f) return 0.0f;
+    if (!(value > 0.0f)) return 0.0f;
     if (value > 1.0f) return 1.0f;
     return value;
 }
@@ -67,9 +78,16 @@ static void GasSim_Advect3(const GasSim *sim,
             int rowOffset = zOffset + y * strideY;
             int i = rowOffset + 1;
             for (int x = 1; x < sim->width - 1; ++x, ++i) {
-                float px = (float)x - sim->velocityX[i] * dt;
-                float py = (float)y - sim->velocityY[i] * dt;
-                float pz = (float)z - sim->velocityZ[i] * dt;
+                float vx = sim->velocityX[i], vy = sim->velocityY[i], vz = sim->velocityZ[i];
+                if (vx == 0.0f && vy == 0.0f && vz == 0.0f) {
+                    dst0[i] = src0[i] * decay0;
+                    dst1[i] = src1[i] * decay1;
+                    dst2[i] = src2[i] * decay2;
+                    continue;
+                }
+                float px = (float)x - vx * dt;
+                float py = (float)y - vy * dt;
+                float pz = (float)z - vz * dt;
 
                 px = GasSim_ClampBacktrace(px, maxX);
                 py = GasSim_ClampBacktrace(py, maxY);
@@ -88,13 +106,16 @@ static void GasSim_Advect3(const GasSim *sim,
                 float tz = pz - (float)z0;
 
                 int i000 = z0 * strideZ + y0 * strideY + x0;
-                int i100 = z0 * strideZ + y0 * strideY + x1;
-                int i010 = z0 * strideZ + y1 * strideY + x0;
-                int i110 = z0 * strideZ + y1 * strideY + x1;
-                int i001 = z1 * strideZ + y0 * strideY + x0;
-                int i101 = z1 * strideZ + y0 * strideY + x1;
-                int i011 = z1 * strideZ + y1 * strideY + x0;
-                int i111 = z1 * strideZ + y1 * strideY + x1;
+                int dx = x1 - x0;
+                int dy = (y1 - y0) * strideY;
+                int dz = (z1 - z0) * strideZ;
+                int i100 = i000 + dx;
+                int i010 = i000 + dy;
+                int i110 = i010 + dx;
+                int i001 = i000 + dz;
+                int i101 = i001 + dx;
+                int i011 = i001 + dy;
+                int i111 = i011 + dx;
 
                 /* Field 0 */
                 float c00 = src0[i000] + (src0[i100] - src0[i000]) * tx;
@@ -229,7 +250,7 @@ bool GasSim_Init(GasSim *sim, int width, int height, int depth) {
 }
 
 void GasSim_Clear(GasSim *sim) {
-    if (sim == NULL) return;
+    if (!GasSim_Valid(sim)) return;
     int width = sim->width;
     int height = sim->height;
     int depth = sim->depth;
@@ -241,49 +262,55 @@ void GasSim_Clear(GasSim *sim) {
 }
 
 int GasSim_GetCellCount(const GasSim *sim) {
-    return sim != NULL ? sim->cellCount : 0;
+    return GasSim_Valid(sim) ? sim->cellCount : 0;
 }
 
 void GasSim_InjectSphere(GasSim *sim, GasSimInjection injection) {
-    if (sim == NULL || sim->cellCount <= 0 || injection.radius <= 0.0f) return;
+    if (!GasSim_Valid(sim) || !isfinite(injection.radius) || injection.radius <= 0.0f ||
+        !GasSim_FiniteVec(injection.position) || !GasSim_FiniteVec(injection.velocity) ||
+        !isfinite(injection.density) || !isfinite(injection.temperature) ||
+        !isfinite(injection.reaction)) return;
     float shortest = (float)sim->width;
     if ((float)sim->height < shortest) shortest = (float)sim->height;
     if ((float)sim->depth < shortest) shortest = (float)sim->depth;
-    float radius = fmaxf(0.5f, injection.radius * shortest);
+    // Clamp only the conversion bounds, not the authored falloff.
+    float radius = fmaxf(0.5f, fminf(injection.radius, 1e10f) * shortest);
+    float invRadius = 1.0f / radius;
+    float radiusSq = radius * radius;
     float cx = GasSim_Clamp01(injection.position.x) * (float)(sim->width - 1);
     float cy = GasSim_Clamp01(injection.position.y) * (float)(sim->height - 1);
     float cz = GasSim_Clamp01(injection.position.z) * (float)(sim->depth - 1);
 
-    int minX = GasSim_ClampInt((int)floorf(cx - radius), 1, sim->width - 2);
-    int maxX = GasSim_ClampInt((int)ceilf(cx + radius), 1, sim->width - 2);
-    int minY = GasSim_ClampInt((int)floorf(cy - radius), 1, sim->height - 2);
-    int maxY = GasSim_ClampInt((int)ceilf(cy + radius), 1, sim->height - 2);
-    int minZ = GasSim_ClampInt((int)floorf(cz - radius), 1, sim->depth - 2);
-    int maxZ = GasSim_ClampInt((int)ceilf(cz + radius), 1, sim->depth - 2);
+    int minX = GasSim_ClampInt((int)floorf(fmaxf(cx - radius, 1.0f)), 1, sim->width - 2);
+    int maxX = GasSim_ClampInt((int)ceilf(fminf(cx + radius, (float)(sim->width - 2))), 1, sim->width - 2);
+    int minY = GasSim_ClampInt((int)floorf(fmaxf(cy - radius, 1.0f)), 1, sim->height - 2);
+    int maxY = GasSim_ClampInt((int)ceilf(fminf(cy + radius, (float)(sim->height - 2))), 1, sim->height - 2);
+    int minZ = GasSim_ClampInt((int)floorf(fmaxf(cz - radius, 1.0f)), 1, sim->depth - 2);
+    int maxZ = GasSim_ClampInt((int)ceilf(fminf(cz + radius, (float)(sim->depth - 2))), 1, sim->depth - 2);
     for (int z = minZ; z <= maxZ; ++z) {
         for (int y = minY; y <= maxY; ++y) {
             for (int x = minX; x <= maxX; ++x) {
                 float dx = (float)x - cx;
                 float dy = (float)y - cy;
                 float dz = (float)z - cz;
-                float distance = sqrtf(dx * dx + dy * dy + dz * dz);
-                if (distance >= radius) continue;
-                float falloff = 1.0f - distance / radius;
+                float distanceSq = dx * dx + dy * dy + dz * dz;
+                if (distanceSq >= radiusSq) continue;
+                float falloff = 1.0f - sqrtf(distanceSq) * invRadius;
                 falloff *= falloff * (3.0f - 2.0f * falloff);
                 int i = GasSim_Index(sim, x, y, z);
                 sim->velocityX[i] += injection.velocity.x * falloff;
                 sim->velocityY[i] += injection.velocity.y * falloff;
                 sim->velocityZ[i] += injection.velocity.z * falloff;
-                sim->density[i] = fminf(1.0f, sim->density[i] + injection.density * falloff);
-                sim->temperature[i] = fminf(1.0f, sim->temperature[i] + injection.temperature * falloff);
-                sim->reaction[i] = fminf(1.0f, sim->reaction[i] + injection.reaction * falloff);
+                sim->density[i] = GasSim_Clamp01(sim->density[i] + injection.density * falloff);
+                sim->temperature[i] = GasSim_Clamp01(sim->temperature[i] + injection.temperature * falloff);
+                sim->reaction[i] = GasSim_Clamp01(sim->reaction[i] + injection.reaction * falloff);
             }
         }
     }
 }
 
 float GasSim_GetMeanAbsDivergence(const GasSim *sim) {
-    if (sim == NULL || sim->cellCount <= 0) return 0.0f;
+    if (!GasSim_Valid(sim)) return 0.0f;
     double sum = 0.0;
     int count = 0;
     for (int z = 1; z < sim->depth - 1; ++z) {
@@ -324,11 +351,15 @@ static void GasSim_PressureIteration(int width, int height, int depth,
 }
 
 void GasSim_ProjectVelocity(GasSim *sim, int pressureIterations) {
-    if (sim == NULL || sim->cellCount <= 0) return;
+    if (!GasSim_Valid(sim)) return;
     if (pressureIterations < 1) pressureIterations = 1;
     if (pressureIterations > 64) pressureIterations = 64;
-    memset(sim->pressure, 0, (size_t)sim->cellCount * sizeof(float));
-    memset(sim->pressureScratch, 0, (size_t)sim->cellCount * sizeof(float));
+    // Pick the initial source by iteration parity so the result always lands
+    // in the public pressure array; only destination boundary needs clearing.
+    float *pressure = (pressureIterations & 1) ? sim->pressureScratch : sim->pressure;
+    float *scratch = (pressureIterations & 1) ? sim->pressure : sim->pressureScratch;
+    memset(pressure, 0, (size_t)sim->cellCount * sizeof(float));
+    GasSim_ClearBoundary(sim, scratch);
 
     int w = sim->width;
     int h = sim->height;
@@ -353,15 +384,9 @@ void GasSim_ProjectVelocity(GasSim *sim, int pressureIterations) {
         }
     }
 
-    float *pressure = sim->pressure;
-    float *scratch = sim->pressureScratch;
     for (int iteration = 0; iteration < pressureIterations; ++iteration) {
         GasSim_PressureIteration(w, h, d, sim->divergence, pressure, scratch);
         GasSim_Swap(&pressure, &scratch);
-    }
-
-    if (pressure != sim->pressure) {
-        memcpy(sim->pressure, pressure, (size_t)sim->cellCount * sizeof(float));
     }
 
     for (int z = 1; z < d - 1; ++z) {
@@ -388,7 +413,11 @@ void GasSim_ProjectVelocity(GasSim *sim, int pressureIterations) {
 }
 
 void GasSim_Step(GasSim *sim, float dt, const GasSimConfig *config) {
-    if (sim == NULL || config == NULL || sim->cellCount <= 0 || dt <= 0.0f) return;
+    if (!GasSim_Valid(sim) || !config || !isfinite(dt) || dt <= 0.0f ||
+        !isfinite(config->buoyancy) || !isfinite(config->smokeWeight) ||
+        !isfinite(config->vorticityStrength) || !isfinite(config->velocityDissipation) ||
+        !isfinite(config->densityDissipation) || !isfinite(config->temperatureDissipation) ||
+        !isfinite(config->reactionDissipation)) return;
     if (dt > 0.1f) dt = 0.1f;
 
     GasSim_Advect3(sim, sim->velocityX, sim->velocityY, sim->velocityZ,
@@ -397,13 +426,11 @@ void GasSim_Step(GasSim *sim, float dt, const GasSimConfig *config) {
                    config->velocityDissipation);
     memcpy(sim->velocityX, sim->velocityScratchX,
            (size_t)sim->cellCount * sizeof(float));
-    memcpy(sim->velocityY, sim->velocityScratchY,
-           (size_t)sim->cellCount * sizeof(float));
     memcpy(sim->velocityZ, sim->velocityScratchZ,
            (size_t)sim->cellCount * sizeof(float));
 
     for (int i = 0; i < sim->cellCount; ++i) {
-        sim->velocityY[i] += dt * (config->buoyancy * sim->temperature[i] -
+        sim->velocityY[i] = sim->velocityScratchY[i] + dt * (config->buoyancy * sim->temperature[i] -
                                    config->smokeWeight * sim->density[i]);
     }
     GasSim_ApplyVorticityConfinement(sim, dt, config->vorticityStrength);
@@ -422,31 +449,31 @@ void GasSim_Step(GasSim *sim, float dt, const GasSimConfig *config) {
 }
 
 float GasSim_GetTotalDensity(const GasSim *sim) {
-    if (sim == NULL) return 0.0f;
+    if (!GasSim_Valid(sim)) return 0.0f;
     double sum = 0.0;
     for (int i = 0; i < sim->cellCount; ++i) sum += sim->density[i];
     return (float)sum;
 }
 
 float GasSim_GetDensityCenterY(const GasSim *sim) {
-    if (sim == NULL || sim->cellCount <= 0) return 0.0f;
+    if (!GasSim_Valid(sim)) return 0.0f;
     double weightedY = 0.0;
     double weight = 0.0;
     for (int z = 0; z < sim->depth; ++z) {
         for (int y = 0; y < sim->height; ++y) {
             for (int x = 0; x < sim->width; ++x) {
                 float density = sim->density[GasSim_Index(sim, x, y, z)];
-                weightedY += density * ((double)y / (double)(sim->height - 1));
+                weightedY += density * (double)y;
                 weight += density;
             }
         }
     }
-    return weight > 1.0e-8 ? (float)(weightedY / weight) : 0.0f;
+    return weight > 1.0e-8 ? (float)(weightedY / (weight * (double)(sim->height - 1))) : 0.0f;
 }
 
 float GasSim_GetMaxTemperature(const GasSim *sim) {
     float maximum = 0.0f;
-    if (sim == NULL) return maximum;
+    if (!GasSim_Valid(sim)) return maximum;
     for (int i = 0; i < sim->cellCount; ++i)
         if (sim->temperature[i] > maximum) maximum = sim->temperature[i];
     return maximum;
@@ -454,14 +481,14 @@ float GasSim_GetMaxTemperature(const GasSim *sim) {
 
 float GasSim_GetMaxReaction(const GasSim *sim) {
     float maximum = 0.0f;
-    if (sim == NULL) return maximum;
+    if (!GasSim_Valid(sim)) return maximum;
     for (int i = 0; i < sim->cellCount; ++i)
         if (sim->reaction[i] > maximum) maximum = sim->reaction[i];
     return maximum;
 }
 
 bool GasSim_IsFinite(const GasSim *sim) {
-    if (sim == NULL) return false;
+    if (!GasSim_Valid(sim)) return false;
     for (int i = 0; i < sim->cellCount; ++i) {
         if (!isfinite(sim->velocityX[i]) || !isfinite(sim->velocityY[i]) ||
             !isfinite(sim->velocityZ[i]) || !isfinite(sim->density[i]) ||

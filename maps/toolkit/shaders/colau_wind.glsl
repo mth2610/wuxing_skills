@@ -92,8 +92,7 @@ CoLauArcState CoLauEvalArcAt(vec3 rootLocal, vec3 rootWorld, float stemH, float 
                                 a.y * zScale * horizSpan);
 
     // Roll ribbon width along the arc tangent so leaning plumes preserve full silky volume.
-    float s = yNorm * (0.88 + 0.12 * yNorm);
-    float roll = clamp(dot(a, sideXZ) * s * 0.875, -1.48, 1.48);
+    float roll = clamp(dot(a, sideXZ) * sArc * 0.875, -1.48, 1.48);
     float m = roll * roll;
     float wOffset = shapeX * halfWidth * sc;
     pos.xz += sideXZ * (wOffset * (1.0 - m * (0.448 - 0.066 * m)));
@@ -102,4 +101,12 @@ CoLauArcState CoLauEvalArcAt(vec3 rootLocal, vec3 rootWorld, float stemH, float 
     outState.pos = pos;
     outState.bendVec = a;
     return outState;
+}
+
+// Keep the visible ribbon and the velocity depth test on the same silhouette.
+float CoLauRibbonWidth(float seed, float distToCam, float yNorm, float isPlume, float show)
+{
+    float plumeFullW = (0.145 + 0.080 * fract(seed * 31.0)) * (1.0 + 0.015 * distToCam);
+    float stemFullW = (0.011 + 0.00050 * distToCam) * mix(1.0, 0.60, clamp(yNorm / 0.60, 0.0, 1.0));
+    return mix(stemFullW, plumeFullW, isPlume) * show;
 }

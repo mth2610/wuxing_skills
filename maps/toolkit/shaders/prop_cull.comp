@@ -21,9 +21,47 @@ uniform vec4  u_frustumPlanes[6];
 uniform vec3  u_camPos;
 uniform ivec4 u_cullMeta; // x=count, y=useHiZ, z=hizMips
 
+// The Hi-Z chain stores maximum positive linear view depth in G. Only
+// reject when every texel touched by the projected sphere is occluding.
+// A single filtered sample at the centre can hide an exposed silhouette.
+bool CoveredByHiZ(vec3 center, float radius)
+{
+    vec4 clip = u_viewProj * vec4(center, 1.0);
+    vec3 wRow = vec3(u_viewProj[0].w, u_viewProj[1].w, u_viewProj[2].w);
+    float wScale = length(wRow);
+    if (!(wScale > 1e-5)) return false; // Orthographic w cannot encode linear depth.
+    float wRadius = wScale * radius;
+    float nearW = clip.w - wRadius;
+    if (!(nearW > 0.25 * wScale)) return false;
+    vec2 ndc = clip.xy / clip.w;
+    vec3 rowX = vec3(u_viewProj[0].x, u_viewProj[1].x, u_viewProj[2].x);
+    vec3 rowY = vec3(u_viewProj[0].y, u_viewProj[1].y, u_viewProj[2].y);
+    vec2 extent = vec2(length(rowX - ndc.x * wRow), length(rowY - ndc.y * wRow));
+    vec2 halfUV = extent * (0.5 * radius / nearW);
+    vec2 uv = ndc * 0.5 + 0.5;
+    vec2 lo = uv - halfUV, hi = uv + halfUV;
+    if (!all(greaterThan(lo, vec2(0.0))) || !all(lessThan(hi, vec2(1.0)))) return false;
+
+    ivec2 base = textureSize(u_prevHiZTex, 0);
+    vec2 sizePx = (hi - lo) * vec2(base);
+    int mip = int(ceil(log2(max(1.0, max(sizePx.x, sizePx.y)))));
+    if (mip >= min(u_cullMeta.z, textureQueryLevels(u_prevHiZTex))) return false;
+    ivec2 dim = textureSize(u_prevHiZTex, mip);
+    ivec2 a = ivec2(lo * vec2(dim)), b = ivec2(hi * vec2(dim));
+    if (any(greaterThanEqual(b, dim)) || any(greaterThan(b - a, ivec2(1)))) return false;
+    float limit = nearW / wScale - 0.5;
+    for (int y = a.y; y <= b.y; ++y) {
+        for (int x = a.x; x <= b.x; ++x) {
+            float z = texelFetch(u_prevHiZTex, ivec2(x,y), mip).g;
+            if (!(z > 0.1 && z < limit)) return false;
+        }
+    }
+    return true;
+}
+
 void main() {
     uint idx = gl_GlobalInvocationID.x;
-    if (idx >= uint(u_cullMeta.x)) return;
+    if (b_cnt.length() == 0 || u_cullMeta.x <= 0 || idx >= uint(u_cullMeta.x) || idx >= uint(b_in.length())) return;
 
     CullInstance inst = b_in[idx];
     vec3 center = inst.sphere.xyz;
@@ -31,8 +69,10 @@ void main() {
 
     // 1. Distance cutoff
     float maxDist = inst.extra.x;
-    float dist = length(center - u_camPos);
-    if (maxDist > 0.0 && dist - radius > maxDist) return;
+    vec3 delta = center - u_camPos;
+    float distSq = dot(delta, delta);
+    float range = maxDist + radius;
+    if (maxDist > 0.0 && distSq > range * range) return;
 
     // 2. 6-plane frustum culling
     for (int p = 0; p < 6; ++p) {
@@ -41,22 +81,13 @@ void main() {
     }
 
     // 3. Conservative previous-frame Hi-Z occlusion test
-    if (u_cullMeta.y > 0 && dist > radius * 2.5) {
-        vec4 clip = u_viewProj * vec4(center, 1.0);
-        if (clip.w > 0.5) {
-            vec2 uv = (clip.xy / clip.w) * 0.5 + 0.5;
-            if (uv.x > 0.02 && uv.x < 0.98 && uv.y > 0.02 && uv.y < 0.98) {
-                float nearestZ = max(clip.w - radius, 0.25);
-                int mip = clamp(u_cullMeta.z - 2, 0, max(u_cullMeta.z - 1, 0));
-                // Hi-Z .g stores conservative max linear depth over footprint
-                float hizMaxZ = textureLod(u_prevHiZTex, uv, float(mip)).g;
-                if (hizMaxZ > 0.1 && nearestZ > hizMaxZ + 0.5) {
-                    return; // Conservatively occluded behind opaque terrain/building
-                }
-            }
-        }
-    }
+    if (u_cullMeta.y > 0 && u_cullMeta.z > 0 && distSq > radius * radius * 6.25 &&
+        CoveredByHiZ(center, radius)) return;
 
+    // Float IDs are exact through 2^24. Adding 0.5 can corrupt odd IDs above 2^23.
+    if (!(inst.extra.y >= 0.0 && inst.extra.y <= 16777216.0)) return;
     uint slot = atomicAdd(b_cnt[0], 1u);
-    b_vis[slot] = uint(inst.extra.y + 0.5);
+    uint capacity = uint(b_vis.length());
+    if (slot < capacity) b_vis[slot] = uint(roundEven(inst.extra.y));
+    else atomicMin(b_cnt[0], capacity);
 }

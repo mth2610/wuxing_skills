@@ -236,7 +236,8 @@ void LocalSegmentMedia(int i, vec3 origin, vec3 dir, vec2 span,
 
 void main() {
     float sceneDepth = texture(texture0, fragTexCoord).r;
-    if (!(sceneDepth > 0.001) || (u_depthFar>0.0 && sceneDepth>=u_depthFar*0.999999)) sceneDepth = u_maxDist;
+    bool sky = !(sceneDepth > 0.001) || (u_depthFar>0.0 && sceneDepth>=u_depthFar*0.999999);
+    if (sky) sceneDepth = u_maxDist;
 
     vec3 rayOrigin, rayDir;
     ReconstructRay(fragTexCoord, rayOrigin, rayDir);
@@ -300,7 +301,7 @@ void main() {
 
 
     // Normalized Mie phase: actual occluders determine spatial shaft structure.
-    vec3 sunToLight = normalize(-u_sunDir);
+    vec3 sunToLight = -u_sunDir / max(length(u_sunDir), 1e-5);
     float cosTheta = dot(rayDir, sunToLight);
     float miePhase = directEnabled ? HenyeyGreenstein(cosTheta, clamp(u_mieAnisotropy, 0.4, 0.75)) : 0.0;
     vec3 sunlight = u_sunColor*(u_godRayIntensity*miePhase);
@@ -399,15 +400,16 @@ void main() {
 
         // Apply the visibility floor before integrating in-scattering, keeping
         // premultiplied radiance consistent with the retained extinction.
-        float stepTransmittance = clamp(exp(-opticalThickness), min(1.0,0.20 / transmittance), 1.0);
+        float naturalT = exp(-opticalThickness);
+        float stepTransmittance = clamp(naturalT, min(1.0,0.20 / transmittance), 1.0);
 
         // Exact Beer-Lambert segment transfer with small-tau Taylor limit Phi(tau):
         // handles both pure scattering (matches legacy bit-exact) and pure emission (sigma_t == 0).
-        float phi = FogPhiTau(opticalThickness);
+        float phi = opticalThickness < 0.001 ? FogPhiTau(opticalThickness) : (1.0 - naturalT) / opticalThickness;
         vec3 scatterRad = stepLight * (scatterTau * phi);
         vec3 emitRad = stepEmit * phi;
         float floorScale = (opticalThickness > 0.00001)
-            ? clamp((1.0 - stepTransmittance) / max(1.0 - exp(-opticalThickness), 1e-6), 0.0, 1.0)
+            ? clamp((1.0 - stepTransmittance) / max(1.0 - naturalT, 1e-6), 0.0, 1.0)
             : 1.0;
         vec3 stepRadiance = scatterRad * floorScale + emitRad;
         accumRadiance += transmittance * stepRadiance;
@@ -430,8 +432,13 @@ void main() {
             vec2 prevUV = prevClip.xy / prevClip.w * 0.5 + 0.5;
             if (prevUV.x > 0.001 && prevUV.x < 0.999 && prevUV.y > 0.001 && prevUV.y < 0.999) {
                 float prevD = textureLod(u_prevDepthTex, prevUV, 0.0).r;
-                if (!(prevD > 0.001) || (u_depthFar > 0.0 && prevD >= u_depthFar * 0.999999)) prevD = u_maxDist;
-                float depthDiff = abs(prevD - sceneDepth) / max(sceneDepth, 1.0);
+                bool prevSky = !(prevD > 0.001) || (u_depthFar > 0.0 && prevD >= u_depthFar * 0.999999);
+                // For capped rays the previous scene can be behind the integrated receiver.
+                float viewZ = rayDist * max(dot(rayDir, u_viewForward), 0.001);
+                bool capped = sky || sceneDepth > viewZ + 0.01;
+                float depthDiff = capped
+                    ? (prevSky ? 0.0 : max(prevClip.w - prevD, 0.0) / max(prevClip.w, 1.0))
+                    : (prevSky ? 1.0 : abs(prevD - prevClip.w) / max(prevClip.w, 1.0));
                 vec4 hist = textureLod(u_prevVolTex, prevUV, 0.0);
                 float transDiff = abs(hist.a - currOut.a);
                 // Drop history aggressively on depth disocclusion, strong carving, or rapid opacity change

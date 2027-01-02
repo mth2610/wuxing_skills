@@ -27,22 +27,28 @@ void main() {
     ivec2 base = ivec2(floor(pos));
     vec2 f = clamp(pos - vec2(base), 0.0, 1.0);
 
-    // Fast interior path (~90% of screen): check the two diagonal low-res depths first;
-    // when all 3 belong to the same smooth surface (sky or continuous geometry), hardware
-    // bilinear filtering matches the 4-tap bilateral upsample at less than half the bandwidth.
+    // Validate all four low-resolution depth samples before using hardware
+    // bilinear filtering. Two diagonals alone miss thin foreground edges.
     ivec2 q00 = clamp(base, ivec2(0), size - 1);
     ivec2 q11 = clamp(base + ivec2(1, 1), ivec2(0), size - 1);
     float d00 = textureLod(u_fullResDepthTex, (vec2(q00) + 0.5) * u_lowResTexel, 0.0).r;
     float d11 = textureLod(u_fullResDepthTex, (vec2(q11) + 0.5) * u_lowResTexel, 0.0).r;
+    ivec2 q10 = clamp(base + ivec2(1, 0), ivec2(0), size - 1);
+    ivec2 q01 = clamp(base + ivec2(0, 1), ivec2(0), size - 1);
+    float d10 = textureLod(u_fullResDepthTex, (vec2(q10) + 0.5) * u_lowResTexel, 0.0).r;
+    float d01 = textureLod(u_fullResDepthTex, (vec2(q01) + 0.5) * u_lowResTexel, 0.0).r;
     bool s00 = !(d00 > 0.001) || d00 >= farLimit;
     bool s11 = !(d11 > 0.001) || d11 >= farLimit;
-    if (s00 == depthSky && s11 == depthSky) {
+    bool s10 = !(d10 > 0.001) || d10 >= farLimit;
+    bool s01 = !(d01 > 0.001) || d01 >= farLimit;
+    if (s00 == depthSky && s11 == depthSky && s10 == depthSky && s01 == depthSky) {
         if (depthSky) {
             finalColor = textureLod(texture0, fragTexCoord, 0.0);
             return;
         }
         float smoothTol = max(u_depthThreshold, depth * 0.14) * 0.45;
-        if (abs(depth - d00) < smoothTol && abs(depth - d11) < smoothTol) {
+        if (abs(depth - d00) < smoothTol && abs(depth - d11) < smoothTol &&
+            abs(depth - d10) < smoothTol && abs(depth - d01) < smoothTol) {
             finalColor = textureLod(texture0, fragTexCoord, 0.0);
             return;
         }
@@ -61,7 +67,8 @@ void main() {
             float sampleDepth;
             if (x == 0 && y == 0) sampleDepth = d00;
             else if (x == 1 && y == 1) sampleDepth = d11;
-            else sampleDepth = textureLod(u_fullResDepthTex, (vec2(q) + 0.5) * u_lowResTexel, 0.0).r;
+            else if (x == 1) sampleDepth = d10;
+            else sampleDepth = d01;
             vec4 tap = texelFetch(texture0, q, 0);
             float weight = wx[x] * wy[y] * DepthWeight(depth, sampleDepth);
             sum += tap * weight;

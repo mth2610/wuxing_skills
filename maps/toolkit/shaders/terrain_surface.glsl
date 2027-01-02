@@ -8,7 +8,7 @@ vec3 TerrainGrainSample(sampler2D tex, vec2 uv, vec2 dx, vec2 dy)
     vec2 minor = alongX ? dy : dx;
     // Hardware 4x/8x anisotropy handles typical grazing angles in 1 textureGrad fetch;
     // keep a 2-tap integration only for extreme >4:1 footprints or trilinear-only devices.
-    if (dot(major, major) < 16.0 * dot(minor, minor))
+    if (dot(major, major) <= 16.0 * dot(minor, minor))
         return textureGrad(tex, uv, dx, dy).rgb;
     vec2 stepUV = major * 0.5;
     vec3 s0 = textureGrad(tex, uv - 0.25 * major, stepUV, minor).rgb;
@@ -62,26 +62,31 @@ vec2 TerrainGravel(vec2 p)
 {
     vec2 q = mat2(0.80, -0.60, 0.60, 0.80) * p * 7.8;
     q += vec2(vnoise(p * 2.0), vnoise(p * 2.0 + 28.0)) * 0.56;
+    vec2 baseCell = floor(q);
     vec2 rock = vec2(0.0);
     for (int x = -1; x <= 1; ++x) for (int y = -1; y <= 1; ++y) {
-        vec2 id = floor(q) + vec2(float(x), float(y));
-        vec2 center = id + vec2(hash2(id + 73.1), hash2(id - 19.7));
+        vec2 id = baseCell + vec2(float(x), float(y));
         float size = hash2(id);
+        float peak = 0.005 + 0.018 * size;
+        if (peak <= rock.y) continue;
+        vec2 center = id + vec2(hash2(id + 73.1), hash2(id - 19.7));
         // Rotation preserves radius and the minor axis only contracts.
         // Reject outside the enclosing circle before computing the ellipse.
         float radius = 0.10 + 0.55 * size * size;
         vec2 delta = q - center;
         if (dot(delta, delta) > radius * radius + 0.00001) continue;
         vec2 rawAxis = vec2(hash2(id + 28.3) - 0.5, hash2(id - 47.9) - 0.5) + vec2(0.001, 0.0);
-        vec2 axis = rawAxis * inversesqrt(dot(rawAxis, rawAxis));
+        float axisSq = dot(rawAxis, rawAxis);
+        vec2 axis = axisSq > 1e-12 ? rawAxis * inversesqrt(axisSq) : vec2(1.0, 0.0);
         vec2 local = delta * mat2(axis, vec2(-axis.y, axis.x));
         local.y *= 1.0 + 0.85 * hash2(id - 31.0);
         local /= radius;
         float r2 = dot(local, local);
-        float dome = max(0.0, 1.0 - r2) * (0.005 + 0.018 * size);
-        float mineral = mix(-0.34, 0.56, hash2(id + 8.6));
-        if (dome > rock.y)
+        float dome = max(0.0, 1.0 - r2) * peak;
+        if (dome > rock.y) {
+            float mineral = mix(-0.34, 0.56, hash2(id + 8.6));
             rock = vec2(mineral * (1.0 - smoothstep(0.52, 1.0, r2)), dome);
+        }
     }
     return rock;
 }

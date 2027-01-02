@@ -47,7 +47,10 @@ typedef struct {
 typedef struct { bool ready; int count; MapRockItem *items; } MapRockSystem;
 typedef struct { Shader shader; } Material;
 typedef struct { int materialCount; Material *materials; int meshCount; Mesh *meshes; } Model;
-typedef struct { Vector3 position; float height; } MapFlowerPlacement;
+typedef struct {
+    Vector3 position;
+    float height, bloomRadius, petalLengthScale;
+} MapFlowerPlacement;
 typedef struct { bool ready; Model model; } MapRockSet;
 typedef struct {
     MapFloraSystem *flora;
@@ -467,6 +470,7 @@ def main():
         function(cull, "Nature_CasterCullsBox"),
         function(cull, "Nature_BuildCasterMeshBounds"),
         function(parametric, "NatureParametric_GrowBladeCasterBounds"),
+        function(flowers, "Nature_FlowerExtent"),
         function(flowers, "FlowerParametric_BuildCasterBounds"),
         function(trees, "Tree_ClassifyCaster"),
         function(trees, "Tree_CasterBlockBounds"),

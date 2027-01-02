@@ -233,7 +233,6 @@ static int s_natureParameterLoc[2] = {-1, -1};
 static int s_natureParameterColumnsLoc[2] = {-1, -1};
 static int s_natureBladeOffsetLoc[2] = {-1, -1};
 static int s_natureBladeCountLoc[2] = {-1, -1};
-static int s_natureReceiverSamplerLoc[2][4] = {{-1, -1, -1, -1}, {-1, -1, -1, -1}};
 static int s_natureTuftLodBandsLoc = -1, s_natureTuftLodLevelLoc = -1;
 static int s_natureTuftLodCameraLoc = -1;
 static int s_natureTuftFadeRangeLoc = -1;
@@ -386,9 +385,6 @@ static void NatureParametric_PopulatePassLocs(int pass, Shader *shader)
     s_natureWindFieldDetailLoc[pass] = GetShaderLocation(*shader, "u_windFieldDetail");
     s_natureWindWaveLoc[pass] = GetShaderLocation(*shader, "u_windWaveMap");
     s_natureWindWaveEnabledLoc[pass] = GetShaderLocation(*shader, "u_windWaveEnabled");
-    static const char *samplers[4] = {"u_windCacheMap", "u_interactionMap", "shadowMap", "staticShadowMap"};
-    for (int i = 0; i < 4; i++)
-        s_natureReceiverSamplerLoc[pass][i] = GetShaderLocation(*shader, samplers[i]);
     shader->locs[SHADER_LOC_VERTEX_POSITION] = GetShaderLocationAttrib(*shader, "vertexPosition");
     shader->locs[SHADER_LOC_MATRIX_MVP] = GetShaderLocation(*shader, "mvp");
     shader->locs[SHADER_LOC_MATRIX_MODEL] = GetShaderLocation(*shader, "matModel");
@@ -1271,20 +1267,8 @@ failed:
 static void NatureParametric_BindReceivers(Shader shader, bool shadow)
 {
     const int pass = shadow ? 1 : 0;
-    const unsigned int textures[4] = {
-        s_natureMacroTexture.id, s_natureInteractionTexture.id,
-        shadow ? 0u : EnvShadow_GetShadowMap().id, shadow ? 0u : EnvShadow_GetStaticShadowMap().id};
-    static const int units[4] = {1, 2, 4, 5};
-    const int count = shadow ? 2 : 4;
+    // Units 1..5 are managed by Nature_BindInstanceReceivers.
     const unsigned int defaultTexId = rlGetTextureIdDefault();
-    for (int i = 0; i < count; i++)
-    {
-        if (s_natureReceiverSamplerLoc[pass][i] < 0)
-            continue;
-        rlActiveTextureSlot(units[i]);
-        rlEnableTexture(textures[i] ? textures[i] : defaultTexId);
-        SetShaderValue(shader, s_natureReceiverSamplerLoc[pass][i], &units[i], SHADER_UNIFORM_INT);
-    }
     const Texture2D waveTex = Nature_GetWindWaveTexture();
     const int waveEn = (waveTex.id != 0) ? 1 : 0;
     if (s_natureWindWaveEnabledLoc[pass] >= 0)
@@ -1312,8 +1296,8 @@ static void NatureParametric_EndReceivers(void)
         rlDisableVertexArray();
         s_activeParametricVao = 0;
     }
-    static const int usedUnits[7] = {0, 1, 2, 4, 5, 6, 7};
-    for (int i = 0; i < 7; i++)
+    static const int usedUnits[] = {0, 6, 7};
+    for (int i = 0; i < 3; i++)
     {
         rlActiveTextureSlot(usedUnits[i]);
         rlDisableTexture();
@@ -1785,7 +1769,7 @@ static void NatureParametric_DrawChunk(MapMeadowSurface *meadow, int chunk, int 
         Matrix mvp;
         if (lod == 3)
         {
-            mvp = MatrixMultiply(model, EnvShadow_GetLightVP());
+            mvp = MatrixMultiply(model, EnvShadow_GetActiveLightVP());
         }
         else
         {
@@ -1988,12 +1972,13 @@ static int s_natureVelWindDetailLoc = -1, s_natureVelTuftBandsLoc = -1, s_nature
 static int s_natureVelTuftCamLoc = -1, s_natureVelFadeLoc = -1;
 static int s_natureVelVisIdsLoc = -1, s_natureVelVisOffLoc = -1, s_natureVelGpuIndLoc = -1;
 static int s_natureVelBladeOffLoc = -1, s_natureVelTuftOffLoc = -1;
-static int s_natureVelWindCacheLoc = -1, s_natureVelInterMapLoc = -1;
 static int s_natureVelWaveLoc = -1, s_natureVelWaveEnLoc = -1;
 
 static Shader NatureParametric_VelShader(void)
 {
-    if (s_natureVelShader.id == 0 || s_natureVelShaderId != s_natureVelShader.id)
+    static uintptr_t locsKey = 0;
+    if (s_natureVelShader.id == 0 || s_natureVelShaderId != s_natureVelShader.id ||
+        locsKey != (uintptr_t)s_natureVelShader.locs)
     {
         if (s_natureVelShader.id == 0)
         {
@@ -2032,13 +2017,12 @@ static Shader NatureParametric_VelShader(void)
         s_natureVelGpuIndLoc = GetShaderLocation(s_natureVelShader, "u_gpuIndirect");
         s_natureVelBladeOffLoc = GetShaderLocation(s_natureVelShader, "u_bladeOffset");
         s_natureVelTuftOffLoc = GetShaderLocation(s_natureVelShader, "u_chunkTuftOffset");
-        s_natureVelWindCacheLoc = GetShaderLocation(s_natureVelShader, "u_windCacheMap");
-        s_natureVelInterMapLoc = GetShaderLocation(s_natureVelShader, "u_interactionMap");
         s_natureVelWaveLoc = GetShaderLocation(s_natureVelShader, "u_windWaveMap");
         s_natureVelWaveEnLoc = GetShaderLocation(s_natureVelShader, "u_windWaveEnabled");
         s_natureVelShader.locs[SHADER_LOC_VERTEX_POSITION] = GetShaderLocationAttrib(s_natureVelShader, "vertexPosition");
         s_natureVelShader.locs[SHADER_LOC_MATRIX_MVP] = GetShaderLocation(s_natureVelShader, "mvp");
         (void)Nature_GetCachedLocs(s_natureVelShader);
+        locsKey = (uintptr_t)s_natureVelShader.locs;
         s_natureVelShaderId = s_natureVelShader.id;
     }
     return s_natureVelShader;
@@ -2056,7 +2040,7 @@ static void NatureParametric_DrawVelocity(const NatureVelMeadowEntry *entry,
     MapMeadowSurface *meadow = entry->meadow;
     NatureParametricMeadow *data = meadow->parametric;
 
-    Nature_BeginWindReceiverShader(shader);
+    Nature_BeginInstanceReceiver(shader);
     Nature_UpdateShader(shader, entry->time, entry->windDirection, entry->windStrength,
                         meadow->textured, meadow->alphaCutoff, NATURE_WIND_RESPONSE_GRASS);
 
@@ -2065,20 +2049,6 @@ static void NatureParametric_DrawVelocity(const NatureVelMeadowEntry *entry,
     if (s_natureVelPrevTimeLoc >= 0) SetShaderValue(shader, s_natureVelPrevTimeLoc, &entry->prevTime, SHADER_UNIFORM_FLOAT);
 
     const unsigned int defTex = rlGetTextureIdDefault();
-    if (s_natureVelWindCacheLoc >= 0)
-    {
-        int u1 = 1;
-        rlActiveTextureSlot(u1);
-        rlEnableTexture(s_natureMacroTexture.id ? s_natureMacroTexture.id : defTex);
-        SetShaderValue(shader, s_natureVelWindCacheLoc, &u1, SHADER_UNIFORM_INT);
-    }
-    if (s_natureVelInterMapLoc >= 0)
-    {
-        int u2 = 2;
-        rlActiveTextureSlot(u2);
-        rlEnableTexture(s_natureInteractionTexture.id ? s_natureInteractionTexture.id : defTex);
-        SetShaderValue(shader, s_natureVelInterMapLoc, &u2, SHADER_UNIFORM_INT);
-    }
     int prevInterEn = s_naturePrevInteractionReady ? 1 : 0;
     if (s_natureVelPrevInterEnLoc >= 0)
         SetShaderValue(shader, s_natureVelPrevInterEnLoc, &prevInterEn, SHADER_UNIFORM_INT);
@@ -2225,8 +2195,8 @@ static void NatureParametric_DrawVelocity(const NatureVelMeadowEntry *entry,
         if (activeVao != 0) rlDisableVertexArray();
     }
 
-    static const int usedUnits[6] = {0, 1, 2, 3, 6, 7};
-    for (int u = 0; u < 6; ++u)
+    static const int usedUnits[] = {0, 3, 6, 7};
+    for (int u = 0; u < 4; ++u)
     {
         rlActiveTextureSlot(usedUnits[u]);
         rlDisableTexture();

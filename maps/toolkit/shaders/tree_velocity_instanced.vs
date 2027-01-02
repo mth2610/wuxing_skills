@@ -25,7 +25,7 @@ out vec4 v_currClip;
 out vec4 v_prevClip;
 out vec2 fragTexCoord;
 out float v_lodVis;
-out float v_distSq;
+out vec3 v_cameraDelta;
 out float v_reactive;
 
 vec4 FetchTreeVelTexel(int texelIdx)
@@ -39,22 +39,17 @@ void EmitCulledTreeVel(void)
     v_prevClip = vec4(0.0, 0.0, 0.0, 1.0);
     fragTexCoord = vec2(-1.0);
     v_lodVis = 0.0;
-    v_distSq = 1e8;
+    v_cameraDelta = vec3(0.0);
     v_reactive = 0.0;
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }
 
-vec3 EvalTreeWindAt(vec3 worldBase, vec3 instPos, vec3 lp, float scaleY, float phase,
-                    float compliance, bool isFoliage, float dryness, float distSq, float t)
+vec3 EvalTreeWindAt(vec3 worldBase, vec3 instPos, vec3 lp, float hNorm, float phase,
+                    float compliance, bool isFoliage, float dryness, float distSq, float t, vec2 impactBend)
 {
     vec3 world = worldBase;
-    if (compliance <= 0.001)
-        return world;
-
-    float hNorm = clamp(lp.y / max(scaleY * 5.2, 1.0), 0.0, 1.0);
     float stiffScale = 1.0 - 0.50 * dryness;
     vec2 macroBend = NatureVegetationWindBend(instPos, vec2(phase, hNorm), t, u_windStrength, 0.90);
-    vec2 impactBend = (distSq < 12100.0) ? NatureDominantWindImpact(worldBase) : vec2(0.0);
     vec2 totalBend = (macroBend + impactBend) * stiffScale;
     float bendSq = dot(totalBend, totalBend);
     if (bendSq > 1e-8) {
@@ -100,7 +95,15 @@ void main()
         float lod1Lo = max(0.0, u_treeLodFade.y - fadeHalf);
         float lod1Hi = u_treeLodFade.y + fadeHalf;
 
-        if (lodIdx < 0.5) {
+        // Bark uses hard LOD boundaries in TREE_PASS_BARK.
+        if (vertexTexCoord.x < 0.0) {
+            float camDist = sqrt(max(distSq, 1e-4));
+            if (lodIdx < 0.5 ? camDist >= u_treeLodFade.x
+                             : (camDist < u_treeLodFade.x || camDist >= u_treeLodFade.y)) {
+                EmitCulledTreeVel();
+                return;
+            }
+        } else if (lodIdx < 0.5) {
             if (distSq > lod0Lo * lod0Lo) {
                 float camDist = sqrt(max(distSq, 1e-4));
                 lodVis = 1.0 - smoothstep(lod0Lo, lod0Hi, camDist);
@@ -182,14 +185,24 @@ void main()
         worldBase.y -= dryness * 0.14 * tipMask * scaleY;
     }
 
-    vec3 currWorld = EvalTreeWindAt(worldBase, instPos, lp, scaleY, phase, compliance, isFoliage, dryness, distSq, u_time);
-    vec3 prevWorld = EvalTreeWindAt(worldBase, instPos, lp, scaleY, phase, compliance, isFoliage, dryness, distSq, u_prevTime);
+    vec3 currWorld = worldBase;
+    vec3 prevWorld = worldBase;
+    if (compliance > 0.001) {
+        float hNorm = clamp(lp.y / max(scaleY * 5.2, 1.0), 0.0, 1.0);
+        // Impact is frame state, independent of the macro wind evaluation time.
+        vec2 impact = distSq < 12100.0 ? NatureDominantWindImpact(worldBase) : vec2(0.0);
+        currWorld = EvalTreeWindAt(worldBase, instPos, lp, hNorm, phase, compliance, isFoliage,
+                                  dryness, distSq, u_time, impact);
+        prevWorld = (u_time == u_prevTime) ? currWorld :
+            EvalTreeWindAt(worldBase, instPos, lp, hNorm, phase, compliance, isFoliage,
+                           dryness, distSq, u_prevTime, impact);
+    }
 
     v_currClip = u_currViewProjNoJitter * vec4(currWorld, 1.0);
     v_prevClip = u_prevViewProjNoJitter * vec4(prevWorld, 1.0);
     fragTexCoord = cleanUV;
     v_lodVis = lodVis;
-    v_distSq = distSq;
+    v_cameraDelta = u_viewPos - currWorld;
     v_reactive = clamp(length(currWorld - prevWorld) * 14.0, 0.0, 0.55);
 
     vec4 clipPos = mvp * vec4(currWorld, 1.0);

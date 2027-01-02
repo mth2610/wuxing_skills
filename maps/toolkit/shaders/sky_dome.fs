@@ -26,14 +26,13 @@ void main()
     float sunLenSq = dot(u_sunDirection, u_sunDirection);
     vec3 safeSunDir = (sunLenSq > 1e-8) ? (u_sunDirection * inversesqrt(sunLenSq)) : vec3(0.0, 1.0, 0.0);
 
-    vec3 d = normalize(skyRay);
-    float uAz = 0.0;
-    bool haveAz = false;
+    float raySq = dot(skyRay, skyRay);
+    vec3 d = raySq > 1e-12 ? skyRay * inversesqrt(raySq) : vec3(0.0, 1.0, 0.0);
+    float uAz = 0.5;
+    if ((u_hasBakedSky > 0.5 || u_hasSkyViewLut > 0.5) && dot(d.xz, d.xz) > 1e-16)
+        uAz = fract(atan(d.z, d.x) / 6.2831853 + 0.5);
     vec3 skyColor;
     if (u_hasBakedSky > 0.5) {
-        float az = atan(d.z, d.x);
-        uAz = fract(az / 6.2831853 + 0.5);
-        haveAz = true;
         float vBake = (d.y >= 0.0)
             ? (0.08 + 0.92 * sqrt(min(d.y, 1.0)))
             : max(0.08 * (1.0 + d.y * 6.666667), 0.0);
@@ -55,17 +54,16 @@ void main()
 
     // AAA Phase 6 — Blend Hillaire Physical Sky-View LUT into sky dome (preserving Wuxia moon/stars/aurora)
     if (u_hasSkyViewLut > 0.5) {
-        float u = haveAz ? uAz : fract(atan(d.z, d.x) / 6.2831853 + 0.5);
         float el = asin(clamp(d.y, -1.0, 1.0));
         float vNorm = sqrt(abs(el) / 1.5707963);
         float v = 0.5 + 0.5 * ((el >= 0.0) ? vNorm : -vNorm);
-        vec3 physSky = texture(u_skyViewLut, vec2(u, clamp(v, 0.002, 0.998))).rgb;
+        vec3 physSky = textureLod(u_skyViewLut, vec2(uAz, clamp(v, 0.002, 0.998)), 0.0).rgb;
         float dayBlend = (1.0 - clamp(u_nightFactor, 0.0, 1.0) * 0.65) * 0.52;
         skyColor = mix(skyColor, max(physSky, skyColor * 0.35), dayBlend);
     }
 
     // AAA Phase 6 — Temporal Volumetric Cloud Layer composite (GFX_ULTRA)
-    if (u_hasVolCloudTex > 0.5 && u_skyScreenInv.x > 0.0) {
+    if (u_hasVolCloudTex > 0.5 && all(greaterThan(u_skyScreenInv, vec2(0.0)))) {
         vec2 suv = clamp(gl_FragCoord.xy * u_skyScreenInv, vec2(0.002), vec2(0.998));
         vec4 cloud = texture(u_volCloudTex, suv);
         skyColor = skyColor * cloud.a + cloud.rgb;

@@ -4299,10 +4299,9 @@ static void Tree_BindPassUniforms(const TreeShaderVars *v, const MapTreeSystem *
                                   float time, Vector2 windDirection, float windStrength,
                                   const float lod3Fade[4], bool bindBark, bool bindAtlas, Texture2D atlas)
 {
-    Nature_BeginWindReceiverShader(v->shader);
+    Nature_BeginInstanceReceiver(v->shader);
     Nature_UpdateShader(v->shader, time, windDirection, windStrength,
                         false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
-    MapShadow_UpdateShader(v->shader);
     IBL_BindSHOnly(v->shader);
     ClusteredLights_BindUniforms(v->shader);
 
@@ -4328,11 +4327,11 @@ static void Tree_BindPassUniforms(const TreeShaderVars *v, const MapTreeSystem *
         SetShaderValue(v->shader, v->locBarkTex, &unit7, SHADER_UNIFORM_INT);
         rlActiveTextureSlot(0);
     }
-    if (bindAtlas && v->locAtlasTex >= 0 && atlas.id != 0)
+    if (bindAtlas && v->locAtlasTex >= 0)
     {
         int unit6 = 6;
         rlActiveTextureSlot(6);
-        rlEnableTexture(atlas.id);
+        rlEnableTexture(atlas.id ? atlas.id : rlGetTextureIdDefault());
         SetShaderValue(v->shader, v->locAtlasTex, &unit6, SHADER_UNIFORM_INT);
         rlActiveTextureSlot(0);
     }
@@ -4499,7 +4498,7 @@ void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDi
             Nature_EndWindReceiverShader();
     }
 
-    if (atlas.id != 0)
+    if (s_treeLeafVars.locAtlasTex >= 0 || (useLod3 && s_treeCardVars.id && s_treeCardVars.locAtlasTex >= 0))
     {
         rlActiveTextureSlot(6);
         rlDisableTexture();
@@ -4530,10 +4529,10 @@ static void Tree_DrawDynamicVelocityPass(Matrix currViewProjNoJitter, Matrix pre
         return;
 
     const Texture2D atlas = Tree_GetFoliageAtlas();
-    const bool atlasBound = (s_treeVelLocAtlasTex >= 0 && atlas.id != 0);
+    const bool atlasBound = (s_treeVelLocAtlasTex >= 0);
     const Matrix mvp = MatrixMultiply(MatrixMultiply(rlGetMatrixTransform(), rlGetMatrixModelview()), rlGetMatrixProjection());
 
-    Nature_BeginWindReceiverShader(sh);
+    Nature_BeginInstanceReceiver(sh);
     if (s_treeVelLocCurrVP >= 0)
         SetShaderValueMatrix(sh, s_treeVelLocCurrVP, currViewProjNoJitter);
     if (s_treeVelLocPrevVP >= 0)
@@ -4548,7 +4547,7 @@ static void Tree_DrawDynamicVelocityPass(Matrix currViewProjNoJitter, Matrix pre
     {
         int unit6 = 6;
         rlActiveTextureSlot(6);
-        rlEnableTexture(atlas.id);
+        rlEnableTexture(atlas.id ? atlas.id : rlGetTextureIdDefault());
         SetShaderValue(sh, s_treeVelLocAtlasTex, &unit6, SHADER_UNIFORM_INT);
         rlActiveTextureSlot(0);
     }
@@ -4656,7 +4655,7 @@ void MapProp_DrawTreeSystemShadowCasters(const MapTreeSystem *sys, Shader depthS
     const float gDry = sys->globalDryness;
     const float gSco = sys->globalScorch;
     const Texture2D atlas = Tree_GetFoliageAtlas();
-    const bool atlasBound = (s_treeShadowLeafLocAtlasTex >= 0 && atlas.id != 0);
+    const bool atlasBound = (s_treeShadowLeafLocAtlasTex >= 0);
     const Matrix mvp = EnvShadow_GetActiveLightVP();
     const TreeShadowState *shadow = sys->shadowState;
     const MapPropViewFrustum frustum = Nature_CasterFrustum(mvp);
@@ -4679,7 +4678,7 @@ void MapProp_DrawTreeSystemShadowCasters(const MapTreeSystem *sys, Shader depthS
         const int locDry = barkPass ? s_treeShadowBarkLocGlobalDryness : s_treeShadowLeafLocGlobalDryness;
         const int locSco = barkPass ? s_treeShadowBarkLocGlobalScorch : s_treeShadowLeafLocGlobalScorch;
 
-        Nature_BeginWindReceiverShader(sh);
+        Nature_BeginInstanceReceiver(sh);
         Nature_UpdateShadowShader(sh, time, windDirection, windStrength,
                                   false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
         if (barkPass) rlEnableBackfaceCulling();
@@ -4696,7 +4695,7 @@ void MapProp_DrawTreeSystemShadowCasters(const MapTreeSystem *sys, Shader depthS
         {
             int unit6 = 6;
             rlActiveTextureSlot(6);
-            rlEnableTexture(atlas.id);
+            rlEnableTexture(atlas.id ? atlas.id : rlGetTextureIdDefault());
             SetShaderValue(sh, s_treeShadowLeafLocAtlasTex, &unit6, SHADER_UNIFORM_INT);
             rlActiveTextureSlot(0);
         }

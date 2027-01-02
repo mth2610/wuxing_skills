@@ -10,6 +10,8 @@ layout(set = 1, binding = 0, rgba16f) writeonly uniform image3D u_outBlended;
 uniform sampler3D u_currMedia;
 uniform sampler3D u_prevMedia;
 uniform mat4  u_invViewProj;
+uniform vec3  u_camPos;
+uniform vec3  u_viewForward;
 uniform mat4  u_prevViewProj;
 uniform ivec4 u_gridDims;
 uniform vec4  u_depthMeta;
@@ -19,14 +21,12 @@ void main() {
     if (id.x >= u_gridDims.x || id.y >= u_gridDims.y || id.z >= u_gridDims.z) return;
 
     vec3 uvw = (vec3(id) + 0.5) / vec3(u_gridDims.xyz);
-    vec4 curr = texture(u_currMedia, uvw);
+    vec4 curr = texelFetch(u_currMedia, id, 0);
 
     float z = u_depthMeta.x * exp(u_depthMeta.z * uvw.z);
     vec4 wFar = u_invViewProj * vec4(uvw.xy * 2.0 - 1.0, 1.0, 1.0);
-    vec4 wNear = u_invViewProj * vec4(uvw.xy * 2.0 - 1.0, -1.0, 1.0);
-    vec3 origin = wNear.xyz / max(wNear.w, 1e-5);
-    vec3 dir = normalize(wFar.xyz / max(wFar.w, 1e-5) - origin);
-    vec3 worldPos = origin + dir * z;
+    vec3 dir = normalize(wFar.xyz / max(wFar.w, 1e-5) - u_camPos);
+    vec3 worldPos = u_camPos + dir * (z / max(dot(dir, u_viewForward), 1e-4));
 
     vec4 prevClip = u_prevViewProj * vec4(worldPos, 1.0);
     vec4 outVal = curr;
@@ -35,8 +35,15 @@ void main() {
         float prevZ = prevClip.w;
         float prevW = log(max(prevZ, u_depthMeta.x) / u_depthMeta.x) / max(u_depthMeta.z, 1e-4);
         if (prevUv.x > 0.01 && prevUv.x < 0.99 && prevUv.y > 0.01 && prevUv.y < 0.99 && prevW > 0.0 && prevW < 1.0) {
-            vec4 prev = texture(u_prevMedia, vec3(prevUv, prevW));
-            outVal = mix(curr, prev, 0.82);
+            vec4 prev = textureLod(u_prevMedia, vec3(prevUv, prevW), 0.0);
+            // Rapid extinction or lighting changes should not leave ghost trails.
+            float delta = abs(prev.a - curr.a) / max(max(prev.a, curr.a), 0.001);
+            vec3 diff = abs(prev.rgb - curr.rgb);
+            float lightDelta = max(diff.r, max(diff.g, diff.b)) /
+                max(max(length(prev.rgb), length(curr.rgb)), 0.001);
+            float keep = (1.0 - smoothstep(0.10, 0.55, delta)) *
+                         (1.0 - smoothstep(0.20, 0.85, lightDelta));
+            outVal = mix(curr, prev, 0.82 * keep);
         }
     }
     imageStore(u_outBlended, id, outVal);

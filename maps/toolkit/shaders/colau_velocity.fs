@@ -18,16 +18,23 @@ layout(location = 1) out vec4 outFlags;
 
 void main()
 {
-    vec4 texel = texture(u_coLauSilkAtlas, v_st);
+    vec2 dx = dFdx(v_st), dy = dFdy(v_st);
+    vec4 texel = vec4(1.0);
+    if (v_isPlume > 0.5)
+        texel = textureGrad(u_coLauSilkAtlas, v_st, dx, dy);
     float a = (v_isPlume > 0.5)
         ? smoothstep(0.14, 0.68, texel.a) * v_plumeFade
         : v_plumeFade;
     if (a < 0.42)
         discard;
 
-    vec2 currUV = (v_currClip.xy / max(abs(v_currClip.w), 1e-5)) * 0.5 + 0.5;
-    vec2 prevUV = (v_prevClip.xy / max(abs(v_prevClip.w), 1e-5)) * 0.5 + 0.5;
-    vec2 vel = currUV - prevUV;
+    // A point behind the previous eye has no valid screen history.
+    if (!(v_prevClip.w > 1e-5 && v_currClip.w > 1e-5)) {
+        outVelocity = vec4(0.0, 0.0, 0.0, 1.0);
+        outFlags = vec4(0.0, 1.0, 0.0, 1.0);
+        return;
+    }
+    vec2 vel = (v_currClip.xy / v_currClip.w - v_prevClip.xy / v_prevClip.w) * 0.5;
     outVelocity = vec4(vel, 0.0, 1.0);
     outFlags    = vec4(0.0, clamp(v_reactive, 0.0, 1.0), 0.0, 1.0);
 }

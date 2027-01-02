@@ -39,6 +39,8 @@ float Cloud_Density(vec3 pos, float baseAlt, float topAlt, float coverage, float
     float h = clamp((pos.y - baseAlt) / max(topAlt - baseAlt, 1.0), 0.0, 1.0);
     float heightProfile = smoothstep(0.0, 0.26, h) * (1.0 - smoothstep(0.58, 1.0, h));
     if (heightProfile <= 0.001) return 0.0;
+    coverage = clamp(coverage, 0.0, 1.0);
+    if (coverage <= 0.0 || heightProfile <= 1.0 - coverage) return 0.0;
 
     vec3 p = pos * 0.00055 + vec3(t * 0.012, 0.0, t * 0.006);
     float n = 0.65 * Cloud_Noise(p) + 0.35 * Cloud_Noise(p * 2.13 + 7.1);
@@ -75,7 +77,7 @@ void main() {
         return;
     }
 
-    vec3 sunD = normalize(u_sunDir);
+    vec3 sunD = u_sunDir / max(length(u_sunDir), 1e-5);
     float phase = Cloud_DualPhase(dot(rayDir, sunD));
     const int STEPS = 8;
     float dt = (t1 - t0) / float(STEPS);
@@ -85,6 +87,8 @@ void main() {
 
     vec3 lightAccum = vec3(0.0);
     float trans = 1.0;
+    float dayLuma = clamp(dot(u_sunColor, vec3(0.2126, 0.7152, 0.0722)), 0.08, 1.25);
+    vec3 amb = mix(u_skyColor * 0.98, vec3(0.94, 0.96, 0.99) * dayLuma, 0.36);
 
     for (int i = 0; i < STEPS; ++i) {
         float dist = t0 + (float(i) + jitter) * dt;
@@ -98,8 +102,6 @@ void main() {
             float beer = max(exp(-sunOD * 1.15), 0.38 * exp(-sunOD * 0.26));
             float powder = 0.55 + 0.45 * (1.0 - exp(-sunOD * 2.4));
             vec3 direct = u_sunColor * (beer * powder * phase * 2.35);
-            float dayLuma = clamp(dot(u_sunColor, vec3(0.2126, 0.7152, 0.0722)), 0.08, 1.25);
-            vec3 amb = mix(u_skyColor * 0.98, vec3(0.94, 0.96, 0.99) * dayLuma, 0.36);
             float stepT = exp(-dens * dt);
             lightAccum += trans * (direct + amb) * (1.0 - stepT);
             trans *= stepT;

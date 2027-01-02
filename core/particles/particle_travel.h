@@ -5,6 +5,7 @@
 
 #include <math.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 #ifndef PI
 #define PI 3.1415926535f
@@ -126,41 +127,23 @@ static inline void ParticleTravel_ApplyImpactEntry(const ParticleTravelPath *pat
                                                     Vector3 *position,
                                                     Vector3 *velocity)
 {
-    Vector3 direction;
-    float length;
     if (!path || !position || !velocity) return;
-
-    if (path->target)
-    {
-        Vector3 radial = { position->x - path->target->x,
-                           position->y - path->target->y,
-                           position->z - path->target->z };
-        float rLen = sqrtf(radial.x * radial.x + radial.y * radial.y + radial.z * radial.z);
-        if (rLen > 1e-4f)
-        {
-            float invRLen = 1.0f / rLen;
-            direction = (Vector3){ radial.x * invRLen, radial.y * invRLen, radial.z * invRLen };
-            length = rLen;
-        }
-        else
-        {
-            direction = *velocity;
-            length = sqrtf(direction.x * direction.x + direction.y * direction.y +
-                           direction.z * direction.z);
-        }
-    }
-    else
-    {
+    int count = ParticleTravel_WaypointCount(path);
+    Vector3 goal = count ? ParticleTravel_GetWaypoint(path, count - 1) : *position;
+    Vector3 direction = {position->x - goal.x, position->y - goal.y, position->z - goal.z};
+    float lenSq = direction.x*direction.x + direction.y*direction.y + direction.z*direction.z;
+    if (!(lenSq > 1e-8f) || !isfinite(lenSq)) {
         direction = *velocity;
-        length = sqrtf(direction.x * direction.x + direction.y * direction.y +
-                       direction.z * direction.z);
+        lenSq = direction.x*direction.x + direction.y*direction.y + direction.z*direction.z;
     }
-    if (length <= 1e-5f) direction = (Vector3){1.0f, 0.0f, 0.0f};
-    else if (!path->target || length <= 1e-4f) {
-        float invLength = 1.0f / length;
-        direction.x *= invLength;
-        direction.y *= invLength;
-        direction.z *= invLength;
+    // Entry distance and kick are independent of incoming speed. Match GPU.
+    if (lenSq > 1e-8f && isfinite(lenSq)) {
+        float inv = 1.0f / sqrtf(lenSq);
+        direction.x *= inv;
+        direction.y *= inv;
+        direction.z *= inv;
+    } else {
+        direction = (Vector3){0.0f, 1.0f, 0.0f};
     }
     if (path->arrivalOffset > 0.0f)
     {
@@ -243,9 +226,8 @@ static inline bool ParticleTravel_AdvancePhysical(
     offset = ParticleTravel_TransportOffset(path, waypoint, formationOffset);
     goal = ParticleTravel_GetWaypoint(path, waypoint);
     goal.x += offset.x; goal.y += offset.y; goal.z += offset.z;
-    radius = waypoint == finalIndex
-        ? (path->targetRadius > 0.0f ? path->targetRadius : 0.10f)
-        : (path->waypointRadius > 0.0f ? path->waypointRadius : 0.10f);
+    radius = path->waypointRadius > 0.0f ? path->waypointRadius : 0.10f;
+    if (waypoint == finalIndex && path->targetRadius > 0.0f) radius = path->targetRadius;
     if (ParticleTravel_SegmentDistanceSq(previous, current, goal) > radius * radius) {
         *waypointIndex = waypoint;
         return false;
@@ -264,11 +246,11 @@ static inline bool ParticleTravel_StepFormation(const ParticleTravelPath *path, 
 {
     int count, waypoint, finalIndex;
     Vector3 goal, desired, delta, next;
-    float dx, dy, dz, distance, speed, steering, blend, changeLength;
+    float dx, dy, dz, distance, speed, steering, blend;
     float waypointRadius, targetRadius, hitRadius;
     Vector3 transportedOffset;
 
-    if (!path || !position || !velocity || !waypointIndex || dt <= 0.0f)
+    if (!path || !position || !velocity || !waypointIndex || !(dt > 0.0f) || !isfinite(dt))
         return false;
     count = ParticleTravel_WaypointCount(path);
     if (count <= 0) return false;
@@ -291,6 +273,7 @@ static inline bool ParticleTravel_StepFormation(const ParticleTravelPath *path, 
         if (dx * dx + dy * dy + dz * dz > waypointRadius * waypointRadius)
             break;
         waypoint++;
+        transportedOffset = ParticleTravel_TransportOffset(path, waypoint, formationOffset);
     }
 
     goal = ParticleTravel_GetWaypoint(path, waypoint);
@@ -317,13 +300,15 @@ static inline bool ParticleTravel_StepFormation(const ParticleTravelPath *path, 
     delta = (Vector3){(desired.x - velocity->x) * blend,
                       (desired.y - velocity->y) * blend,
                       (desired.z - velocity->z) * blend};
-    changeLength = sqrtf(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
-    if (path->maxAcceleration > 0.0f &&
-        changeLength > path->maxAcceleration * dt && changeLength > 1e-6f) {
-        float scale = path->maxAcceleration * dt / changeLength;
-        delta.x *= scale;
-        delta.y *= scale;
-        delta.z *= scale;
+    if (path->maxAcceleration > 0.0f) {
+        float limit = path->maxAcceleration * dt;
+        float changeSq = delta.x * delta.x + delta.y * delta.y + delta.z * delta.z;
+        if (changeSq > limit * limit && changeSq > 1e-12f) {
+            float scale = limit / sqrtf(changeSq);
+            delta.x *= scale;
+            delta.y *= scale;
+            delta.z *= scale;
+        }
     }
     velocity->x += delta.x;
     velocity->y += delta.y;

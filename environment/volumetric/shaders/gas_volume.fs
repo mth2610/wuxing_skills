@@ -50,22 +50,22 @@ vec3 Gas_ReconstructWorld(vec2 uv, float depth) {
     return (u_viewToWorld * vec4(view.xyz * signedInverseW, 1.0)).xyz;
 }
 
-float Gas_SafeReciprocal(float value) {
-    if (abs(value) < 1e-6) return value < 0.0 ? -1e6 : 1e6;
-    return 1.0 / value;
-}
-
 bool Gas_IntersectBox(vec3 origin, vec3 direction, out float nearHit, out float farHit) {
-    vec3 inverseDirection = vec3(Gas_SafeReciprocal(direction.x),
-                                 Gas_SafeReciprocal(direction.y),
-                                 Gas_SafeReciprocal(direction.z));
-    vec3 first = (u_volumeMin - origin) * inverseDirection;
-    vec3 second = (u_volumeMax - origin) * inverseDirection;
-    vec3 lower = min(first, second);
-    vec3 upper = max(first, second);
-    nearHit = max(max(lower.x, lower.y), lower.z);
-    farHit = min(min(upper.x, upper.y), upper.z);
-    return farHit > max(nearHit, 0.0);
+    nearHit = 0.0;
+    farHit = 1e30;
+    for (int axis = 0; axis < 3; ++axis) {
+        float d = direction[axis];
+        if (abs(d) < 1e-8) {
+            if (origin[axis] < u_volumeMin[axis] || origin[axis] > u_volumeMax[axis])
+                return false;
+            continue;
+        }
+        vec2 hits = (vec2(u_volumeMin[axis], u_volumeMax[axis]) - origin[axis]) / d;
+        nearHit = max(nearHit, min(hits.x, hits.y));
+        farHit = min(farHit, max(hits.x, hits.y));
+        if (farHit <= nearHit) return false;
+    }
+    return farHit > nearHit;
 }
 
 vec4 Gas_SampleSlice(vec2 cell, float slice) {
@@ -109,7 +109,9 @@ void main() {
     int stepCount = clamp(u_steps, 1, 48);
     float stepLength = (farHit - nearHit) / float(stepCount);
     float travel = nearHit + stepLength * Gas_RayJitter(gl_FragCoord.xy);
-    vec3 volumeSize = max(u_volumeMax - u_volumeMin, vec3(1e-5));
+    vec3 invVolumeSize = 1.0 / max(u_volumeMax - u_volumeMin, vec3(1e-5));
+    vec3 localOrigin = (rayOrigin - u_volumeMin) * invVolumeSize;
+    vec3 localDir = rayDirection * invVolumeSize;
     vec3 accumulatedBody = vec3(0.0);
     vec3 accumulatedEmission = vec3(0.0);
     float accumulatedCoreRadiance = 0.0;
@@ -119,7 +121,8 @@ void main() {
     float backgroundAdapt = smoothstep(0.22, 0.88, backgroundLuma) *
                             clamp(u_bgAdapt, 0.0, 1.0);
     vec3 lightDirection = normalize(vec3(0.45, 0.78, 0.32));
-    float forwardScatter = pow(max(dot(rayDirection, -lightDirection), 0.0), 2.0);
+    float forwardScatter = max(dot(rayDirection, -lightDirection), 0.0);
+    forwardScatter *= forwardScatter;
     vec3 lightProbeOffset = lightDirection / max(u_gridSize - 1.0, vec3(1.0));
     float detailStrength = clamp(u_detailStrength, 0.0, 2.0);
     float shadowGain = 2.1 * clamp(u_shadowStrength, 0.0, 2.0);
@@ -135,7 +138,7 @@ void main() {
     for (int i = 0; i < 48; ++i) {
         if (i >= stepCount || coverage > 0.985) break;
         vec3 worldPosition = rayOrigin + rayDirection * travel;
-        vec3 localPosition = (worldPosition - u_volumeMin) / volumeSize;
+        vec3 localPosition = localOrigin + localDir * travel;
         vec4 gas = Gas_SampleVolume(localPosition);
         travel += stepLength;
         float rawDensity = max(gas.r, 0.0);
@@ -209,8 +212,10 @@ void main() {
 
         float softLight = 1.0;
         if (u_kind != 2 || u_residualSmoke > 0.0) {
-            float densityTowardLight = Gas_SampleVolume(localPosition + lightProbeOffset).r;
-            softLight = clamp(0.38 + (density - densityTowardLight) * shadowGain +
+            float shade = 0.0;
+            if (shadowGain > 0.0)
+                shade = (density - Gas_SampleVolume(localPosition + lightProbeOffset).r) * shadowGain;
+            softLight = clamp(0.38 + shade +
                                 localPosition.y * 0.16 + forwardScatter * 0.12,
                                 0.2, 1.0);
         }

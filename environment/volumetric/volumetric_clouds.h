@@ -4,9 +4,9 @@
 #include "raylib.h"
 #include <stdbool.h>
 
-// AAA Phase 6 — Temporal Volumetric Cloud Layer + Dynamic Cloud Shadow Map (GFX_ULTRA).
-// Renders a quarter-res temporally reconstructed Worley-Perlin cloud layer with dual-lobe
-// Henyey-Greenstein silver-lining scattering, plus a 512x512 world-space cloud shadow map.
+// AAA Phase 6 — Quarter-resolution cached volumetric cloud layer (GFX_ULTRA).
+// Renders layered value noise with dual-lobe Henyey-Greenstein scattering.
+// GetShadowMap is retained for compatibility; no cloud-shadow target is produced here.
 
 void      VolumetricClouds_Init(int width, int height);
 void      VolumetricClouds_Resize(int width, int height);

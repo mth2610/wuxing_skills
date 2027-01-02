@@ -194,7 +194,7 @@ void main()
     float leafRank = v_treeState.w;
     float ao = 1.0;
 
-    vec3 N = fragNormal * inversesqrt(max(dot(fragNormal, fragNormal), 1e-8));
+    vec3 N = nUnitPre;
     float leafBackAtten = 1.0;
     if (!gl_FrontFacing) {
         if (isFoliage) {
@@ -324,7 +324,7 @@ void main()
     float shadow = 0.0;
     float directVis = 0.0;
     if (isFoliage || ndlRaw > 0.0) {
-        shadow = (v_lightSpace.w > 0.0 && distSq < 14400.0)
+        shadow = ((v_lightSpace.w > 0.0 || v_staticLightSpace.w > 0.0) && distSq < 14400.0)
             ? MapShadowFoliageVisibilityLS(v_lightSpace, v_staticLightSpace, shadowNormal, L, distSq)
             : 1.0;
         directVis = shadow * Environment_CloudVisibility(u_cloudNoise, fragPosition);

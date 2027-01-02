@@ -572,7 +572,7 @@ void MapProp_DrawCoLauFieldBatch(MapCoLauField *fields, int fieldCount, Vector3 
     if (drawCount > 1)
         CoLau_SortFieldsFrontToBack(drawOrder, drawDepth, drawCount);
 
-    Nature_BeginWindReceiverShader(shader);
+    Nature_BeginInstanceReceiver(shader);
     Nature_UpdateShader(shader, time, windDirection, windStrength,
                         false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
     rlDisableBackfaceCulling();
@@ -593,7 +593,7 @@ void MapProp_DrawCoLauFieldBatch(MapCoLauField *fields, int fieldCount, Vector3 
     {
         int u6 = 6;
         rlActiveTextureSlot(u6);
-        rlEnableTexture(s_coLauSilkAtlas.id);
+        rlEnableTexture(s_coLauSilkAtlas.id ? s_coLauSilkAtlas.id : rlGetTextureIdDefault());
         SetShaderValue(shader, s_coLauSilkAtlasLoc, &u6, SHADER_UNIFORM_INT);
     }
     CoLau_BindWaveSampler(shader, s_coLauWindWaveLoc[0], s_coLauWindWaveEnabledLoc[0]);
@@ -695,7 +695,7 @@ static void CoLau_DrawVelocity(const NatureVelCoLauEntry *entry, Matrix currVP, 
     float rangeScale = (quality >= GFX_HIGH) ? 1.0f : (quality == GFX_MED ? 0.84f : 0.68f);
     Vector3 camPos = camera.position;
 
-    Nature_BeginWindReceiverShader(shader);
+    Nature_BeginInstanceReceiver(shader);
     Nature_UpdateShader(shader, entry->time, entry->windDirection, entry->windStrength,
                         false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
     if (s_coLauVelCurrVpLoc >= 0) SetShaderValueMatrix(shader, s_coLauVelCurrVpLoc, currVP);
@@ -716,7 +716,7 @@ static void CoLau_DrawVelocity(const NatureVelCoLauEntry *entry, Matrix currVP, 
     {
         int u6 = 6;
         rlActiveTextureSlot(u6);
-        rlEnableTexture(s_coLauSilkAtlas.id);
+        rlEnableTexture(s_coLauSilkAtlas.id ? s_coLauSilkAtlas.id : rlGetTextureIdDefault());
         SetShaderValue(shader, s_coLauVelSilkLoc, &u6, SHADER_UNIFORM_INT);
     }
     CoLau_BindWaveSampler(shader, s_coLauVelWaveLoc, s_coLauVelWaveEnLoc);
@@ -803,11 +803,12 @@ void MapProp_DrawCoLauFieldShadowCasterBatch(MapCoLauField *fields, int fieldCou
     const bool filterActive = Nature_ShadowCasterFilterActive();
     if (legacy && !filterActive)
         Nature_RefreshFrustumCache();
-    const Matrix lightVP = EnvShadow_GetLightVP();
+    const Matrix lightVP = EnvShadow_GetActiveLightVP();
     const MapPropViewFrustum lightFrustum = (legacy || filterActive) ? (MapPropViewFrustum){0}
         : Nature_CasterFrustum(lightVP);
-    Vector3 shadowFocus = EnvShadow_GetFocus();
-    float halfExtent = EnvShadow_GetHalfExtent();
+    Vector3 shadowFocus = {0};
+    float halfExtent = 0.0f;
+    EnvShadow_GetActiveCaptureBounds(&shadowFocus, &halfExtent);
     float groundRadius = fmaxf(halfExtent, 8.0f) / fmaxf(fabsf(sunDir.y), 0.32f);
     float qualityDistScale = (quality >= GFX_HIGH) ? 1.0f : 0.65f;
     Vector3 shadowSweepOffset = {sunDir.x * 1.8f, 0.0f, sunDir.z * 1.8f};
@@ -849,7 +850,7 @@ void MapProp_DrawCoLauFieldShadowCasterBatch(MapCoLauField *fields, int fieldCou
 
         if (!bound)
         {
-            Nature_BeginWindReceiverShader(shd);
+            Nature_BeginInstanceReceiver(shd);
             Nature_UpdateShadowShader(shd, time, windDirection, windStrength,
                                       false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
             if (s_coLauShadowLightDirLoc >= 0)

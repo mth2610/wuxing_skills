@@ -29,6 +29,7 @@ shared uint s_lodCounts[4];
 shared uint s_lodBase[4];
 shared int s_blockLod;
 
+const int BLOCK_SPLIT_NEAR = -4;
 const int BLOCK_REJECT = -3;
 const int BLOCK_PARTIAL = -2;
 const int BLOCK_INSIDE = -1;
@@ -84,6 +85,7 @@ int ClassifyBlock()
 {
     // The C bake appends two records per workgroup after all stable tuft IDs.
     uint index = uint(u_tuftCount) + gl_WorkGroupID.x * 2u;
+    if (index + 1u >= uint(b_tufts.length())) return BLOCK_PARTIAL;
     vec4 minimum = b_tufts[index];
     vec3 maximum = b_tufts[index + 1u].xyz;
     if (minimum.w < 0.0) return BLOCK_PARTIAL;
@@ -118,16 +120,25 @@ int ClassifyBlock()
     float farthest = length(farDelta) * 1.141 + 0.01;
     float fadeStartSq = u_fadeStartSq > 0.0 ? u_fadeStartSq : u_drawDistSq * 0.4624;
     if (hasFade && farthest * farthest > min(fadeStartSq, u_drawDistSq)) return BLOCK_INSIDE;
-    if (u_lodBands.y <= 0.0) return 0;
-    if (nearest > u_lodBands.y + u_lodBands.w) return 2;
-    if (farthest < u_lodBands.y - u_lodBands.w) {
-        if (u_lodBands.x <= 0.0 || farthest < u_lodBands.x - u_lodBands.z) return 0;
-        if (nearest > u_lodBands.x + u_lodBands.z) return 1;
+    if (u_lodBands.y > 0.0) {
+        if (nearest > u_lodBands.y + u_lodBands.w) return 2;
+        if (farthest >= u_lodBands.y - u_lodBands.w) return BLOCK_INSIDE;
+        if (u_lodBands.x > 0.0 && farthest >= u_lodBands.x - u_lodBands.z)
+            return nearest > u_lodBands.x + u_lodBands.z ? 1 : BLOCK_INSIDE;
     }
-    return BLOCK_INSIDE;
+    // The whole group belongs to LOD0. Only the curve split uses full 3D
+    // distance. Homogeneous groups can use one reservation, without ranks.
+    if (u_fullCurveDistance <= 0.0) return 0;
+    vec3 near3 = max(max(minDelta, -maxDelta), vec3(0.0));
+    vec3 far3 = max(abs(minDelta), abs(maxDelta));
+    float low = max(0.0, u_fullCurveDistance * 0.999 - 0.01);
+    float high = u_fullCurveDistance * 1.401 + 0.01;
+    if (dot(near3, near3) > high * high) return 3;
+    if (dot(far3, far3) <= low * low) return 0;
+    return BLOCK_SPLIT_NEAR;
 }
 
-int ClassifyTuft(vec4 t, bool testFrustum, inout float scale)
+int ClassifyTuft(vec4 t, bool testFrustum, inout float scale, inout float rank)
 {
     vec3 d = t.xyz - u_lodCam;
     vec3 hd = vec3(d.x, d.y * 0.35, d.z);
@@ -153,7 +164,6 @@ int ClassifyTuft(vec4 t, bool testFrustum, inout float scale)
     float distSq = dist * dist;
     if (hasFade && distSq > u_drawDistSq) return -1;
 
-    float rank = -1.0; // computed lazily only in a stochastic transition
     if (hasFade) {
         float fadeStartSq = (u_fadeStartSq > 0.0) ? u_fadeStartSq : (u_drawDistSq * 0.4624);
         if (distSq > fadeStartSq) {
@@ -185,7 +195,11 @@ int ClassifyTuft(vec4 t, bool testFrustum, inout float scale)
 void main()
 {
     uint first = gl_WorkGroupID.x * gl_WorkGroupSize.x;
-    if (u_tuftCount <= 0 || first >= uint(u_tuftCount)) return;
+    if (u_tuftCount <= 0 || u_bandStride < uint(u_tuftCount) || first >= uint(u_tuftCount)) return;
+    // Uniform guards before the first barrier, including the optional fourth band.
+    uint bands = u_fullCurveDistance > 0.0 ? 4u : 3u;
+    if (u_tuftCount > b_tufts.length() || uint(b_cmds.length()) < bands * 5u ||
+        u_bandStride > uint(b_visibleIds.length()) / (TUFT_WORDS + bands)) return;
     uint lid = gl_LocalInvocationID.x;
     if (lid == 0u) s_blockLod = u_useBlockCulling != 0 ? ClassifyBlock() : BLOCK_PARTIAL;
     if (lid < 4u) {
@@ -200,7 +214,7 @@ void main()
     uint liveCount = min(gl_WorkGroupSize.x, uint(u_tuftCount) - first);
     uint id = first + lid;
     bool splitNear = u_fullCurveDistance > 0.0;
-    if (blockLod >= 0 && !(blockLod == 0 && splitNear)) {
+    if (blockLod >= 0) {
         // A fully visible single-LOD block needs just one global reservation.
         if (lid == 0u) s_lodBase[0] = atomicAdd(b_cmds[uint(blockLod) * 5u + 1u], liveCount);
         barrier();
@@ -215,13 +229,22 @@ void main()
     uint localSlot = 0u;
     if (lid < liveCount) {
         tuft = b_tufts[id];
-        lod = blockLod == 0 ? 0 : ClassifyTuft(tuft, blockLod == BLOCK_PARTIAL, scale);
+        float rank = -1.0;
+        lod = blockLod == BLOCK_SPLIT_NEAR ? 0
+            : ClassifyTuft(tuft, blockLod == BLOCK_PARTIAL, scale, rank);
         // Only subdivide the existing near set. A stable threshold per root
         // spreads the change in curvature without thinning or blending blades.
         if (lod == 0 && splitNear) {
             vec3 delta = tuft.xyz - u_lodCam;
-            float limit = u_fullCurveDistance * (1.0 + 0.40 * TuftRank(tuft.xz));
-            if (dot(delta, delta) > limit * limit) lod = 3;
+            float d2 = dot(delta, delta);
+            float low = u_fullCurveDistance;
+            float high = low * 1.40;
+            if (d2 > high * high) lod = 3;
+            else if (d2 > low * low) {
+                if (rank < 0.0) rank = TuftRank(tuft.xz);
+                float limit = low * (1.0 + 0.40 * rank);
+                if (d2 > limit * limit) lod = 3;
+            }
         }
         if (lod >= 0) localSlot = atomicAdd(s_lodCounts[lod], 1u);
     }

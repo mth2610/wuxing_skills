@@ -215,9 +215,9 @@ void main()
     bool hasShoreSdf = (u_shoreFieldIsSdf > 0.5);
     bool coastalSurf = (surfWeight > 0.001 && hasShoreSdf);
 
-    // Early terrain-water shoreline fade & discard before expensive wave/lighting math.
-    // Beyond 0.12m depth, shoreWarp (max +0.026m) can never drop below smoothstep upper bound 0.072m,
-    // saving 2 textureGrad taps + sin() on ~85% of interior river/lake fragments.
+    // Skip wave evaluation off the water, but keep the quad alive until
+    // the specular AA derivatives have been computed at the water edge.
+    bool outsideWater = false;
     float terrainShoreEdgeFade = 1.0;
     float terrainMeniscusDepth = fragWaterDepth;
     if (u_waterShape == 3 && fragWaterDepth < 0.28) {
@@ -227,10 +227,7 @@ void main()
         float shoreWarp = (edgeMacro - 0.5) * 0.085 + (edgeMed - 0.5) * 0.028 + (edgeMicro - 0.5) * 0.012 + 0.012;
         terrainMeniscusDepth = max(fragWaterDepth - shoreWarp, 0.0);
         terrainShoreEdgeFade = smoothstep(0.002, 0.16, terrainMeniscusDepth);
-        if (terrainShoreEdgeFade < 0.002) {
-            finalColor = vec4(0.0);
-            return;
-        }
+        outsideWater = outsideWater || (terrainShoreEdgeFade < 0.002);
     }
 
     // Local current from DEM-bound SWE velocity field (when flowFieldTex holds velocity, not shore SDF)
@@ -256,7 +253,7 @@ void main()
     float radialEdgeFade = 1.0;
     if (u_waterShape == 0) {
         vec2 delta = (fragWorldXZ - u_modelPos.xz) / max(u_lakeRadii, vec2(0.001));
-        float angle = atan(delta.y, delta.x);
+        float angle = dot(delta, delta) > 1e-16 ? atan(delta.y, delta.x) : 0.0;
         float seedPhase = float(u_lakeSeed & 1023) * 0.0173;
         float shorelineNoise = sin(angle * 2.0 + seedPhase) * 0.095
                              + cos(angle * 3.0 - seedPhase * 0.70) * 0.065
@@ -268,10 +265,7 @@ void main()
             float shoreFine  = textureGrad(texture0, fragWorldXZ * 2.1,  xzDx * 2.1,  xzDy * 2.1).r;
             float shoreBreakup = (shoreNoise - 0.5) * 0.045 + (shoreFine - 0.5) * 0.012;
             radialEdgeFade = 1.0 - smoothstep(0.91 + shoreBreakup, 1.0, radial);
-            if (radialEdgeFade < 0.002) {
-                finalColor = vec4(0.0);
-                return;
-            }
+            outsideWater = outsideWater || (radialEdgeFade < 0.002);
         }
         shoreFade = 1.0 - smoothstep(0.75, 0.98, radial);
     }
@@ -302,11 +296,8 @@ void main()
     if (hasShoreSdf && u_flowFieldEnabled > 0) {
         float owShoreScale = max(1.0, u_lakeRadii.x * (1.0 / 420.0));
         vec4 shoreData = textureGrad(u_flowFieldTex, fragLakeCoord * 0.5 + 0.5, lakeDx, lakeDy);
-        if (shoreData.b <= 0.0015) {
-            finalColor = vec4(0.0);
-            return;
-        }
-        float shoreResolution = float(textureSize(u_flowFieldTex, 0).x);
+        outsideWater = outsideWater || (shoreData.b <= 0.0015);
+        float shoreResolution = max(float(textureSize(u_flowFieldTex, 0).x), 1.0);
         fineOceanShore = step(1024.0, shoreResolution);
         float cellCorrection = mix(1.2, 0.45, fineOceanShore) * owShoreScale * (512.0 / shoreResolution);
         oceanShoreDist = max(0.0, shoreData.b * (24.0 * owShoreScale) - cellCorrection);
@@ -315,158 +306,7 @@ void main()
         oceanShoreDir = (sLenSq > 0.0025) ? (rawToShore * inversesqrt(sLenSq)) : vec2(0.0);
     }
 
-    // Dual-layer domain-warped multi-octave wave normal/height (Thuy-Long-Tram WebGL2 lake)
     float silkWaveFalloff = 1.0 - smoothstep(14.0, 56.0, distToCam);
-    vec2 waveWind = vec2(cos(t * 0.42), sin(t * 0.42));
-    vec2 wUvA0 = fragWorldXZ * vec2(0.25, 0.095) + fract(waveWind * 0.056);
-    vec2 wUvB0 = fragWorldXZ * vec2(0.61, 0.25) - fract(waveWind * 0.17);
-    vec2 wDxA = xzDx * vec2(0.25, 0.095), wDyA = xzDy * vec2(0.25, 0.095);
-    vec2 wDxB = xzDx * vec2(0.61, 0.25),  wDyB = xzDy * vec2(0.61, 0.25);
-    vec3 wA, wB;
-    vec4 wBRaw;
-    if (effFlowLenSq > 1e-4) {
-        // Two-phase flow advection (as the WebGL river does): each wave layer is scrolled along the
-        // current by two sawtooth offsets half a cycle apart and cross-faded where each one is
-        // mid-cycle. The old single fract() offset snapped the whole pattern back once per cycle.
-        float flowPh = t * 0.18 + dot(fragWorldXZ, vec2(0.041, -0.056));
-        float fa = fract(flowPh), fb = fract(flowPh + 0.5);
-        float fw = abs(2.0 * fa - 1.0);
-        float fwBoost = 1.0 + fw * (1.0 - fw) * 1.25;   // restores contrast lost mid-blend
-        vec2 offA = -flowVel * (fa - 0.5) * 0.30;
-        vec2 offB = -flowVel * (fb - 0.5) * 0.30;
-        vec3 a0 = textureGrad(u_waveNormalTex, wUvA0 + offA, wDxA, wDyA).xyz - 0.5;
-        vec3 a1 = textureGrad(u_waveNormalTex, wUvA0 + offB + vec2(0.46, 0.375), wDxA, wDyA).xyz - 0.5;
-        wA = mix(a0, a1, fw) * fwBoost;
-        vec2 warpB = 0.047 * wA.xy;
-        vec4 b0 = textureGrad(u_waveNormalTex, wUvB0 + offA * 1.65 + warpB, wDxB, wDyB);
-        vec4 b1 = textureGrad(u_waveNormalTex, wUvB0 + offB * 1.65 + warpB + vec2(0.21, 0.58), wDxB, wDyB);
-        wBRaw = mix(b0, b1, fw);
-        wB = (wBRaw.xyz - 0.5) * fwBoost;
-    } else {
-        wA = textureGrad(u_waveNormalTex, wUvA0, wDxA, wDyA).xyz - 0.5;
-        wBRaw = textureGrad(u_waveNormalTex, wUvB0 + 0.047 * wA.xy, wDxB, wDyB);
-        wB = wBRaw.xyz - 0.5;
-    }
-    vec2 silkWave = wA.xy * 0.68 + wB.xy * 0.48;
-    float silkWaveH = wA.z + 0.56 * wB.z;
-
-    if (oceanWaves) {
-        // Smooth ocean capillary ripples (wrapped time offsets avoid long-session float UV drift)
-        vec2 cUV0 = fragWorldXZ * 0.042 + fract(vec2(t * 0.034, -t * 0.021));
-        vec2 cUV1 = fragWorldXZ * 0.135 + fract(vec2(-t * 0.052, t * 0.036));
-        float cH0 = textureGrad(texture0, cUV0, xzDx * 0.042, xzDy * 0.042).r;
-        float cH1 = textureGrad(texture0, cUV1, xzDx * 0.135, xzDy * 0.135).r;
-        vec2 g1 = vec2(
-            textureGrad(texture0, cUV1 + vec2(0.035, 0.0), xzDx * 0.135, xzDy * 0.135).r - cH1,
-            textureGrad(texture0, cUV1 + vec2(0.0, 0.035), xzDx * 0.135, xzDy * 0.135).r - cH1
-        ) * 1.9;
-        vec2 gerstnerSlope = -fragOceanNormal.xz / max(fragOceanNormal.y, 0.25);
-        slope = gerstnerSlope * 0.90 + g1 * (0.65 * detailDistFade);
-
-        if (coastalSurf && oceanShoreDist < 16.0 && dot(oceanShoreDir, oceanShoreDir) > 0.01) {
-            float surfZone = 1.0 - smoothstep(3.0, 15.0, oceanShoreDist);
-            float surfWarp = (cH0 - 0.5) * 2.4 + sin(fragWorldXZ.x * 0.14 + fragWorldXZ.y * 0.11) * 1.0;
-            float surfPhase = oceanShoreDist * 0.82 - t * 1.65 + surfWarp;
-            float w01 = clamp(sin(surfPhase) * 0.5 + 0.5, 0.0, 1.0);
-            float wSurf = (w01 * w01) * sqrt(w01); // NaN-safe x^2.5 replacing pow(x, 2.4)
-            oceanSurfCrest = clamp(wSurf * surfZone + fragOceanCrest * 0.72, 0.0, 1.6) * surfWeight;
-            slope += oceanShoreDir * (cos(surfPhase) * 0.28 * surfZone * surfWeight);
-        } else {
-            oceanSurfCrest = clamp(fragOceanCrest * 0.85, 0.0, 1.4) * surfWeight;
-        }
-        waveFacet = clamp(oceanSurfCrest * 0.65, 0.0, 1.0);
-    } else {
-        // 3 multi-directional frequency octaves (broad slow swell, angled mid chop, distance-faded capillary ripple)
-        // breaking up repetitive parallel stripes so the river reads as liquid glass instead of a tiled surface.
-        vec2 d0 = normFlowDir * 0.9135455 + perpFlow * 0.4067366; // +24 deg broad swell
-        vec2 d1 = normFlowDir * 0.8290376 - perpFlow * 0.5591929; // -34 deg cross mid-wave
-        vec2 warp = vec2(sin(fragWorldXZ.y * 0.28 + t * 0.36), cos(fragWorldXZ.x * 0.26 - t * 0.31)) * 0.55;
-        vec2 pw = fragWorldXZ + warp;
-
-        if (distSq < 900.0) {
-            vec2 d2 = normFlowDir * 0.5591929 + perpFlow * 0.8290376; // +56 deg angled fine ripple
-            float fineFade = 1.0 - smoothstep(144.0, 625.0, distSq);
-            vec3 pWave = vec3(
-                dot(pw, d0) * (u_waveScale * 0.62) - t * 1.45,
-                dot(pw, d1) * (u_waveScale * 1.28) - t * 2.35,
-                dot(pw, d2) * (u_waveScale * 2.15) - t * 3.40
-            );
-            vec3 cosP = cos(pWave);
-            vec3 sinP = sin(pWave);
-            waveFacet = sinP.x * 0.50 + sinP.y * 0.34 + sinP.z * (0.16 * fineFade);
-            slope = (d0 * (cosP.x * 0.34) + d1 * (cosP.y * 0.30) + d2 * (cosP.z * 0.16 * fineFade))
-                  * (u_waveScale * u_waveHeight * 1.25 * shoreFade);
-        }
-        // Smooth transition into non-repeating multi-scale noise wind-lanes & river swells (24m..2000m)
-        // eliminating both the periodic 2-sine dot grid AND harsh specular blotches across wide rivers.
-        float farWaveMix = smoothstep(576.0, 1444.0, distSq);
-        if (farWaveMix > 0.001) {
-            vec2 windDrift0 = fract(normFlowDir * (-t * 0.011) + perpFlow * (t * 0.005));
-            vec2 windDrift1 = fract(normFlowDir * (-t * 0.020) - perpFlow * (t * 0.009));
-            vec2 uvBroad = fragWorldXZ * 0.016 + windDrift0;
-            vec2 uvMid   = fragWorldXZ * 0.048 + windDrift1;
-            float nBroad  = textureGrad(texture0, uvBroad, xzDx * 0.016, xzDy * 0.016).r;
-            float nBroadX = textureGrad(texture0, uvBroad + vec2(0.06, 0.0), xzDx * 0.016, xzDy * 0.016).r - nBroad;
-            float nBroadZ = textureGrad(texture0, uvBroad + vec2(0.0, 0.06), xzDx * 0.016, xzDy * 0.016).r - nBroad;
-            float nMid    = textureGrad(texture0, uvMid, xzDx * 0.048, xzDy * 0.048).r;
-            float nMidX   = textureGrad(texture0, uvMid + vec2(0.06, 0.0), xzDx * 0.048, xzDy * 0.048).r - nMid;
-            float nMidZ   = textureGrad(texture0, uvMid + vec2(0.0, 0.06), xzDx * 0.048, xzDy * 0.048).r - nMid;
-            float midFade = 1.0 - smoothstep(1600.0, 20000.0, distSq);
-            float breezeCatspaw = smoothstep(0.24, 0.78, nBroad);
-            vec2 broadSlope = vec2(nBroadX, nBroadZ) * (0.36 + 0.44 * breezeCatspaw);
-            vec2 midSlope   = vec2(nMidX, nMidZ) * (0.42 * midFade * (0.40 + 0.60 * breezeCatspaw));
-            vec2 farSlope = (broadSlope + midSlope) * (clamp(u_waveHeight * 7.2, 0.07, 0.26) * shoreFade);
-            float farFacet = ((nBroad - 0.5) * 0.45 + (nMid - 0.5) * 0.30 * midFade) * 0.55;
-            slope = mix(slope, farSlope, farWaveMix);
-            waveFacet = mix(waveFacet, farFacet, farWaveMix);
-        }
-
-        if (distSq < 625.0 && (u_detailStrength * shoreFade * detailDistFade) >= 0.010) {
-            const vec2 eps = vec2(0.065, 0.0);
-            float detScale = u_detailScale * 0.62;
-            vec2 detDx0 = xzDx * detScale;
-            vec2 detDy0 = xzDy * detScale;
-            vec2 detailSlope;
-
-            if (effFlowLenSq > 0.000025) {
-                float flowProgress = mod(u_time, 3600.0) * 0.38;
-                float phase0 = fract(flowProgress);
-                float phase1 = fract(flowProgress + 0.5);
-                float flowWeight = abs(2.0 * phase0 - 1.0);
-
-                vec2 baseUV = fragWorldXZ * detScale;
-                vec2 flowAdvect = flowVel * 1.25;
-                vec2 uv0 = baseUV - flowAdvect * phase0;
-                float n0 = textureGrad(texture0, uv0, detDx0, detDy0).r;
-                vec2 s0 = vec2(textureGrad(texture0, uv0 + eps.xy, detDx0, detDy0).r,
-                               textureGrad(texture0, uv0 + eps.yx, detDx0, detDy0).r) - n0;
-
-                if (distSq < 100.0) {
-                    vec2 uv1 = baseUV - flowAdvect * phase1 + vec2(3.7, 5.1);
-                    float n1 = textureGrad(texture0, uv1, detDx0, detDy0).r;
-                    vec2 s1 = vec2(textureGrad(texture0, uv1 + eps.xy, detDx0, detDy0).r,
-                                   textureGrad(texture0, uv1 + eps.yx, detDx0, detDy0).r) - n1;
-                    detailSlope = mix(s0, s1, flowWeight * dualDetailFade);
-                } else {
-                    detailSlope = s0;
-                }
-            } else {
-                vec2 detailUv0 = fragWorldXZ * detScale + fract(vec2(t * 0.011, -t * 0.007));
-                float d0_val = textureGrad(texture0, detailUv0, detDx0, detDy0).r;
-                detailSlope = vec2(textureGrad(texture0, detailUv0 + eps.xy, detDx0, detDy0).r,
-                                   textureGrad(texture0, detailUv0 + eps.yx, detDx0, detDy0).r) - d0_val;
-            }
-            float nearDetFade = 1.0 - smoothstep(100.0, 625.0, distSq);
-            slope += detailSlope * (u_detailStrength * 0.24 * shoreFade * detailDistFade * nearDetFade);
-        }
-
-        // Layer organic multi-octave wave-normal silk ripples on top of directional wave trains
-        float silkStrength = clamp(0.065 + u_waveHeight * 2.2 + u_detailStrength * 0.14, 0.05, 0.24);
-        slope += silkWave * (silkStrength * shoreFade * (0.28 + 0.72 * silkWaveFalloff));
-        waveFacet = clamp(waveFacet + silkWaveH * (0.22 * silkWaveFalloff * shoreFade), -1.0, 1.0);
-    }
-
-    // Real 2D Shallow-Water Equation (SWE) wave heightfield sampling (slopes, height, advected foam)
     vec2 interactSlope = vec2(0.0);
     float sweHeight = 0.0;
     float waveCurvature = 0.0;
@@ -474,116 +314,275 @@ void main()
     float dynamicWakeFoam = 0.0;
     float rippleCrestGlow = 0.0;
     float rippleBoilFoam = 0.0;
-
-    if (u_waveFieldEnabled > 0) {
-        bool isGlobalSwe = (u_sweBounds.z > 0.0001);
-        vec2 sweRel = isGlobalSwe ? ((fragWorldXZ - u_sweBounds.xy) * u_sweBounds.zw) : fragLakeCoord;
-        vec2 waveUv = sweRel * 0.5 + 0.5;
-        vec2 wUvDx = isGlobalSwe ? (xzDx * (u_sweBounds.zw * 0.5)) : lakeDx;
-        vec2 wUvDy = isGlobalSwe ? (xzDy * (u_sweBounds.zw * 0.5)) : lakeDy;
-        float gridFade = 1.0;
-        if (isGlobalSwe) {
-            float mRel = max(abs(sweRel.x), abs(sweRel.y));
-            gridFade = 1.0 - smoothstep(0.76, 0.98, mRel);
-        } else if (u_waterShape == 3) {
-            vec2 edge = smoothstep(vec2(0.68), vec2(0.92), abs(fragLakeCoord));
-            gridFade = (1.0 - edge.x) * (1.0 - edge.y);
+    vec3 wB = vec3(0.0);
+    vec4 wBRaw = vec4(0.0);
+    vec2 silkWave = vec2(0.0);
+    if (!outsideWater) {
+        // Dual-layer domain-warped multi-octave wave normal/height (Thuy-Long-Tram WebGL2 lake)
+        vec2 waveWind = vec2(cos(t * 0.42), sin(t * 0.42));
+        vec2 wUvA0 = fragWorldXZ * vec2(0.25, 0.095) + fract(waveWind * 0.056);
+        vec2 wUvB0 = fragWorldXZ * vec2(0.61, 0.25) - fract(waveWind * 0.17);
+        vec2 wDxA = xzDx * vec2(0.25, 0.095), wDyA = xzDy * vec2(0.25, 0.095);
+        vec2 wDxB = xzDx * vec2(0.61, 0.25),  wDyB = xzDy * vec2(0.61, 0.25);
+        vec3 wA;
+        if (effFlowLenSq > 1e-4) {
+            // Two-phase flow advection (as the WebGL river does): each wave layer is scrolled along the
+            // current by two sawtooth offsets half a cycle apart and cross-faded where each one is
+            // mid-cycle. The old single fract() offset snapped the whole pattern back once per cycle.
+            float flowPh = t * 0.18 + dot(fragWorldXZ, vec2(0.041, -0.056));
+            float fa = fract(flowPh), fb = fract(flowPh + 0.5);
+            float fw = abs(2.0 * fa - 1.0);
+            float fwBoost = 1.0 + fw * (1.0 - fw) * 1.25;   // restores contrast lost mid-blend
+            vec2 offA = -flowVel * (fa - 0.5) * 0.30;
+            vec2 offB = -flowVel * (fb - 0.5) * 0.30;
+            vec3 a0 = textureGrad(u_waveNormalTex, wUvA0 + offA, wDxA, wDyA).xyz - 0.5;
+            vec3 a1 = textureGrad(u_waveNormalTex, wUvA0 + offB + vec2(0.46, 0.375), wDxA, wDyA).xyz - 0.5;
+            wA = mix(a0, a1, fw) * fwBoost;
+            vec2 warpB = 0.047 * wA.xy;
+            vec4 b0 = textureGrad(u_waveNormalTex, wUvB0 + offA * 1.65 + warpB, wDxB, wDyB);
+            vec4 b1 = textureGrad(u_waveNormalTex, wUvB0 + offB * 1.65 + warpB + vec2(0.21, 0.58), wDxB, wDyB);
+            wBRaw = mix(b0, b1, fw);
+            wB = (wBRaw.xyz - 0.5) * fwBoost;
+        } else {
+            wA = textureGrad(u_waveNormalTex, wUvA0, wDxA, wDyA).xyz - 0.5;
+            wBRaw = textureGrad(u_waveNormalTex, wUvB0 + 0.047 * wA.xy, wDxB, wDyB);
+            wB = wBRaw.xyz - 0.5;
         }
-        if (gridFade > 0.001) {
-            // C1-continuous (smoothstep-weighted) bilinear fetch: plain bilinear on the 128x128
-            // 8-bit wake grid has slope kinks at every texel edge, which read as a faceted diamond
-            // lattice in ripple normals at close range. Easing the fractional coordinate keeps the
-            // same single fetch while making slope continuous across texels.
-            vec2 waveTexel = waveUv * vec2(float(WATER_FIELD_SIZE_F)) + 0.5;
-            vec2 waveCell = floor(waveTexel);
-            vec2 waveFrac = waveTexel - waveCell;
-            waveFrac = waveFrac * waveFrac * (3.0 - 2.0 * waveFrac);
-            vec2 waveUvSmooth = (waveCell + waveFrac - 0.5) / float(WATER_FIELD_SIZE_F);
-            vec4 waveField = textureGrad(u_waveFieldTex, waveUvSmooth, wUvDx, wUvDy);
-            vec2 waveDev = waveField.rg - vec2(128.0 / 255.0);
-            float devLen = length(waveDev);
-            // Lower dead-zone so fading wake tails dissolve smoothly instead of popping out.
-            float waveGate = smoothstep(0.0025, 0.016, devLen);
-            // Physical dh/dx, dh/dz slopes decoded directly from the 2D SWE heightfield
-            float slopeScale = isGlobalSwe ? 2.38 : 1.65;
-            interactSlope += waveDev * (slopeScale * gridFade * waveGate);
-            float hVal = (waveField.b - (128.0 / 255.0)) * (isGlobalSwe ? 0.645 : 0.25);
-            sweHeight = hVal * gridFade;
-            float waveCrest = max(0.0, sweHeight);
-            if (waveCrest > 0.006) {
-                wakeCrestHighlight = max(wakeCrestHighlight, min(1.0, waveCrest * 5.2));
-                waveCurvature = clamp(sweHeight * 3.8, -0.20, 0.25);
+        silkWave = wA.xy * 0.68 + wB.xy * 0.48;
+        float silkWaveH = wA.z + 0.56 * wB.z;
+
+        if (oceanWaves) {
+            // Smooth ocean capillary ripples (wrapped time offsets avoid long-session float UV drift)
+            vec2 cUV1 = fragWorldXZ * 0.135 + fract(vec2(-t * 0.052, t * 0.036));
+            float cH1 = textureGrad(texture0, cUV1, xzDx * 0.135, xzDy * 0.135).r;
+            vec2 g1 = vec2(
+                textureGrad(texture0, cUV1 + vec2(0.035, 0.0), xzDx * 0.135, xzDy * 0.135).r - cH1,
+                textureGrad(texture0, cUV1 + vec2(0.0, 0.035), xzDx * 0.135, xzDy * 0.135).r - cH1
+            ) * 1.9;
+            vec2 gerstnerSlope = -fragOceanNormal.xz / max(fragOceanNormal.y, 0.25);
+            slope = gerstnerSlope * 0.90 + g1 * (0.65 * detailDistFade);
+
+            if (coastalSurf && oceanShoreDist < 16.0 && dot(oceanShoreDir, oceanShoreDir) > 0.01) {
+                vec2 cUV0 = fragWorldXZ * 0.042 + fract(vec2(t * 0.034, -t * 0.021));
+                float cH0 = textureGrad(texture0, cUV0, xzDx * 0.042, xzDy * 0.042).r;
+                float surfZone = 1.0 - smoothstep(3.0, 15.0, oceanShoreDist);
+                float surfWarp = (cH0 - 0.5) * 2.4 + sin(fragWorldXZ.x * 0.14 + fragWorldXZ.y * 0.11) * 1.0;
+                float surfPhase = oceanShoreDist * 0.82 - t * 1.65 + surfWarp;
+                float w01 = clamp(sin(surfPhase) * 0.5 + 0.5, 0.0, 1.0);
+                float wSurf = (w01 * w01) * sqrt(w01); // NaN-safe x^2.5 replacing pow(x, 2.4)
+                oceanSurfCrest = clamp(wSurf * surfZone + fragOceanCrest * 0.72, 0.0, 1.6) * surfWeight;
+                slope += oceanShoreDir * (cos(surfPhase) * 0.28 * surfZone * surfWeight);
+            } else {
+                oceanSurfCrest = clamp(fragOceanCrest * 0.85, 0.0, 1.4) * surfWeight;
             }
-            float simFoam = smoothstep(0.10, 0.85, waveField.a) * 0.62 * gridFade;
-            if (simFoam > 0.005) {
-                dynamicWakeFoam = max(dynamicWakeFoam, simFoam);
+            waveFacet = clamp(oceanSurfCrest * 0.65, 0.0, 1.0);
+        } else {
+            // 3 multi-directional frequency octaves (broad slow swell, angled mid chop, distance-faded capillary ripple)
+            // breaking up repetitive parallel stripes so the river reads as liquid glass instead of a tiled surface.
+            const float nearEndSq = 900.0;
+            if (distSq < nearEndSq) {
+                vec2 d0 = normFlowDir * 0.9135455 + perpFlow * 0.4067366; // +24 deg broad swell
+                vec2 d1 = normFlowDir * 0.8290376 - perpFlow * 0.5591929; // -34 deg cross mid-wave
+                vec2 warp = vec2(sin(fragWorldXZ.y * 0.28 + t * 0.36), cos(fragWorldXZ.x * 0.26 - t * 0.31)) * 0.55;
+                vec2 pw = fragWorldXZ + warp;
+                vec2 d2 = normFlowDir * 0.5591929 + perpFlow * 0.8290376; // +56 deg angled fine ripple
+                float fineFade = 1.0 - smoothstep(144.0, 625.0, distSq);
+                vec3 pWave = vec3(
+                    dot(pw, d0) * (u_waveScale * 0.62) - t * 1.45,
+                    dot(pw, d1) * (u_waveScale * 1.28) - t * 2.35,
+                    dot(pw, d2) * (u_waveScale * 2.15) - t * 3.40
+                );
+                vec3 cosP = cos(pWave);
+                vec3 sinP = sin(pWave);
+                waveFacet = sinP.x * 0.50 + sinP.y * 0.34 + sinP.z * (0.16 * fineFade);
+                slope = (d0 * (cosP.x * 0.34) + d1 * (cosP.y * 0.30) + d2 * (cosP.z * 0.16 * fineFade))
+                      * (u_waveScale * u_waveHeight * 1.25 * shoreFade);
+            }
+            // Smooth transition into non-repeating multi-scale noise wind-lanes & river swells (24m..2000m)
+            // eliminating both the periodic 2-sine dot grid AND harsh specular blotches across wide rivers.
+            // Finish the blend before the analytic wave contribution disappears at 30 m.
+            float farWaveMix = smoothstep(576.0, nearEndSq, distSq);
+            if (farWaveMix > 0.0) {
+                vec2 windDrift0 = fract(normFlowDir * (-t * 0.011) + perpFlow * (t * 0.005));
+                vec2 uvBroad = fragWorldXZ * 0.016 + windDrift0;
+                float nBroad  = textureGrad(texture0, uvBroad, xzDx * 0.016, xzDy * 0.016).r;
+                float nBroadX = textureGrad(texture0, uvBroad + vec2(0.06, 0.0), xzDx * 0.016, xzDy * 0.016).r - nBroad;
+                float nBroadZ = textureGrad(texture0, uvBroad + vec2(0.0, 0.06), xzDx * 0.016, xzDy * 0.016).r - nBroad;
+                float midFade = 1.0 - smoothstep(1600.0, 20000.0, distSq);
+                float nMid = 0.5, nMidX = 0.0, nMidZ = 0.0;
+                if (midFade > 0.0) {
+                    vec2 windDrift1 = fract(normFlowDir * (-t * 0.020) - perpFlow * (t * 0.009));
+                    vec2 uvMid   = fragWorldXZ * 0.048 + windDrift1;
+                    nMid    = textureGrad(texture0, uvMid, xzDx * 0.048, xzDy * 0.048).r;
+                    nMidX   = textureGrad(texture0, uvMid + vec2(0.06, 0.0), xzDx * 0.048, xzDy * 0.048).r - nMid;
+                    nMidZ   = textureGrad(texture0, uvMid + vec2(0.0, 0.06), xzDx * 0.048, xzDy * 0.048).r - nMid;
+                }
+                float breezeCatspaw = smoothstep(0.24, 0.78, nBroad);
+                vec2 broadSlope = vec2(nBroadX, nBroadZ) * (0.36 + 0.44 * breezeCatspaw);
+                vec2 midSlope   = vec2(nMidX, nMidZ) * (0.42 * midFade * (0.40 + 0.60 * breezeCatspaw));
+                vec2 farSlope = (broadSlope + midSlope) * (clamp(u_waveHeight * 7.2, 0.07, 0.26) * shoreFade);
+                float farFacet = ((nBroad - 0.5) * 0.45 + (nMid - 0.5) * 0.30 * midFade) * 0.55;
+                slope = mix(slope, farSlope, farWaveMix);
+                waveFacet = mix(waveFacet, farFacet, farWaveMix);
+            }
+
+            if (distSq < 625.0 && (u_detailStrength * shoreFade * detailDistFade) >= 0.010) {
+                const vec2 eps = vec2(0.065, 0.0);
+                float detScale = u_detailScale * 0.62;
+                vec2 detDx0 = xzDx * detScale;
+                vec2 detDy0 = xzDy * detScale;
+                vec2 detailSlope;
+
+                if (effFlowLenSq > 0.000025) {
+                    float flowProgress = mod(u_time, 3600.0) * 0.38;
+                    float phase0 = fract(flowProgress);
+                    float phase1 = fract(flowProgress + 0.5);
+                    float flowWeight = abs(2.0 * phase0 - 1.0);
+
+                    vec2 baseUV = fragWorldXZ * detScale;
+                    vec2 flowAdvect = flowVel * 1.25;
+                    vec2 uv0 = baseUV - flowAdvect * phase0;
+                    float n0 = textureGrad(texture0, uv0, detDx0, detDy0).r;
+                    vec2 s0 = vec2(textureGrad(texture0, uv0 + eps.xy, detDx0, detDy0).r,
+                                   textureGrad(texture0, uv0 + eps.yx, detDx0, detDy0).r) - n0;
+
+                    if (distSq < 100.0) {
+                        vec2 uv1 = baseUV - flowAdvect * phase1 + vec2(3.7, 5.1);
+                        float n1 = textureGrad(texture0, uv1, detDx0, detDy0).r;
+                        vec2 s1 = vec2(textureGrad(texture0, uv1 + eps.xy, detDx0, detDy0).r,
+                                       textureGrad(texture0, uv1 + eps.yx, detDx0, detDy0).r) - n1;
+                        detailSlope = mix(s0, s1, flowWeight * dualDetailFade);
+                    } else {
+                        detailSlope = s0;
+                    }
+                } else {
+                    vec2 detailUv0 = fragWorldXZ * detScale + fract(vec2(t * 0.011, -t * 0.007));
+                    float d0_val = textureGrad(texture0, detailUv0, detDx0, detDy0).r;
+                    detailSlope = vec2(textureGrad(texture0, detailUv0 + eps.xy, detDx0, detDy0).r,
+                                       textureGrad(texture0, detailUv0 + eps.yx, detDx0, detDy0).r) - d0_val;
+                }
+                float nearDetFade = 1.0 - smoothstep(100.0, 625.0, distSq);
+                slope += detailSlope * (u_detailStrength * 0.24 * shoreFade * detailDistFade * nearDetFade);
+            }
+
+            // Layer organic multi-octave wave-normal silk ripples on top of directional wave trains
+            float silkStrength = clamp(0.065 + u_waveHeight * 2.2 + u_detailStrength * 0.14, 0.05, 0.24);
+            slope += silkWave * (silkStrength * shoreFade * (0.28 + 0.72 * silkWaveFalloff));
+            waveFacet = clamp(waveFacet + silkWaveH * (0.22 * silkWaveFalloff * shoreFade), -1.0, 1.0);
+        }
+
+        // Real 2D Shallow-Water Equation (SWE) wave heightfield sampling (slopes, height, advected foam)
+
+        if (u_waveFieldEnabled > 0) {
+            bool isGlobalSwe = (u_sweBounds.z > 0.0001);
+            vec2 sweRel = isGlobalSwe ? ((fragWorldXZ - u_sweBounds.xy) * u_sweBounds.zw) : fragLakeCoord;
+            vec2 waveUv = sweRel * 0.5 + 0.5;
+            vec2 wUvDx = isGlobalSwe ? (xzDx * (u_sweBounds.zw * 0.5)) : lakeDx;
+            vec2 wUvDy = isGlobalSwe ? (xzDy * (u_sweBounds.zw * 0.5)) : lakeDy;
+            float gridFade = 1.0;
+            if (isGlobalSwe) {
+                float mRel = max(abs(sweRel.x), abs(sweRel.y));
+                gridFade = 1.0 - smoothstep(0.76, 0.98, mRel);
+            } else if (u_waterShape == 3) {
+                vec2 edge = smoothstep(vec2(0.68), vec2(0.92), abs(fragLakeCoord));
+                gridFade = (1.0 - edge.x) * (1.0 - edge.y);
+            }
+            if (gridFade > 0.001) {
+                // C1-continuous (smoothstep-weighted) bilinear fetch: plain bilinear on the 128x128
+                // 8-bit wake grid has slope kinks at every texel edge, which read as a faceted diamond
+                // lattice in ripple normals at close range. Easing the fractional coordinate keeps the
+                // same single fetch while making slope continuous across texels.
+                vec2 waveTexel = waveUv * vec2(float(WATER_FIELD_SIZE_F)) + 0.5;
+                vec2 waveCell = floor(waveTexel);
+                vec2 waveFrac = waveTexel - waveCell;
+                waveFrac = waveFrac * waveFrac * (3.0 - 2.0 * waveFrac);
+                vec2 waveUvSmooth = (waveCell + waveFrac - 0.5) / float(WATER_FIELD_SIZE_F);
+                vec4 waveField = textureGrad(u_waveFieldTex, waveUvSmooth, wUvDx, wUvDy);
+                vec2 waveDev = waveField.rg - vec2(128.0 / 255.0);
+                float devLen = length(waveDev);
+                // Lower dead-zone so fading wake tails dissolve smoothly instead of popping out.
+                float waveGate = smoothstep(0.0025, 0.016, devLen);
+                // Physical dh/dx, dh/dz slopes decoded directly from the 2D SWE heightfield
+                float slopeScale = isGlobalSwe ? 2.38 : 1.65;
+                interactSlope += waveDev * (slopeScale * gridFade * waveGate);
+                float hVal = (waveField.b - (128.0 / 255.0)) * (isGlobalSwe ? 0.645 : 0.25);
+                sweHeight = hVal * gridFade;
+                float waveCrest = max(0.0, sweHeight);
+                if (waveCrest > 0.006) {
+                    wakeCrestHighlight = max(wakeCrestHighlight, min(1.0, waveCrest * 5.2));
+                    waveCurvature = clamp(sweHeight * 3.8, -0.20, 0.25);
+                }
+                float simFoam = smoothstep(0.10, 0.85, waveField.a) * 0.62 * gridFade;
+                if (simFoam > 0.005) {
+                    dynamicWakeFoam = max(dynamicWakeFoam, simFoam);
+                }
             }
         }
-    }
 
-    // Evaluate analytical multi-crest expanding ripple trains (u_rippleRings[0..7])
-    for (int r = 0; r < 8; r++) {
-        vec4 ring = u_rippleRings[r];
-        vec4 rParam = u_rippleParams[r];
-        if (ring.z > 0.05 && rParam.x > 0.001) {
-            vec2 toRing = fragWorldXZ - ring.xy;
-            float rDistSq = dot(toRing, toRing);
-            float maxR = ring.z + 0.85;
-            if (rDistSq < maxR * maxR && rDistSq > 1e-6) {
-                float invR = inversesqrt(rDistSq);
-                float rDist = rDistSq * invR;
-                vec2 radDir = toRing * invR;
-                float wl = max(rParam.y, 0.24);
-                float curRad = ring.w;
-                float amp = clamp(rParam.x, 0.0, 1.6);
-                // Organic wave-height warp breaks rigid geometric circles
-                float warpedR = rDist + 0.068 * wB.z + 0.042 * wA.z;
-                float r0 = WaterGaussianRing(warpedR, curRad, wl * 0.26);
-                float r1 = 0.60 * WaterGaussianRing(warpedR, curRad - wl * 0.58, wl * 0.16);
-                float r2 = 0.30 * WaterGaussianRing(warpedR, curRad - wl * 1.38, wl * 0.36);
-                float multiRing = r0 + r1 + r2;
-                float rippleAge = curRad / max(rParam.z, 0.5);
-                float dispersive = 0.18 * sin(16.0 * warpedR - 36.0 * rippleAge)
-                                 * exp(-abs(warpedR - curRad) * 1.15);
-                float edgeFade = 1.0 - smoothstep(ring.z * 0.72, maxR, rDist);
-                float ringEnergy = multiRing * amp * edgeFade;
-                interactSlope += radDir * ((ringEnergy * 0.34 + dispersive * amp * edgeFade * 0.24));
-                wakeCrestHighlight = max(wakeCrestHighlight, ringEnergy * 0.65);
-                rippleCrestGlow += ringEnergy * (0.34 + 0.48 * wA.z + 0.58 * wB.z);
-                float boil = max(0.0, silkWaveH - 0.10) * amp * exp(-warpedR * 0.52) * edgeFade;
-                rippleBoilFoam = max(rippleBoilFoam, boil * 0.75);
-                dynamicWakeFoam = max(dynamicWakeFoam, clamp(ringEnergy * 0.52 + boil * 0.65, 0.0, 0.90));
+        // Evaluate analytical multi-crest expanding ripple trains (u_rippleRings[0..7])
+        for (int r = 0; r < 8; r++) {
+            vec4 ring = u_rippleRings[r];
+            vec4 rParam = u_rippleParams[r];
+            if (ring.z > 0.05 && rParam.x > 0.001) {
+                vec2 toRing = fragWorldXZ - ring.xy;
+                float rDistSq = dot(toRing, toRing);
+                float maxR = ring.z + 0.85;
+                if (rDistSq < maxR * maxR && rDistSq > 1e-6) {
+                    float invR = inversesqrt(rDistSq);
+                    float rDist = rDistSq * invR;
+                    vec2 radDir = toRing * invR;
+                    float wl = max(rParam.y, 0.24);
+                    float curRad = ring.w;
+                    float amp = clamp(rParam.x, 0.0, 1.6);
+                    // Organic wave-height warp breaks rigid geometric circles
+                    float warpedR = rDist + 0.068 * wB.z + 0.042 * wA.z;
+                    float r0 = WaterGaussianRing(warpedR, curRad, wl * 0.26);
+                    float r1 = 0.60 * WaterGaussianRing(warpedR, curRad - wl * 0.58, wl * 0.16);
+                    float r2 = 0.30 * WaterGaussianRing(warpedR, curRad - wl * 1.38, wl * 0.36);
+                    float multiRing = r0 + r1 + r2;
+                    float rippleAge = curRad / max(rParam.z, 0.5);
+                    float dispersive = 0.18 * sin(16.0 * warpedR - 36.0 * rippleAge)
+                                     * exp(-abs(warpedR - curRad) * 1.15);
+                    float edgeFade = 1.0 - smoothstep(ring.z * 0.72, maxR, rDist);
+                    float ringEnergy = multiRing * amp * edgeFade;
+                    interactSlope += radDir * ((ringEnergy * 0.34 + dispersive * amp * edgeFade * 0.24));
+                    wakeCrestHighlight = max(wakeCrestHighlight, ringEnergy * 0.65);
+                    rippleCrestGlow += ringEnergy * (0.34 + 0.48 * wA.z + 0.58 * wB.z);
+                    float boil = max(0.0, silkWaveH - 0.10) * amp * exp(-warpedR * 0.52) * edgeFade;
+                    rippleBoilFoam = max(rippleBoilFoam, boil * 0.75);
+                    dynamicWakeFoam = max(dynamicWakeFoam, clamp(ringEnergy * 0.52 + boil * 0.65, 0.0, 0.90));
+                }
             }
         }
-    }
 
-    // Rain splash rings (2nd octave only within 20m)
-    if (u_rain > 0.01 && distSq < 1600.0) {
-        float rainFade = (1.0 - smoothstep(400.0, 1600.0, distSq)) * min(1.25, u_rain);
-        if (rainFade > 0.01) {
-            float rt = mod(u_time, 3600.0);
-            vec3 r0 = RainSplash(fragWorldXZ, rt);
-            vec3 r1 = (distSq < 400.0) ? RainSplash(fragWorldXZ * 1.38 + vec2(7.3, 2.9), rt * 1.15) : vec3(0.0);
-            interactSlope += (r0.yz + r1.yz) * (0.24 * rainFade);
-            dynamicWakeFoam = max(dynamicWakeFoam, (r0.x + r1.x) * 0.22 * rainFade);
+        // Rain splash rings (2nd octave only within 20m)
+        if (u_rain > 0.01 && distSq < 1600.0) {
+            float rainFade = (1.0 - smoothstep(400.0, 1600.0, distSq)) * min(1.25, u_rain);
+            if (rainFade > 0.01) {
+                float rt = mod(u_time, 3600.0);
+                vec3 r0 = RainSplash(fragWorldXZ, rt);
+                vec3 r1 = (distSq < 400.0) ? RainSplash(fragWorldXZ * 1.38 + vec2(7.3, 2.9), rt * 1.15) : vec3(0.0);
+                interactSlope += (r0.yz + r1.yz) * (0.24 * rainFade);
+                dynamicWakeFoam = max(dynamicWakeFoam, (r0.x + r1.x) * 0.22 * rainFade);
+            }
         }
-    }
 
-    // Evaluate river stone obstacles within 22m
-    if (distSq < 484.0 && u_obstacle0.z > 0.01) {
-        EvaluateObstacleWake(u_obstacle0, fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
-        EvaluateObstacleWake(u_obstacle1, fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
-        EvaluateObstacleWake(u_obstacle2, fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
-        EvaluateObstacleWake(u_obstacle3, fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
-        EvaluateObstacleWake(u_obstacle4, fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
-        EvaluateObstacleWake(u_obstacle5, fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
-        if (u_obstacle6.z > 0.01) {
-            EvaluateObstacleWake(u_obstacle6,  fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
-            EvaluateObstacleWake(u_obstacle7,  fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
-            EvaluateObstacleWake(u_obstacle8,  fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
-            EvaluateObstacleWake(u_obstacle9,  fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
-            EvaluateObstacleWake(u_obstacle10, fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
-            EvaluateObstacleWake(u_obstacle11, fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
+        // Evaluate river stone obstacles within 22m
+        if (distSq < 484.0 && u_obstacle0.z > 0.01) {
+            EvaluateObstacleWake(u_obstacle0, fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
+            EvaluateObstacleWake(u_obstacle1, fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
+            EvaluateObstacleWake(u_obstacle2, fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
+            EvaluateObstacleWake(u_obstacle3, fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
+            EvaluateObstacleWake(u_obstacle4, fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
+            EvaluateObstacleWake(u_obstacle5, fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
+            if (u_obstacle6.z > 0.01) {
+                EvaluateObstacleWake(u_obstacle6,  fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
+                EvaluateObstacleWake(u_obstacle7,  fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
+                EvaluateObstacleWake(u_obstacle8,  fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
+                EvaluateObstacleWake(u_obstacle9,  fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
+                EvaluateObstacleWake(u_obstacle10, fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
+                EvaluateObstacleWake(u_obstacle11, fragWorldXZ, normFlowDir, flowSpeed, t, interactSlope);
+            }
         }
     }
 
@@ -604,6 +603,12 @@ void main()
     if ((u_gfxDebugFlags & 4) != 0) {
         normal = vec3(0.0, 1.0, 0.0);
         slopeLenSq = 0.0;
+    }
+
+    float waterNormVar = SpecAA_NormalVariance(normal, 0.45, 0.35);
+    if (outsideWater) {
+        finalColor = vec4(0.0);
+        return;
     }
 
     // ── 2. DEPTH & BATHYMETRY ESTIMATION ─────────────────────────────────────
@@ -815,11 +820,12 @@ void main()
     // leaves room for off-screen bank reflections, avoiding redundant raymarching.
     vec4 ssrSample = vec4(0.0);
     float ssrWeight = 0.0;
-    if (u_ssrEnabled > 0.5 && u_resolution.x > 1.0 && u_resolution.y > 1.0) {
+    float ssrDepthFade = (u_waterShape == 3) ? smoothstep(0.16, 0.72, waterDepth) : 1.0;
+    if (u_ssrEnabled > 0.5 && reflectScale * ssrDepthFade > 0.0 &&
+        u_resolution.x > 1.0 && u_resolution.y > 1.0) {
         vec2 ssrRipple = (vec2(normal.x * 0.022, normal.z * 0.015) + silkWave * vec2(0.008, 0.022) * silkWaveFalloff) * shoreFade;
         vec2 ssrUV = clamp(gl_FragCoord.xy / u_resolution + ssrRipple, vec2(0.002), vec2(0.998));
-        ssrSample = texture(u_ssrTex, ssrUV);
-        float ssrDepthFade = (u_waterShape == 3) ? smoothstep(0.16, 0.72, waterDepth) : 1.0;
+        ssrSample = textureLod(u_ssrTex, ssrUV, 0.0);
         ssrWeight = clamp(ssrSample.a * reflectScale * ssrDepthFade, 0.0, 0.92);
     }
     if (u_reflectionUV.z > 0.0 && distSq < 2500.0 && ssrWeight < 0.80) {
@@ -849,7 +855,6 @@ void main()
     float nh128 = nh64 * nh64;
     float glintSharp = nh128 * nh128; // nh256 sharp specular crest
     // Tokuyoshi/Kaplanyan slope-variance specular AA suppresses grazing river shimmer
-    float waterNormVar = SpecAA_NormalVariance(normal, 0.45, 0.35);
     float sharpDamp = 1.0 / (1.0 + waterNormVar * 28.0);
     float midDamp   = 1.0 / (1.0 + waterNormVar * 12.0);
     float waveSlopeEnergy = clamp(sqrt(slopeLenSq) * 14.0, 0.14, 1.0);

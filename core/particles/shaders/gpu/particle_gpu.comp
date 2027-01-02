@@ -84,6 +84,7 @@ uniform float u_time;
 // Vector field textures — RG = hướng flow XZ remap [-1,1] -> [0,1].
 uniform sampler2D uVectorField0;
 uniform sampler2D uVectorField1;
+uniform int u_vectorFieldMask;
 
 #include "core/motion/shaders/motion_wind_noise.glsl"
 
@@ -93,8 +94,8 @@ float calcAttenuation(vec3 origin, float radius, float falloff, vec3 pos) {
     vec3 diff = pos - origin;
     float distSq = dot(diff, diff);
     if (distSq >= radius * radius) return 0.0;
-    float t = sqrt(distSq) / radius;
     if (falloff <= 0.0) return 1.0;
+    float t = sqrt(distSq) / radius;
     if (falloff <= 1.0) return 1.0 - t;
     float omt = 1.0 - t;
     return omt * omt;
@@ -245,7 +246,7 @@ vec3 evalForceField(int idx, vec3 pos, vec3 vel, float time, out float outTotalV
                 vec2 uv = (pos.xz - o.xz) / (2.0 * halfExtent) + 0.5;
                 if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
                     int slot = particleSlot(nScale,2);
-                    if (slot < 0) continue;
+                    if (slot < 0 || (u_vectorFieldMask & (1 << slot)) == 0) continue;
                     vec4 texel = (slot == 1) ? textureLod(uVectorField1, uv, 0.0)
                                               : textureLod(uVectorField0, uv, 0.0);
                     vec2 flow = texel.rg * 2.0 - 1.0;
@@ -268,20 +269,20 @@ float segmentDistanceSq(vec3 a, vec3 b, vec3 point) {
 }
 
 vec3 computeTransportedOffset(int pathIndex, int waypoint, int finalIndex, vec3 formationOffset) {
-    if (dot(formationOffset, formationOffset) <= 1e-10) {
-        return vec3(0.0);
+    if (finalIndex <= 0 || waypoint == 0 || dot(formationOffset, formationOffset) < 1e-10) {
+        return formationOffset;
     }
     vec3 origin = uTravelPaths[pathIndex].formation_origin.xyz;
     vec3 fromDelta = uTravelPaths[pathIndex].points[0].xyz - origin;
     float fromLenSq = dot(fromDelta, fromDelta);
-    if (fromLenSq <= 1e-8) {
+    if (fromLenSq < 1e-10) {
         return formationOffset;
     }
     vec3 baseA = (waypoint > 0) ? uTravelPaths[pathIndex].points[waypoint - 1].xyz : origin;
     vec3 baseB = uTravelPaths[pathIndex].points[min(waypoint, finalIndex)].xyz;
     vec3 toDelta = baseB - baseA;
     float toLenSq = dot(toDelta, toDelta);
-    if (toLenSq <= 1e-8) {
+    if (toLenSq < 1e-10) {
         return formationOffset;
     }
 
@@ -388,8 +389,12 @@ void main() {
         return;
     }
 
-    GpuParticleData p = particles[idx];
+    // Color lanes are immutable. Do not copy them into the physics working set.
+    GpuParticleData p;
+    p.pos_radius = particles[idx].pos_radius;
+    p.vel_drag = particles[idx].vel_drag;
     p.life_data = life;
+    p.ff_data = particles[idx].ff_data;
 
     if (!particleFinite(p.pos_radius.xyz) || !particleFinite(p.vel_drag.xyz)) {
         particles[idx].life_data=vec4(0.0); return;
@@ -401,6 +406,8 @@ void main() {
         motionPhysicalNoise = true;
         motionIntegrate(idx, p);
     } else {
+        p.route_data = particles[idx].route_data;
+        p.impact_data = particles[idx].impact_data;
         int pathIndex = particleSlot(p.route_data.z,min(MAX_GPU_TRAVEL_PATHS,uTravelPaths.length()));
         if (pathIndex >= 0 && particleCount(uTravelPaths[pathIndex].params.x,TRAVEL_MAX_WAYPOINTS)==0)
             pathIndex=-1;
@@ -425,7 +432,7 @@ void main() {
         }
 
         if (p.vel_drag.w > 0.0) {
-            float drag_factor = max(1.0 - p.vel_drag.w * u_dt, 0.0);
+            float drag_factor = exp(-p.vel_drag.w * u_dt);
             p.vel_drag.xyz *= drag_factor;
         }
 
@@ -433,7 +440,7 @@ void main() {
         if (pathIndex >= 0 && !impactActive) {
             reachedTarget = evalTravelPath(pathIndex, p.pos_radius.xyz,
                                            p.vel_drag.xyz, p.route_data.w, u_dt,
-                                           p.formation_data.xyz);
+                                           particles[idx].formation_data.xyz);
         } else {
             // Hạt thông thường hoặc hạt đã tới đích (impactActive): chỉ lấy mẫu gió khi windInf > 0.0
             float windInf = p.impact_data.z;
@@ -521,10 +528,14 @@ void main() {
     if (!particleFinite(p.pos_radius.xyz) || !particleFinite(p.vel_drag.xyz)) {
         particles[idx].life_data=vec4(0.0); return;
     }
-    // Chỉ ghi lại đúng 5 vec4 có thay đổi (80 bytes) thay vì ghi đè cả 9 vec4 (144 bytes)
+    // Only paths change waypoint or impact state. Ballistic and Motion write 48 bytes.
     particles[idx].pos_radius  = p.pos_radius;
     particles[idx].vel_drag    = p.vel_drag;
     particles[idx].life_data   = p.life_data;
-    particles[idx].route_data  = p.route_data;
-    particles[idx].impact_data = p.impact_data;
+    if (!isMotionBody) {
+        if (p.route_data.z >= 0.0)
+            particles[idx].route_data.w = p.route_data.w;
+        if (p.impact_data.y > 0.5)
+            particles[idx].impact_data.xy = p.impact_data.xy;
+    }
 }

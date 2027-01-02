@@ -301,7 +301,7 @@ void main()
     v_seed = seed;
     v_ao = ao;
 
-    vec3 toCam = worldPos - u_viewPos;
+    vec3 toCam = rootWorld - u_viewPos;
     if (dot(toCam, toCam) <= 41.0 * 41.0) {
         vec4 world4 = vec4(worldPos, 1.0);
         v_lightSpace = u_lightVP * world4;

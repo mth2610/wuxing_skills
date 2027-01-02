@@ -19,7 +19,10 @@ out vec4 finalColor;
 
 void main()
 {
-    vec4 texel = texture(u_coLauSilkAtlas, v_st);
+    vec2 dx = dFdx(v_st), dy = dFdy(v_st);
+    vec4 texel = vec4(1.0);
+    if (v_isPlume > 0.5)
+        texel = textureGrad(u_coLauSilkAtlas, v_st, dx, dy);
     float a = (v_isPlume > 0.5)
         ? smoothstep(0.14, 0.68, texel.a) * v_plumeFade
         : v_plumeFade;
@@ -44,12 +47,15 @@ void main()
     }
 
     // Silky backlit Mie halo on feathered plumes (V points from fragment toward camera).
-    vec3 toCam = u_viewPos - v_worldPos;
-    vec3 V = toCam * inversesqrt(max(dot(toCam, toCam), 1e-8));
-    float mieDot = max(dot(V, -L), 0.0);
-    float mie2 = mieDot * mieDot;
-    float edgeFeather = 1.0 - abs(v_st.x - 0.5) * 0.72;
-    vec3 backlitSilk = u_lightColor * ((mie2 * mie2 * 0.78 + mieDot * 0.24) * edgeFeather * v_isPlume);
+    vec3 backlitSilk = vec3(0.0);
+    if (v_isPlume > 0.5) {
+        vec3 toCam = u_viewPos - v_worldPos;
+        vec3 V = toCam * inversesqrt(max(dot(toCam, toCam), 1e-8));
+        float mieDot = max(dot(V, -L), 0.0);
+        float mie2 = mieDot * mieDot;
+        float edgeFeather = 1.0 - abs(v_st.x - 0.5) * 0.72;
+        backlitSilk = u_lightColor * ((mie2 * mie2 * 0.78 + mieDot * 0.24) * edgeFeather * v_isPlume);
+    }
 
     vec3 lit = v_color * fiberShade * mix(0.68, 1.06, shadowVis)
              + backlitSilk * mix(0.46, 1.0, shadowVis);

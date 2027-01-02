@@ -57,9 +57,12 @@ void main()
         : vec2(1.0, 0.0);
 
     float show = 1.0 - smoothstep(64.0 + 10.0 * seed, 88.0, distToCam);
-    float plumeFullW = (0.145 + 0.095 * fract(seed * 31.0)) * (1.0 + 0.022 * distToCam);
-    float stemFullW = (0.011 + 0.00055 * distToCam) * mix(1.0, 0.62, clamp(yNorm / 0.635, 0.0, 1.0));
-    float fullWidth = mix(stemFullW, plumeFullW, isPlume) * show;
+    // Even an opaque atlas sample cannot pass the fragment cutoff below this fade.
+    if (show < 0.42) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+    }
+    float fullWidth = CoLauRibbonWidth(seed, distToCam, yNorm, isPlume, show);
 
     CoLauArcState currArc = CoLauEvalArcAt(
         rootLocal, rootWorld, stemH, sc, yaw, seed, shapeX, yNorm, isPlume,
@@ -78,7 +81,7 @@ void main()
     v_plumeFade = show;
     v_currClip = u_currViewProjNoJitter * vec4(currWorld, 1.0);
     v_prevClip = u_prevViewProjNoJitter * vec4(prevWorld, 1.0);
-    v_reactive = clamp(length(currWorld - prevWorld) * 14.0, 0.0, 0.60);
+    v_reactive = clamp(length(currArc.pos - prevArc.pos) * 14.0, 0.0, 0.60);
 
     vec4 clipPos = mvp * vec4(currArc.pos, 1.0);
     clipPos.z -= 2.5e-5 * clipPos.w;

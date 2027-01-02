@@ -49,9 +49,12 @@ static void ParticleManager_Increment(int *value)
 
 static bool ParticleManager_RequiresCpuFacing(const ParticleConfig *particle)
 {
-    const Vector3 axis = particle->render.facingDirection;
-    return particle->render.facingMode == VFX_FACING_CROSS_BILLBOARD &&
-           (axis.x != 0.0f || axis.y != 0.0f || axis.z != 0.0f);
+    /* The instanced shader cannot rotate, flip or draw a second plane. */
+    return particle->render.facingMode == VFX_FACING_CROSS_BILLBOARD ||
+           particle->render.facingMode == VFX_FACING_GROUND_PLANE ||
+           particle->rotation != 0.0f || particle->angularVelocity != 0.0f ||
+           particle->spriteFlipX || particle->spriteFlipY ||
+           (particle->render.facingAspect > 0.0f && particle->render.facingAspect != 1.0f);
 }
 
 #include "core/particles/particle_motion_capabilities.h"
@@ -179,14 +182,14 @@ static bool ParticleManager_GpuConfigSupported(const ParticleEmitterRuntime *e,
         p->render.meshModel.meshCount > 0 || p->render.trailLength > 0 ||
         p->spriteAnim || p->gradient || p->radiusCurve || p->speedCurve ||
         p->alphaCurve || p->emissiveCurve || p->followTarget ||
-        ParticleManager_RequiresCpuFacing(p) || ParticleMotion_RequiresCpuDynamics(p) ||
-        ParticleManager_RequiresCpuTexture(p)) return false;
-    if (e->desc.renderMode == PARTICLE_RENDER_SURFACE_INPUT && ParticleManager_HasChildEvents(p)) return false;
+        (e->desc.renderMode != PARTICLE_RENDER_SURFACE_INPUT && ParticleManager_RequiresCpuFacing(p)) ||
+        ParticleMotion_RequiresCpuDynamics(p) || ParticleManager_RequiresCpuTexture(p)) return false;
+    if (e->desc.renderMode == PARTICLE_RENDER_SURFACE_INPUT &&
+        (ParticleManager_HasChildEvents(p) || !GpuParticleSystem_CanCaptureSurface())) return false;
     if (p->render.appearance != VFX_APPEARANCE_INHERIT &&
         appearance.surface != VFX_SURFACE_ADDITIVE && appearance.surface != VFX_SURFACE_PREMULTIPLIED) return false;
     if (!p->physics.spatialMotionOnly && e->desc.renderMode != PARTICLE_RENDER_SURFACE_INPUT &&
         appearance.surface != VFX_SURFACE_ADDITIVE) return false;
-    if (!p->physics.spatialMotionOnly && p->drag > 0.0f) return false;
     return true;
 }
 
@@ -251,7 +254,8 @@ static bool ParticleManager_TryGpu(ParticleEmitterRuntime *e, const ParticleConf
     return GpuParticleSystem_TrySpawn((GpuParticleConfig){ .position=p->position, .velocity=p->velocity, .emissionConfig=p,
                 .colorStart=VFXContrast_ApplyColor(ParticleManager_DefaultSpriteColor(p->colorStart, defaultSpriteColors), appearance.contrast, layer),
                 .colorEnd=VFXContrast_ApplyColor(ParticleManager_DefaultSpriteColor(p->colorEnd, defaultSpriteColors), appearance.contrast, layer), .radius=p->radius,
-                .lifetime=p->lifetime, .forceField=p->forceField, .stretchStrength=p->stretchStrength,
+                .lifetime=p->lifetime, .forceField=p->forceField, .stretchStrength=(p->render.facingMode == VFX_FACING_VELOCITY && !(p->stretchStrength > 0.0f))
+                                                        ? 0.05f : p->stretchStrength,
                 .stretchMinSpeed=p->stretchMinSpeed, .collisionEnabled=p->collisionEnabled,
                 .collisionElasticity=p->collisionElasticity, .collisionFloorY=p->collisionFloorY,
                 .axisOrigin=p->forceAxisOrigin, .axisDir=p->forceAxisDir,
@@ -265,7 +269,7 @@ static bool ParticleManager_TryGpu(ParticleEmitterRuntime *e, const ParticleConf
                 .initialImpulseNs=p->physics.initialImpulseNs,
                 .initialAccelerationMps2=p->physics.initialAccelerationMps2,
                 .constantForceNewtons=p->physics.constantForceNewtons,
-                .drag=p->physics.spatialMotionOnly?p->drag:0, .blendMode=(int)appearance.surface });
+                .drag=p->drag, .blendMode=(int)appearance.surface });
 }
 
 /* A surface capture has exactly one backend. Never put fallback CPU samples
@@ -300,8 +304,13 @@ static bool ParticleManager_EmitOne(ParticleEmitterRuntime *e, const ParticleCon
         e->status = PARTICLE_EMITTER_UNSUPPORTED_MODULE;
         return false;
     }
-    ParticleSystem_SpawnFromEmitter(*p,e->ownerId,(int)e->desc.renderMode);
-    return true; /* CPU spawn API is void; no claim of successful allocation. */
+    if (!ParticleSystem_TrySpawnCanonical(*p,e->ownerId,(int)e->desc.renderMode)) {
+        e->status = ParticleField_CpuSupported(p->forceField) &&
+            (!p->travelPath || ParticleField_CpuSupported(p->travelPath->arrivalForceField))
+                ? PARTICLE_EMITTER_POOL_EXHAUSTED : PARTICLE_EMITTER_UNSUPPORTED_MODULE;
+        return false;
+    }
+    return true;
 }
 
 static bool ParticleManager_BeginEmit(ParticleEmitterRuntime *e)
@@ -443,7 +452,12 @@ int ParticleManager_CopySurfaceSamplesSpaced(const ParticleRenderStream *stream,
     return ParticleSystem_GetSurfaceSamplesSpaced(stream->ownerId, samples, maxSamples);
 }
 
-void ParticleManager_Update(float dt) { if (!s_initialized || !isfinite(dt) || dt < 0.0f) return; UpdateParticles(dt); GpuParticleSystem_Update(dt); }
+void ParticleManager_Update(float dt)
+{
+    if (!s_initialized || !isfinite(dt) || dt <= 0.0f) return;
+    UpdateParticles(dt);
+    GpuParticleSystem_Update(dt);
+}
 void ParticleManager_Draw(Camera3D c, Texture2D t)
 {
     if (!s_initialized) return;
@@ -470,9 +484,6 @@ void ParticleManager_DrawBody(Camera3D c, Texture2D t)
     GpuParticleSystem_DrawLayer(c,ParticleSystem_DefaultSprite(),1);
     rlDrawRenderBatchActive();
     rlEnableDepthMask();
-    // GPU billboards currently have an emissive-only material contract. Do
-    // not force their glow sheets through alpha body compositing; black RGB in
-    // a soft glow border would become a visible dark halo.
 }
 void ParticleManager_DrawEmission(Camera3D c, Texture2D t)
 {
@@ -505,7 +516,7 @@ void ParticleManager_DrawSurfaceOverlays(Camera3D camera, Texture2D texture)
 
 bool ParticleManager_HasEmissionParticles(void)
 {
-    return s_initialized && (ParticleSystem_HasAdditiveParticles() || GpuParticleSystem_ActiveCount() > 0);
+    return s_initialized && (ParticleSystem_HasAdditiveParticles() || GpuParticleSystem_HasEmissionParticles());
 }
 void ParticleManager_GetStats(ParticleManagerStats *outStats) { if (!outStats) return; if (s_initialized) ParticleManager_RefreshStats(); *outStats = s_stats; }
 

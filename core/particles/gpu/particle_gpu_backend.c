@@ -118,14 +118,14 @@ static int s_fieldCount = 0;
 static int s_uploadedFieldSpan=0, s_uploadedPathSpan=0;
 static ForceFieldGPU s_uploadedFields[MAX_GPU_FORCE_FIELDS];
 
-static int RegisterField(const ForceField *ff, Vector3 axisOrigin, Vector3 axisDir,
-                         float remainingLife)
+static int RegisterFieldTracked(const ForceField *ff, Vector3 axisOrigin, Vector3 axisDir,
+                         float remainingLife, GpuParticleFieldUndo *undo)
 {
     if (!ff) return -1;
     GpuParticleFieldLeaseKey key = {{axisOrigin.x,axisOrigin.y,axisOrigin.z},
                                     {axisDir.x,axisDir.y,axisDir.z}};
-    int idx = GpuParticleFieldLease_RegisterKeyed(s_fieldLeases, s_fieldKeys,
-                         MAX_GPU_FORCE_FIELDS, ff, &key, remainingLife);
+    int idx = GpuParticleFieldLease_RegisterTracked(s_fieldLeases, s_fieldKeys,
+                         MAX_GPU_FORCE_FIELDS, ff, &key, remainingLife, undo);
     if (idx < 0) {
         if (ff && remainingLife > 0.0f)
             TraceLog(LOG_WARNING, "GPU_PARTICLES: force field registry full or invalid key (%d), rejecting", MAX_GPU_FORCE_FIELDS);
@@ -133,6 +133,11 @@ static int RegisterField(const ForceField *ff, Vector3 axisOrigin, Vector3 axisD
     }
     if (idx >= s_fieldCount) s_fieldCount = idx + 1;
     return idx;
+}
+
+static int RegisterField(const ForceField *ff, Vector3 origin, Vector3 direction, float life)
+{
+    return RegisterFieldTracked(ff, origin, direction, life, NULL);
 }
 
 static const ParticleTravelPath *s_pathRegistry[MAX_GPU_TRAVEL_PATHS];
@@ -247,6 +252,8 @@ static unsigned int s_uploaded_wind_terrain_version = ~0u;
 static unsigned int s_compute_prog = 0;
 static int s_comp_loc_dt = -1;
 static int s_comp_loc_time = -1;
+static int s_comp_loc_fieldMask = -1;
+static bool s_terrainUploaded;
 static int s_comp_loc_vecField[GPU_VECTOR_FIELD_SLOTS];
 
 static unsigned int s_draw_vao = 0;
@@ -288,7 +295,56 @@ static void PrepareWindJitter(void) {
 }
 
 static int s_spawn_cursor = 0;
-static bool s_hasSpawned = false;
+/* The draw/dispatch range must include holes. Count is for stats only.
+ * Keep lifetimes compact for the compute path, separate from 144-byte records.
+ * Never shorten GPU ownership on a CPU-predicted arrival. */
+static int s_parentCount, s_parentSpan;
+static bool s_started;
+static int s_blendCounts[32];
+static float s_remaining[MAX_GPU_PARTICLES];
+static bool s_needsCpuStep[MAX_GPU_PARTICLES];
+static unsigned char s_blockCount[(MAX_GPU_PARTICLES + 31) / 32];
+
+static void TrackParent(int index, const GpuParticleData *p, int delta)
+{
+    s_parentCount += delta;
+    s_blockCount[index / 32] += delta;
+    if (delta > 0 && index >= s_parentSpan) s_parentSpan = index + 1;
+    if (p->render_mode == 3.0f) return;  // capture only
+    int blend = (int)p->impact_pad1;
+    if (blend < 0 || blend >= 32) return;
+    s_blendCounts[blend] += delta;
+    if (s_blendCounts[blend]) s_blendMask |= 1u << blend;
+    else s_blendMask &= ~(1u << blend);
+}
+
+static void RetireParent(int i, bool overwritten)
+{
+    GpuParticleData *p = &s_cpu_pool[i];
+    if (!overwritten && s_use_compute) EmissionGpu_ReleaseParent((unsigned int)i);
+    if (s_motionBodies[i].meta[0]) {
+        --s_motionLiveCount;
+        s_motionBodies[i].meta[0] = 0;
+    }
+    ReleasePath((int)p->route_pad0);
+    EmissionImpact_Release(s_particleImpactIndex[i]);
+    s_particleImpactIndex[i] = 0;
+    s_particleImpactCount[i] = 0;
+    TrackParent(i, p, -1);
+    p->active = 0.0f;
+    p->route_pad0 = -1.0f;
+    s_remaining[i] = 0.0f;
+}
+
+static void ResetParentTracking(void)
+{
+    s_started = false;
+    s_parentCount = s_parentSpan = 0;
+    memset(s_blockCount, 0, sizeof s_blockCount);
+    memset(s_remaining, 0, sizeof s_remaining);
+    memset(s_blendCounts, 0, sizeof s_blendCounts);
+    s_blendMask = 0;
+}
 static int s_spawn_start_this_frame = -1;
 static int s_spawn_count_this_frame = 0;
 static int s_filterEmitter = -1, s_filterRenderMode = -1;
@@ -364,11 +420,10 @@ static unsigned int CompileComputeShader(const char *path)
         char *hit = strstr(src, from);
         if (hit)
         {
-            int from_len = (int)strlen(from);
-            int to_len = (int)strlen(to);
-            int src_len = (int)strlen(src);
-            int prefix = (int)(hit - src);
-            int suffix = src_len - prefix - from_len;
+            size_t from_len = strlen(from), to_len = strlen(to);
+            size_t src_len = strlen(src), prefix = (size_t)(hit - src);
+            size_t suffix = src_len - prefix - from_len;
+            if (src_len - from_len > SIZE_MAX - to_len - 1) { RL_FREE(src); return 0; }
             patched = (char *)RL_MALLOC(src_len - from_len + to_len + 1);
             if (!patched) {RL_FREE(src); return 0;}
             memcpy(patched, src, prefix);
@@ -404,6 +459,13 @@ static unsigned int CompileComputeShader(const char *path)
 // ---------------------------------------------------------------------------
 // Init
 // ---------------------------------------------------------------------------
+static bool SurfaceShadersReady(void)
+{
+    unsigned int fallback = rlGetShaderIdDefault();
+    return s_surface_capture_shader_gpu.id && s_surface_capture_shader_gpu.id != fallback &&
+           s_surface_back_shader_gpu.id && s_surface_back_shader_gpu.id != fallback;
+}
+
 void GpuParticleSystem_Init(void)
 {
     if (s_initialized)
@@ -412,11 +474,10 @@ void GpuParticleSystem_Init(void)
     memset(s_cpu_pool, 0, sizeof(s_cpu_pool));
     memset(s_motionBodies, 0, sizeof(s_motionBodies));
     s_motionLiveCount = 0;
-    s_blendMask = 0;
     s_drawingChildren = false;
     memset(s_vectorFieldTex, 0, sizeof(s_vectorFieldTex));
     s_spawn_cursor = 0;
-    s_hasSpawned = false;
+    ResetParentTracking();
     s_spawn_start_this_frame = -1;
     s_spawn_count_this_frame = 0;
     s_fieldCount = 0;
@@ -430,6 +491,8 @@ void GpuParticleSystem_Init(void)
     s_surfaceLastInstanceCount = 0;
     memset(s_surfaceResidentRouting, 0, sizeof(s_surfaceResidentRouting));
     s_surfaceFrontDepth = (Texture2D){0};
+    s_surfaceMaterialId = 0.0f;
+    s_surface_capture_shader_gpu = s_surface_back_shader_gpu = (Shader){0};
     memset(s_pathRegistry, 0, sizeof(s_pathRegistry));
     memset(s_pathRefs, 0, sizeof(s_pathRefs));
     s_activePathSlots = 0;
@@ -483,6 +546,8 @@ void GpuParticleSystem_Init(void)
 
         s_comp_loc_dt = rlGetLocationUniform(s_compute_prog, "u_dt");
         s_comp_loc_time = rlGetLocationUniform(s_compute_prog, "u_time");
+        s_comp_loc_fieldMask = rlGetLocationUniform(s_compute_prog, "u_vectorFieldMask");
+        s_terrainUploaded = false;
         for (int slot = 0; slot < GPU_VECTOR_FIELD_SLOTS; ++slot) {
             char uname[24];
             snprintf(uname, sizeof(uname), "uVectorField%d", slot);
@@ -533,7 +598,7 @@ compute_failed:
 
         s_surface_capture_shader_gpu = ResourceManager_LoadShader("core/particles/shaders/gpu/liquid_surface_capture.vs", "core/liquid/shaders/liquid_capture_particle.fs");
         s_surface_back_shader_gpu = ResourceManager_LoadShader("core/particles/shaders/gpu/liquid_surface_capture.vs", "core/liquid/shaders/liquid_capture_particle_back.fs");
-        if (s_surface_capture_shader_gpu.id == 0)
+        if (!SurfaceShadersReady())
         {
             TraceLog(LOG_WARNING, "GPU_PARTICLES: surface capture shader unavailable");
         }
@@ -586,7 +651,8 @@ cpu_path:
 // ---------------------------------------------------------------------------
 bool GpuParticleSystem_TrySpawn(GpuParticleConfig cfg)
 {
-    if (!s_initialized || !isfinite(cfg.position.x) || !isfinite(cfg.position.y) || !isfinite(cfg.position.z) ||
+    if ((cfg.spatialMotionOnly && (cfg.blendMode < 0 || cfg.blendMode > 2)) ||
+        !s_initialized || !isfinite(cfg.position.x) || !isfinite(cfg.position.y) || !isfinite(cfg.position.z) ||
         !isfinite(cfg.velocity.x) || !isfinite(cfg.velocity.y) || !isfinite(cfg.velocity.z) ||
         !isfinite(cfg.radius) || cfg.radius<=0.0f || !isfinite(cfg.lifetime) || cfg.lifetime<=0.0f || !isfinite(cfg.drag)) return false;
     /* Keep both ring modulo and high-water semantics, without signed overflow. */
@@ -605,39 +671,29 @@ bool GpuParticleSystem_TrySpawn(GpuParticleConfig cfg)
         }
         if (!pathAvailable) return false;
     }
-    GpuParticleFieldLease savedLeases[MAX_GPU_FORCE_FIELDS];
-    GpuParticleFieldLeaseKey savedKeys[MAX_GPU_FORCE_FIELDS];
-    int savedCount=s_fieldCount;
-    bool hasFields = cfg.forceField || (cfg.travelPath && cfg.travelPath->arrivalForceField);
-    if (hasFields) {
-        memcpy(savedLeases,s_fieldLeases,sizeof(savedLeases));
-        memcpy(savedKeys,s_fieldKeys,sizeof(savedKeys));
-    }
-    int forceSlot=RegisterField(cfg.forceField,cfg.axisOrigin,cfg.axisDir,safeLife);
-    bool ready=!cfg.forceField || forceSlot>=0;
+    GpuParticleFieldUndo undo[2] = {{.slot=-1}, {.slot=-1}};
+    int savedCount = s_fieldCount;
+    int forceSlot = RegisterFieldTracked(cfg.forceField, cfg.axisOrigin, cfg.axisDir, safeLife, &undo[0]);
+    bool ready = !cfg.forceField || forceSlot >= 0;
     if (ready && cfg.travelPath && cfg.travelPath->arrivalForceField)
-        ready=RegisterField(cfg.travelPath->arrivalForceField,(Vector3){0},(Vector3){0},safeLife)>=0;
+        ready = RegisterFieldTracked(cfg.travelPath->arrivalForceField, (Vector3){0}, (Vector3){0},
+                                     safeLife, &undo[1]) >= 0;
     if (ready && s_use_compute)
-        ready=EmissionGpu_SetParent((unsigned int)idx,cfg.emissionConfig,cfg.emitterId);
+        ready = EmissionGpu_SetParent((unsigned int)idx, cfg.emissionConfig, cfg.emitterId);
     if (!ready) {
-        if (hasFields) {
-            memcpy(s_fieldLeases,savedLeases,sizeof(savedLeases));
-            memcpy(s_fieldKeys,savedKeys,sizeof(savedKeys));
-            s_fieldCount=savedCount;
+        for (int j = 1; j >= 0; --j) {
+            int k = undo[j].slot;
+            if (k < 0) continue;
+            s_fieldLeases[k] = undo[j].lease;
+            s_fieldKeys[k] = undo[j].key;
         }
+        s_fieldCount = savedCount;
         return false;
     }
-    s_hasSpawned = true;
-    ++s_surfaceRevision;
-    s_spawn_cursor++;
-
-    if (s_cpu_pool[idx].active >= 0.5f) {
-        if (s_motionBodies[idx].meta[0]) --s_motionLiveCount;
-        ReleasePath((int)s_cpu_pool[idx].route_pad0);
-        EmissionImpact_Release(s_particleImpactIndex[idx]);
-        s_particleImpactIndex[idx] = 0;
-        s_particleImpactCount[idx] = 0;
-    }
+    if (!s_use_compute && (cfg.renderMode == 3 || s_cpu_pool[idx].render_mode == 3.0f))
+        ++s_surfaceRevision;
+    ++s_spawn_cursor;
+    if (s_cpu_pool[idx].active >= 0.5f) RetireParent(idx, true);
 
     GpuParticleData d;
     d.px = cfg.position.x;
@@ -648,7 +704,7 @@ bool GpuParticleSystem_TrySpawn(GpuParticleConfig cfg)
     d.vy = cfg.velocity.y;
     d.vz = cfg.velocity.z;
     d.drag = cfg.drag;
-    float boost = cfg.emissiveBoost > 0.0f ? cfg.emissiveBoost : 1.0f;
+    float boost = isfinite(cfg.emissiveBoost) && cfg.emissiveBoost > 0.0f ? cfg.emissiveBoost : 1.0f;
     /* GPU particles use the shared structured default sprite. Its RGB is the
        authored white-hot core/orange rim, so config colour contributes alpha
        over lifetime only; multiplying cyan/yellow tint into it would erase the
@@ -666,29 +722,30 @@ bool GpuParticleSystem_TrySpawn(GpuParticleConfig cfg)
     d.phase = (float)GetRandomValue(0, 10000) * 0.0001f;
     d.active = 1.0f;
     d.ff_index = (float)forceSlot;
-    d.ff_pad0 = cfg.stretchStrength;
-    d.ff_pad1 = cfg.collisionEnabled ? cfg.collisionElasticity : -1.0f;
-    d.ff_pad2 = cfg.collisionFloorY;
+    d.ff_pad0 = isfinite(cfg.stretchStrength) ? cfg.stretchStrength : 0.0f;
+    d.ff_pad1 = !cfg.collisionEnabled ? -1.0f : (isfinite(cfg.collisionElasticity)
+                    ? fminf(1.0f, fmaxf(0.0f, cfg.collisionElasticity)) : 0.0f);
+    d.ff_pad2 = isfinite(cfg.collisionFloorY) ? cfg.collisionFloorY : 0.0f;
     d.emitter_id = (float)cfg.emitterId;
     d.render_mode = (float)cfg.renderMode;
     d.route_pad0 = (float)RegisterPath(cfg.travelPath);
     d.route_pad1 = 0.0f;
     d.impact_age = 0.0f;
     d.impact_active = 0.0f;
-    d.wind_influence = cfg.windInfluence;
+    d.wind_influence = isfinite(cfg.windInfluence) ? cfg.windInfluence : 0.0f;
     d.impact_pad1 = 0.0f;
     s_motionBodies[idx] = (MotionGpuBody){0};
     if (cfg.spatialMotionOnly) {
         s_motionBodies[idx] = MotionGpu_PackBody(cfg.dynamics, cfg.initialAccelerationMps2,
-            cfg.constantForceNewtons, cfg.receiveMotionFields, cfg.windInfluence);
+            cfg.constantForceNewtons, cfg.receiveMotionFields, d.wind_influence);
         MotionGpuBody *body = &s_motionBodies[idx];
-        if (cfg.dynamics && cfg.drag > 0.0f && body->body0.z <= 0.0f)
+        if (cfg.drag > 0.0f && body->body0.z <= 0.0f)
             body->body0.z = cfg.drag;
         d.vx += cfg.initialImpulseNs.x * body->body0.x;
         d.vy += cfg.initialImpulseNs.y * body->body0.x;
         d.vz += cfg.initialImpulseNs.z * body->body0.x;
         d.impact_pad1 = (float)cfg.blendMode;
-        ++s_motionLiveCount;
+        if (body->meta[0]) ++s_motionLiveCount;
     } else {
         float invMass = (cfg.dynamics && isfinite(cfg.dynamics->inverseMassKg) && cfg.dynamics->inverseMassKg > 0.0f)
                             ? cfg.dynamics->inverseMassKg : 1.0f;
@@ -697,11 +754,9 @@ bool GpuParticleSystem_TrySpawn(GpuParticleConfig cfg)
         d.vz += cfg.initialImpulseNs.z * invMass;
         d.impact_pad1 = (float)VFX_BLEND_ADDITIVE;
     }
-    int blendBit = (int)d.impact_pad1;
-    if (blendBit >= 0 && blendBit < 32)
-        s_blendMask |= (1u << blendBit);
-
-    d.formation_x = d.formation_y = d.formation_z = d.formation_pad = 0.0f;
+    // The fourth formation lane is unused by physics. Zero keeps the child default.
+    d.formation_x = d.formation_y = d.formation_z = 0.0f;
+    d.formation_pad = isfinite(cfg.stretchMinSpeed) ? fmaxf(0.05f, cfg.stretchMinSpeed) : 0.05f;
     if (cfg.travelPath && cfg.travelPath->formationOrigin) {
         d.formation_x = cfg.position.x - cfg.travelPath->formationOrigin->x;
         d.formation_y = cfg.position.y - cfg.travelPath->formationOrigin->y;
@@ -712,6 +767,11 @@ bool GpuParticleSystem_TrySpawn(GpuParticleConfig cfg)
     s_particleImpactCount[idx] = cfg.onTargetEmitCount > 0 ? cfg.onTargetEmitCount : 0;
 
     s_cpu_pool[idx] = d;
+    s_remaining[idx] = safeLife;
+    s_needsCpuStep[idx] = !s_use_compute || (!s_motionBodies[idx].meta[0] &&
+        (cfg.collisionEnabled || (cfg.travelPath && s_particleImpactCount[idx] > 0)));
+    TrackParent(idx, &d, 1);
+    s_started = true;
 
     if (s_use_compute)
     {
@@ -749,9 +809,9 @@ static int LegacyDustRandom(int min, int max, void *user)
 void GpuParticleSystem_Update(float dt)
 {
     if(!isfinite(dt) || dt<=0.0f) return;
-    if (!GpuParticleWork_BeginUpdate(s_initialized, s_use_compute,
-                                     s_hasSpawned, dt,
-                                     &s_elapsed_time))
+    if (!GpuParticleWork_BeginUpdate(s_initialized, s_use_compute, s_started, dt, &s_elapsed_time))
+        return;
+    if (!s_parentCount && !(s_use_compute && EmissionGpu_HasChildren()))
         return;
 
     GpuParticleFieldLease_Advance(s_fieldLeases, MAX_GPU_FORCE_FIELDS, dt);
@@ -785,15 +845,19 @@ void GpuParticleSystem_Update(float dt)
                 rlUpdateShaderBuffer(s_motion_body_ssbo, &s_motionBodies[start], chunk1 * sizeof(MotionGpuBody), start * sizeof(MotionGpuBody));
                 rlUpdateShaderBuffer(s_motion_body_ssbo, &s_motionBodies[0], chunk2 * sizeof(MotionGpuBody), 0);
             }
+            bool routesChanged = false;
             for (int i = 0; i < count; ++i) {
                 int slot = (start + i) % MAX_GPU_PARTICLES;
+                if (s_cpu_pool[slot].render_mode != 3.0f && s_surfaceResidentRouting[slot].renderMode != 3.0f)
+                    continue;
+                routesChanged = true;
                 s_surfaceResidentRouting[slot] = GpuSurfaceRouting_Read(&s_cpu_pool[slot],
                                                        offsetof(GpuParticleData, emitter_id),
                                                        offsetof(GpuParticleData, render_mode));
             }
             /* Chỉ tăng s_surfaceRevision khi có dữ liệu routing mới được nạp lên GPU,
              * giúp giữ nguyên cache s_surfaceIndices ở các frame không spawn thêm hạt. */
-            ++s_surfaceRevision;
+            if (routesChanged) ++s_surfaceRevision;
             s_spawn_start_this_frame = -1;
             s_spawn_count_this_frame = 0;
         }
@@ -846,10 +910,11 @@ void GpuParticleSystem_Update(float dt)
         if (s_comp_loc_time >= 0)
             rlSetUniform(s_comp_loc_time, &s_elapsed_time, RL_SHADER_UNIFORM_FLOAT, 1);
 
+        int fieldMask = 0;
         for (int slot = 0; slot < GPU_VECTOR_FIELD_SLOTS; slot++)
         {
-            if (s_vectorFieldTex[slot].id == 0)
-                continue;
+            if (s_vectorFieldTex[slot].id == 0) continue;
+            fieldMask |= 1 << slot;
             rlActiveTextureSlot(slot);
             rlEnableTexture(s_vectorFieldTex[slot].id);
             int loc_tex = s_comp_loc_vecField[slot];
@@ -857,18 +922,26 @@ void GpuParticleSystem_Update(float dt)
                 rlSetUniform(loc_tex, &slot, RL_SHADER_UNIFORM_INT, 1);
         }
 
+        if (s_comp_loc_fieldMask >= 0)
+            rlSetUniform(s_comp_loc_fieldMask, &fieldMask, RL_SHADER_UNIFORM_INT, 1);
+
         // Pack Wind System state to GPU SSBO
         WindGPU windData;
         MotionGpu_PackWind(&windData);
         rlUpdateShaderBuffer(s_wind_ssbo, &windData, (unsigned int)sizeof(WindGPU), 0);
 
         const WindTerrainGrid *terrainGrid = Wind_GetTerrainGrid();
-        if (terrainGrid && terrainGrid->version != s_uploaded_wind_terrain_version) {
-            WindTerrainGPU terrainData;
-            MotionGpu_PackWindTerrain(terrainGrid, &terrainData);
+        static bool hadTerrain;
+        if (!s_terrainUploaded || hadTerrain != (terrainGrid != NULL) ||
+            (terrainGrid && terrainGrid->version != s_uploaded_wind_terrain_version)) {
+            static WindTerrainGPU terrainData;
+            if (terrainGrid) MotionGpu_PackWindTerrain(terrainGrid, &terrainData);
+            else memset(&terrainData, 0, sizeof terrainData);
             rlUpdateShaderBuffer(s_wind_terrain_ssbo, &terrainData,
                                  (unsigned int)sizeof(terrainData), 0);
-            s_uploaded_wind_terrain_version = terrainGrid->version;
+            s_uploaded_wind_terrain_version = terrainGrid ? terrainGrid->version : 0;
+            s_terrainUploaded = true;
+            hadTerrain = terrainGrid != NULL;
         }
 
         rlBindShaderBuffer(s_ssbo, 0);
@@ -887,9 +960,8 @@ void GpuParticleSystem_Update(float dt)
             rlBindShaderBuffer(s_ssbo, 0);
             rlBindShaderBuffer(s_motion_body_ssbo, 6);
         }
-        /* Before ring wrap, slots beyond the spawn high-water mark have never
-         * existed. Bound work by ownership, never by the CPU event shadow. */
-        int activeSpan = GpuParticleSystem_ActiveCount();
+        // Dispatch the last step before retiring parents so death events are delivered.
+        int activeSpan = s_parentSpan;
         unsigned int groups = (unsigned int)((activeSpan + 255) / 256);
         if (groups > 0)
             rlComputeShaderDispatch(groups, 1, 1);
@@ -906,37 +978,21 @@ void GpuParticleSystem_Update(float dt)
         rlActiveTextureSlot(0);
     }
 
-    // ALWAYS run CPU update loop for tracking and spawning events (like dust puffs on collision!)
-    // Bound by high-water mark s_spawn_cursor on both compute and CPU paths.
-    int slotLimit = s_spawn_cursor < MAX_GPU_PARTICLES ? s_spawn_cursor : MAX_GPU_PARTICLES;
+    // Only collision dust, legacy arrival callbacks and the VBO path need CPU physics.
+    const int slotLimit = s_parentSpan;
     const float baseWindBlend = 1.0f - expf(-3.5f * dt);
-
     for (int i = 0; i < slotLimit; i++)
     {
-        GpuParticleData *p = &s_cpu_pool[i];
-        if (p->active < 0.5f)
-            continue;
-        p->life_rem -= dt;
-        if (p->life_rem <= 0.0f)
-        {
-            if (s_use_compute) EmissionGpu_ReleaseParent((unsigned int)i);
-            if (s_motionBodies[i].meta[0]) {
-                --s_motionLiveCount;
-                s_motionBodies[i].meta[0] = 0;
-            }
-            ReleasePath((int)p->route_pad0);
-            p->route_pad0 = -1.0f;
-            EmissionImpact_Release(s_particleImpactIndex[i]);
-            s_particleImpactIndex[i] = 0;
-            s_particleImpactCount[i] = 0;
-            p->active = 0.0f;
+        if (!(i & 31) && !s_blockCount[i / 32]) { i += 31; continue; }
+        if (s_remaining[i] <= 0.0f) continue;
+        s_remaining[i] -= dt;
+        if (s_remaining[i] <= 0.0f) {
+            RetireParent(i, false);
             continue;
         }
-        /* Motion GPU state is authoritative. Only lifetime/owner bookkeeping
-         * runs on CPU: no per-particle field sampling, integration or readback. */
-        if (s_use_compute && s_motionBodies[i].meta[0])
-            continue;
-
+        if (!s_needsCpuStep[i]) continue;
+        GpuParticleData *p = &s_cpu_pool[i];
+        p->life_rem = s_remaining[i];
         int pathIndex = (int)p->route_pad0;
         const ParticleTravelPath *activePath =
             (pathIndex >= 0 && pathIndex < MAX_GPU_TRAVEL_PATHS) ? s_pathRegistry[pathIndex] : NULL;
@@ -978,9 +1034,7 @@ void GpuParticleSystem_Update(float dt)
         // 2. Drag
         if (p->drag > 0.0f)
         {
-            float drag_f = 1.0f - p->drag * dt;
-            if (drag_f < 0.0f)
-                drag_f = 0.0f;
+            float drag_f = expf(-p->drag * dt);
             p->vx *= drag_f;
             p->vy *= drag_f;
             p->vz *= drag_f;
@@ -1014,6 +1068,14 @@ void GpuParticleSystem_Update(float dt)
             p->pz += p->vz * dt;
         }
 
+        if (reachedTarget && s_particleImpactCount[i] > 0) {
+            EmissionImpact_Publish(s_particleImpactIndex[i], s_particleImpactCount[i], &(EmissionEvent){
+                .kind = EMISSION_EVENT_ARRIVAL, .position = {p->px, p->py, p->pz},
+                .velocity = {p->vx, p->vy, p->vz}});
+            EmissionImpact_Release(s_particleImpactIndex[i]);
+            s_particleImpactIndex[i] = 0;
+            s_particleImpactCount[i] = 0;
+        }
         if (reachedTarget && activePath && activePath->arrivalForceField) {
             Vector3 position = {p->px, p->py, p->pz};
             Vector3 velocity = {p->vx, p->vy, p->vz};
@@ -1022,24 +1084,10 @@ void GpuParticleSystem_Update(float dt)
             p->vx = velocity.x; p->vy = velocity.y; p->vz = velocity.z;
             p->impact_age = 0.0f;
             p->impact_active = 1.0f;
-            continue;
-        }
-        if (reachedTarget) {
-            EmissionChildrenHandle impactIndex = s_particleImpactIndex[i];
-            EmissionImpact_Publish(impactIndex, s_particleImpactCount[i], &(EmissionEvent){
-                .kind = EMISSION_EVENT_ARRIVAL,
-                .position = {p->px, p->py, p->pz},
-                .velocity = {p->vx, p->vy, p->vz}});
-            ReleasePath(pathIndex);
-            p->route_pad0 = -1.0f;
-            if (s_motionBodies[i].meta[0]) {
-                --s_motionLiveCount;
-                s_motionBodies[i].meta[0]=0;
-            }
-            EmissionImpact_Release(impactIndex);
-            s_particleImpactIndex[i] = 0;
-            s_particleImpactCount[i] = 0;
-            p->active = 0.0f;
+            if (s_use_compute && p->ff_pad1 < 0.0f) s_needsCpuStep[i] = false;
+        } else if (reachedTarget) {
+            if (s_use_compute) s_needsCpuStep[i] = false;
+            else RetireParent(i, false);
             continue;
         }
 
@@ -1058,17 +1106,30 @@ void GpuParticleSystem_Update(float dt)
         if (p->ff_pad1 >= 0.0f)
         {
             float floorY = p->ff_pad2;
+            float terrainY;
+            if (Wind_SampleTerrain(p->px, p->pz, &terrainY) && terrainY > floorY)
+                floorY = terrainY;
             if (p->py <= floorY)
             {
+                bool falling = p->vy < -0.05f;
                 if (p->vy < 0.0f)
                     p->vy = -p->vy * p->ff_pad1;
                 p->vx *= 0.8f;
                 p->vz *= 0.8f;
                 p->py = floorY + 0.005f;
 
-                EmissionLegacy_CollisionDust((Vector3){p->px, floorY + 0.01f, p->pz}, LegacyDustRandom, NULL);
+                if (falling) EmissionLegacy_CollisionDust((Vector3){p->px, floorY + 0.01f, p->pz}, LegacyDustRandom, NULL);
             }
         }
+    }
+    while (s_parentSpan > 0 && s_remaining[s_parentSpan - 1] <= 0.0f) --s_parentSpan;
+    if (!s_parentCount && s_spawn_cursor) {
+        // All old GPU slots have completed their last dispatch. Reuse low indices.
+        s_spawn_cursor = 0;
+        // Early VBO arrivals and overwritten slots can leave conservative leases.
+        memset(s_fieldLeases, 0, sizeof s_fieldLeases);
+        s_fieldCount = 0;
+        ++s_surfaceRevision;
     }
 }
 
@@ -1084,12 +1145,14 @@ void GpuParticleSystem_Draw(Camera3D camera, Texture2D texture)
 
 void GpuParticleSystem_DrawLayer(Camera3D camera, Texture2D texture, int layer)
 {
+    if (!s_initialized) return;
     if (s_surfacePass != 0 || !s_use_compute) {
         if (s_surfacePass != 0 || layer != 1)
             GpuParticleSystem_DrawPass(camera, texture);
         return;
     }
-    unsigned int combinedMask = s_blendMask | EmissionGpu_BlendMask();
+    unsigned int childMask = EmissionGpu_HasChildren() ? EmissionGpu_BlendMask() : 0;
+    unsigned int combinedMask = s_blendMask | childMask;
     for (int blend = VFX_BLEND_ALPHA; blend <= VFX_BLEND_PREMULTIPLIED; blend++) {
         if (!(combinedMask & (1u << blend)) ||
             (layer == 1 && blend != VFX_BLEND_ALPHA) ||
@@ -1100,8 +1163,8 @@ void GpuParticleSystem_DrawLayer(Camera3D camera, Texture2D texture, int layer)
         BeginBlendMode(blend == VFX_BLEND_ALPHA        ? BLEND_ALPHA
                        : blend == VFX_BLEND_PREMULTIPLIED ? BLEND_ALPHA_PREMULTIPLY
                                                           : BLEND_ADDITIVE);
-        GpuParticleSystem_DrawPass(camera, texture);
-        if (EmissionGpu_HasChildren()) {
+        if (s_blendMask & (1u << blend)) GpuParticleSystem_DrawPass(camera, texture);
+        if (childMask & (1u << blend)) {
             s_drawingChildren = true;
             GpuParticleSystem_DrawPass(camera, texture);
             s_drawingChildren = false;
@@ -1113,25 +1176,23 @@ void GpuParticleSystem_DrawLayer(Camera3D camera, Texture2D texture, int layer)
 
 static void GpuParticleSystem_DrawPass(Camera3D camera, Texture2D texture)
 {
-    if (!s_initialized || !s_hasSpawned)
+    if (!s_initialized || (!s_drawingChildren && !s_parentCount)) {
+        if (s_surfacePass) s_surfaceLastInstanceCount = 0;
         return;
+    }
+    if (s_surfacePass && s_use_compute && !GpuParticleSystem_CanCaptureSurface()) return;
     if (s_surfacePass != 0 && s_surfaceIndexed && s_surfaceIndexCount == 0)
         return;
 
     Vector3 viewDir, right, up;
     ComputeCameraBasis(camera, &viewDir, &right, &up);
 
-    Matrix matView = MatrixLookAt(camera.position, camera.target, camera.up);
-    int screenW = GetScreenWidth();
-    int screenH = GetScreenHeight();
-    float aspectMVP = (screenH > 0) ? ((float)screenW / (float)screenH) : 1.0f;
-    double topMVP = 1.0 * tan(camera.fovy * 0.5 * DEG2RAD);
-    double rightMVP = topMVP * aspectMVP;
-    Matrix matProjMVP = MatrixFrustum(-rightMVP, rightMVP, -topMVP, topMVP, 1.0, 1000.0);
-    Matrix matMVP = MatrixMultiply(matView, matProjMVP);
-
     if (s_use_compute)
     {
+        // Match BeginMode3D, including orthographic and offscreen projection.
+        Matrix matView = MatrixLookAt(camera.position, Vector3Subtract(camera.position, viewDir), up);
+        Matrix matProjMVP = rlGetMatrixProjection();
+        Matrix matMVP = MatrixMultiply(matView, matProjMVP);
         bool softParticlePass = false;
         Shader drawShader = s_draw_shader_gpu;
         const GpuDrawShaderLocs *locs = &s_draw_locs_gpu;
@@ -1196,9 +1257,8 @@ static void GpuParticleSystem_DrawPass(Camera3D camera, Texture2D texture)
             float softFade = depthTex.id != 0 ? GPU_PARTICLE_SOFT_FADE_METERS : 0.0f;
             if (softFade > 0.0f)
             {
-                SceneTargets_RequestSoftDepthRegion((Rectangle){0.0f, 0.0f,
-                                                       (float)screenW,
-                                                       (float)screenH});
+                SceneTargets_RequestSoftDepthRegion(SceneTargets_WindowRectToTarget(
+                    (Rectangle){0, 0, (float)GetScreenWidth(), (float)GetScreenHeight()}));
                 SceneTargets_BindDepthForSoftParticles(drawShader, GPU_PARTICLE_SOFT_DEPTH_SLOT);
                 softParticlePass = true;
             }
@@ -1224,7 +1284,7 @@ static void GpuParticleSystem_DrawPass(Camera3D camera, Texture2D texture)
         rlEnableVertexArray(s_draw_vao);
         int instanceCount = (s_surfacePass != 0 && s_surfaceIndexed)
                                 ? s_surfaceIndexCount
-                                : (s_drawingChildren ? EMISSION_GPU_CHILD_CAPACITY : GpuParticleSystem_ActiveCount());
+                                : (s_drawingChildren ? EMISSION_GPU_CHILD_CAPACITY : s_parentSpan);
         if (instanceCount > 0)
             rlDrawVertexArrayInstanced(0, 6, instanceCount);
         if (s_surfacePass != 0)
@@ -1251,7 +1311,7 @@ static void GpuParticleSystem_DrawPass(Camera3D camera, Texture2D texture)
         rlSetTexture(texture.id);
         rlBegin(RL_QUADS);
 
-        int slotLimit = s_spawn_cursor < MAX_GPU_PARTICLES ? s_spawn_cursor : MAX_GPU_PARTICLES;
+        int slotLimit = s_parentSpan;
         for (int i = 0; i < slotLimit; i++)
         {
             GpuParticleData *p = &s_cpu_pool[i];
@@ -1298,7 +1358,7 @@ static void GpuParticleSystem_DrawPass(Camera3D camera, Texture2D texture)
                 float vx = p->vx * right.x + p->vy * right.y + p->vz * right.z;
                 float vy = p->vx * up.x + p->vy * up.y + p->vz * up.z;
                 float screenSpeedSq = vx * vx + vy * vy;
-                if (screenSpeedSq > 0.0025f) // > 0.05f^2
+                if (screenSpeedSq > p->formation_pad * p->formation_pad)
                 {
                     float screenSpeed = sqrtf(screenSpeedSq);
                     float invSpeed = 1.0f / screenSpeed;
@@ -1358,16 +1418,10 @@ void GpuParticleSystem_DrawSurfaceEmitter(Camera3D camera, Texture2D texture, in
     } else if (s_surface_capture_shader_cpu.id) {
         /* CPU path: giữ BeginShaderMode và ma trận chiếu cố định bên ngoài vòng lặp,
          * chỉ flush mỗi quad để cập nhật u_capture_params thay vì bật/tắt shader mỗi hạt. */
-        Matrix matView = MatrixLookAt(camera.position, camera.target, camera.up);
-        int screenH = GetScreenHeight();
-        float aspect = (screenH > 0) ? ((float)GetScreenWidth() / (float)screenH) : 1.0f;
-        double top = tan(camera.fovy * 0.5 * DEG2RAD);
-        double right_f = top * aspect;
-        Matrix matProj = MatrixFrustum(-right_f, right_f, -top, top, 0.01, 1000.0);
-
-        Vector3 viewTowardTarget = Vector3Normalize(Vector3Subtract(camera.target, camera.position));
-        Vector3 camRight = Vector3Normalize(Vector3CrossProduct(viewTowardTarget, camera.up));
-        Vector3 camUp    = Vector3CrossProduct(camRight, viewTowardTarget);
+        Vector3 viewDir, camRight, camUp;
+        ComputeCameraBasis(camera, &viewDir, &camRight, &camUp);
+        Matrix matView = MatrixLookAt(camera.position, Vector3Subtract(camera.position, viewDir), camUp);
+        Matrix matProj = rlGetMatrixProjection();
 
         BeginShaderMode(s_surface_capture_shader_cpu);
         if (s_cpu_capture_proj_loc >= 0)
@@ -1376,7 +1430,7 @@ void GpuParticleSystem_DrawSurfaceEmitter(Camera3D camera, Texture2D texture, in
             SetShaderValue(s_surface_capture_shader_cpu, s_cpu_capture_material_loc,
                            &s_surfaceMaterialId, SHADER_UNIFORM_FLOAT);
 
-        int slotLimit = s_spawn_cursor < MAX_GPU_PARTICLES ? s_spawn_cursor : MAX_GPU_PARTICLES;
+        int slotLimit = s_parentSpan;
         for (int i = 0; i < slotLimit; i++) {
             GpuParticleData *p = &s_cpu_pool[i];
             if (p->active < 0.5f) continue;
@@ -1419,22 +1473,16 @@ void GpuParticleSystem_DrawSurfaceBackEmitter(Camera3D camera, int emitterId)
     if (s_use_compute) {
         GpuParticleSystem_Draw(camera, (Texture2D){0});
     } else if (s_surface_back_shader_cpu.id) {
-        Matrix matView = MatrixLookAt(camera.position, camera.target, camera.up);
-        int screenH = GetScreenHeight();
-        float aspect = (screenH > 0) ? ((float)GetScreenWidth() / (float)screenH) : 1.0f;
-        double top = tan(camera.fovy * 0.5 * DEG2RAD);
-        double right_f = top * aspect;
-        Matrix matProj = MatrixFrustum(-right_f, right_f, -top, top, 0.01, 1000.0);
-
-        Vector3 viewTowardTarget = Vector3Normalize(Vector3Subtract(camera.target, camera.position));
-        Vector3 camRight = Vector3Normalize(Vector3CrossProduct(viewTowardTarget, camera.up));
-        Vector3 camUp    = Vector3CrossProduct(camRight, viewTowardTarget);
+        Vector3 viewDir, camRight, camUp;
+        ComputeCameraBasis(camera, &viewDir, &camRight, &camUp);
+        Matrix matView = MatrixLookAt(camera.position, Vector3Subtract(camera.position, viewDir), camUp);
+        Matrix matProj = rlGetMatrixProjection();
 
         BeginShaderMode(s_surface_back_shader_cpu);
         if (s_cpu_back_proj_loc >= 0)
             SetShaderValueMatrix(s_surface_back_shader_cpu, s_cpu_back_proj_loc, matProj);
 
-        int slotLimit = s_spawn_cursor < MAX_GPU_PARTICLES ? s_spawn_cursor : MAX_GPU_PARTICLES;
+        int slotLimit = s_parentSpan;
         for (int i = 0; i < slotLimit; i++) {
             GpuParticleData *p = &s_cpu_pool[i];
             if (p->active < 0.5f) continue;
@@ -1507,10 +1555,15 @@ static bool GpuParticleSystem_PrepareSurfaceIndices(const GpuSurfaceRoute *route
 bool GpuParticleSystem_DrawSurfaceEmitters(Camera3D camera, Texture2D texture,
                                           const GpuSurfaceRoute *routes, int count)
 {
+    if (s_use_compute && !GpuParticleSystem_CanCaptureSurface()) return false;
     if (!GpuParticleSystem_PrepareSurfaceIndices(routes, count)) return false;
     if (!s_use_compute) {
         float savedMaterial = s_surfaceMaterialId;
         for (int i = 0; i < count; ++i) {
+            bool duplicate = false;
+            for (int j = 0; j < i; ++j)
+                if (routes[j].emitterId == routes[i].emitterId) { duplicate = true; break; }
+            if (duplicate) continue;
             s_surfaceMaterialId = routes[i].materialId;
             GpuParticleSystem_DrawSurfaceEmitter(camera, texture, routes[i].emitterId);
         }
@@ -1531,10 +1584,15 @@ bool GpuParticleSystem_DrawSurfaceEmitters(Camera3D camera, Texture2D texture,
 bool GpuParticleSystem_DrawSurfaceBackEmitters(Camera3D camera,
                                               const GpuSurfaceRoute *routes, int count)
 {
+    if (s_use_compute && !GpuParticleSystem_CanCaptureSurface()) return false;
     if (!GpuParticleSystem_PrepareSurfaceIndices(routes, count)) return false;
     if (!s_use_compute) {
-        for (int i = 0; i < count; ++i)
-            GpuParticleSystem_DrawSurfaceBackEmitter(camera, routes[i].emitterId);
+        for (int i = 0; i < count; ++i) {
+            bool duplicate = false;
+            for (int j = 0; j < i; ++j)
+                if (routes[j].emitterId == routes[i].emitterId) { duplicate = true; break; }
+            if (!duplicate) GpuParticleSystem_DrawSurfaceBackEmitter(camera, routes[i].emitterId);
+        }
         return true;
     }
     s_surfaceIndexed = true;
@@ -1645,10 +1703,9 @@ void GpuParticleSystem_Unload(void)
     }
     s_initialized = false;
     s_use_compute = false;
-    s_hasSpawned = false;
+    ResetParentTracking();
     s_spawn_cursor = 0;
     s_motionLiveCount = 0;
-    s_blendMask = 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -1656,20 +1713,22 @@ void GpuParticleSystem_Unload(void)
 // ---------------------------------------------------------------------------
 bool GpuParticleSystem_IsComputeActive(void) { return s_use_compute; }
 
+bool GpuParticleSystem_CanCaptureSurface(void)
+{
+    return s_initialized && s_use_compute && SurfaceShadersReady();
+}
+
+bool GpuParticleSystem_HasEmissionParticles(void)
+{
+    if (!s_initialized) return false;
+    unsigned int mask = s_blendMask;
+    if (s_use_compute && EmissionGpu_HasChildren()) mask |= EmissionGpu_BlendMask();
+    return (mask & ((1u << VFX_BLEND_ADDITIVE) | (1u << VFX_BLEND_PREMULTIPLIED))) != 0;
+}
+
 int GpuParticleSystem_ActiveCount(void)
 {
-    if (!s_initialized)
-        return 0;
-    if (s_use_compute)
-        return s_spawn_cursor < MAX_GPU_PARTICLES ? s_spawn_cursor : MAX_GPU_PARTICLES;
-    int count = 0;
-    int slotLimit = s_spawn_cursor < MAX_GPU_PARTICLES ? s_spawn_cursor : MAX_GPU_PARTICLES;
-    for (int i = 0; i < slotLimit; i++)
-    {
-        if (s_cpu_pool[i].active >= 0.5f)
-            count++;
-    }
-    return count;
+    return s_initialized ? s_parentCount : 0;
 }
 
 // ---------------------------------------------------------------------------

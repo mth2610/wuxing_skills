@@ -19,6 +19,7 @@ def function(source, signature):
 header = r"""
 #include <assert.h>
 #include <stdbool.h>
+#include <limits.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>

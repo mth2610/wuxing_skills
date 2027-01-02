@@ -1666,7 +1666,7 @@ void MapProp_DrawFlowerFieldBatch(MapFlowerField *fields, int fieldCount, Vector
         Shader shader = FlowerParametric_GetShader(false);
         if (shader.id != 0 && shader.locs && shader.id != rlGetShaderIdDefault())
         {
-            Nature_BeginWindReceiverShader(shader);
+            Nature_BeginInstanceReceiver(shader);
             Nature_UpdateShader(shader, time, windDirection, windStrength,
                                 false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
             rlDisableBackfaceCulling();
@@ -1880,15 +1880,17 @@ void MapProp_DrawFlowerFieldShadowCasterBatch(MapFlowerField *fields, int fieldC
     const bool filterActive = Nature_ShadowCasterFilterActive();
     if (legacy && !filterActive)
         Nature_RefreshFrustumCache();
-    const Matrix lightVP = EnvShadow_GetLightVP();
+    const Matrix lightVP = EnvShadow_GetActiveLightVP();
     const MapPropViewFrustum lightFrustum = (legacy || filterActive) ? (MapPropViewFrustum){0}
         : Nature_CasterFrustum(lightVP);
     const float parametricBend = kNatureInteractionMaxBend * 0.85f;
     const float expandedBend = kNatureInteractionMaxBend * Nature_GetWindResponse(NATURE_WIND_RESPONSE_FLOWER).w;
     const float expandedDrop = expandedBend * expandedBend / (0.15f * 3.6f);
     const float expandedSeismic = (legacy || filterActive) ? 0.0f : Nature_CasterSeismicAmplitude();
-    const Vector3 shadowFocus = EnvShadow_GetFocus();
-    const float extent = fmaxf(EnvShadow_GetHalfExtent(), 8.0f);
+    Vector3 shadowFocus = {0};
+    float halfExtent = 0.0f;
+    EnvShadow_GetActiveCaptureBounds(&shadowFocus, &halfExtent);
+    const float extent = fmaxf(halfExtent, 8.0f);
     const float groundRadius = extent / fmaxf(fabsf(sunDir.y), 0.32f);
     const float qualityDistScale = (quality >= GFX_HIGH) ? 1.0f : 0.68f;
     const Vector3 shadowSweepOffset = {sunDir.x * 1.8f, 0.0f, sunDir.z * 1.8f};
@@ -1937,7 +1939,7 @@ void MapProp_DrawFlowerFieldShadowCasterBatch(MapFlowerField *fields, int fieldC
                 paramShd = FlowerParametric_GetShader(true);
                 if (!paramShd.locs || paramShd.id == 0 || paramShd.id == rlGetShaderIdDefault())
                     break;
-                Nature_BeginWindReceiverShader(paramShd);
+                Nature_BeginInstanceReceiver(paramShd);
                 Nature_UpdateShadowShader(paramShd, time, windDirection, windStrength,
                                           false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
                 const Matrix model = MatrixTranslate(worldOffset.x, worldOffset.y, worldOffset.z);
