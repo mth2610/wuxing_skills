@@ -84,6 +84,7 @@ document holding a number silently starts pointing at a different effect
 | **Post-Process Agent** | `post_process/` | `core/tuning.h`, `core/gfx_quality.h` — see `post_process/CLAUDE.md` |
 | **Sandbox Agent** | `sandbox/` | `.h` headers of ALL modules (dev/test integration harness, not shipped gameplay) — see `sandbox/AGENTS.md` |
 | **Renderer Agent (rlvk)** | `third_party/vulkan/` (umbrella + `rlvk/*.inl` + tests), `scripts/*rlvk*` | `third_party/vulkan/docs/HANDOFF.md` — Vulkan 1.1 backend; 3-tier test ladder (compile/headless/visual), never debugs via the game first — see `third_party/vulkan/AGENTS.md` |
+| **Perf Optimizer** | `.agents/skills/perf-optimizer/` (cross-cutting profiling & zero-visual-loss perf passes) | `ENGINE_LANDMINES.md`, `scripts/profile_bai_dau.sh`, `scripts/summarize_frame_profile.py` — see `.agents/skills/perf-optimizer/SKILL.md` |
 
 ## Directories FORBIDDEN to every agent
 ```

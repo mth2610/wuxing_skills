@@ -38,12 +38,40 @@
 | 28 | `rlGetMatrixModelview()` is IDENTITY inside `BeginMode3D` (rlvk bakes the camera into `State.transform`) | Anyone doing CPU frustum culling or camera-space math with rlgl matrix getters |
 | 29 | `LoadDirectoryFilesEx()`'s filter is NOT a shell glob — `"*.glb"` matches nothing | Any module auto-discovering assets in a folder |
 | 30 | Mid-frame `UpdateMeshBuffer()` on a device-local VBO costs ~1.4 ms (render pass split) | Any per-frame CPU mesh update: skinning, terrain, dynamic geometry |
+| 31 | `RLVK_PASS_MARK` drain count downclocks integrated GPUs (~1.5×) | Anyone comparing `VKPASS` ms across runs with different drain counts |
+| 32 | Runtime `if` does not reduce SPIR-V registers, UBO size, or SSBO bindings | Any uber-shader gating optional lights/carvers/debug via uniform `if` |
+| 33 | `R16F` linear depth breaks `>= 0.999999` sky cutoffs and unclamped `farPlane` | Any depth-copy writer or fog/TAA/aerial reader on Vulkan `R16F` linear depth |
+| 34 | Water-only SSR masking must test individual 3D AABBs padded down by `maxDepth` | Any screen-space water pass (water draws with `rlDisableDepthMask()`) |
 
 ---
 
 | 25 | Per-element uniform-array query (`"u_x[0]"`) never resolves under rlvk — the whole array reads zero | Anyone uploading a `uniform vecN name[K]` (colour ramps, volume shapes) |
 
 ---
+
+## 34. Water-only SSR masking must test individual 3D AABBs padded down by `maxDepth` (02/01/2027)
+
+- **Symptom:** Water reflections disappear on riverbeds or shallow ponds, OR SSR masking fails to cull anything and keeps spiking every even frame (`+6–9 ms`).
+- **Cause:** Two traps compound. First, `MapProp_DrawWater` renders with `rlDisableDepthMask()`, so `linearDepthTex` at a water pixel stores the **riverbed** (`waterY - maxDepth`), not the water surface `waterY`. Second, open-world maps mix water altitudes (e.g. `bai_dau.c`: `WATER_Y = -0.26f` vs `REGIONAL_WATER_Y = -8.70f` spanning 6 km): merging all water boxes into a single union AABB/Y-range covers the entire flat village and defeats culling.
+- **Rule:** Pass individual visible water 3D AABBs (`MapProp_GetVisibleWaterBoxes` → `SSR_SetWaterBounds`, up to 8 boxes), pad each box downward by `maxDepth + 0.50 m`, upward by `waveHeight + 0.35 m`, and XZ by `1.5 m`, and write a sentinel (`h.z = -1.0`) on rejected pixels so `ssr_resolve.comp` exits in 1 fetch instead of 20.
+
+## 33. `R16F` linear depth breaks `>= 0.999999` sky thresholds and unclamped far values (02/01/2027)
+
+- **Symptom:** Sky pixels render as solid fog walls or fail sky/surface classification after switching linear depth (`prevDepthTex`) from `R32F` to `R16F` (`RL_PIXELFORMAT_UNCOMPRESSED_R16`) on Vulkan.
+- **Cause:** IEEE-754 FP16 has a max finite value of `65504.0` and a 10-bit mantissa (~0.1% quantization step near `farPlane`), so `depth >= u_depthFar * 0.999999` fails when `u_depthFar` rounds down by 1 ULP, and values above `65504.0` become `+inf`.
+- **Rule:** Clamp linear-depth writers to `min(linear, 65504.0)` (`depth_copy_camera.fs`, `depth_copy.fs`) and keep all sky-depth thresholds at `<= 0.998 * u_depthFar` (`volumetric_fog.fs`, `height_fog.fs`, `height_fog_composite.fs`, `volumetric_composite.fs`, `taa.fs`).
+
+## 32. Runtime `if` does NOT drop SPIR-V register pressure, UBO size, or SSBO bindings (02/01/2027)
+
+- **Symptom:** Wrapping heavy shader paths (`ClusteredLights_AccumulatePBR`, `VFXLights_Accumulate`, `FogApplyCarvers`, `u_gfxDebugView`, PCSS) in `if (u_enabled > 0.5)` produces near-zero FPS gain even when the feature is permanently off.
+- **Cause:** Even when a runtime branch is untaken, the SPIR-V module retains all referenced UBO arrays, SSBO descriptor bindings (e.g., `clustered_lights.glsl` slots 4–6), and peak VGPR allocations across the shader, suppressing EU occupancy on Intel Gen8 / MoltenVK and mobile GPUs.
+- **Rule:** Specialize hot scene/post/fog shaders at compile time via `#ifdef` variants (`ResourceManager_LoadShaderVariant` / `ShaderPreprocessor_LoadWithDefines`) and switch dynamically back to the full shader whenever dynamic lights (`VFXLight_HasActiveOrDebug()`, `ClusteredLights_IsActive()`), fog carvers/emission, or `GfxDebug_GetView() != 0` activate.
+
+## 31. `RLVK_PASS_MARK` drain count downclocks integrated GPUs — never compare different drain counts (02/01/2027)
+
+- **Symptom:** Adding instrumentation marks or comparing a 16-drain vs 36-drain `RLVK_PASS_MARK=1` run makes unchanged passes look ~1.5× slower or inverts A/B rankings.
+- **Cause:** Each `rlvkPassMark` submits and drains the Vulkan queue; frequent idle gaps drop Intel Iris 6000 dynamic frequency scaling, inflating every per-pass ms reading non-linearly with drain count.
+- **Rule:** Use `RLVK_PASS_MARK=1` solely for *within-run* percentage attribution. Always measure net speedups with uninstrumented real-time runs (unset `RLVK_PASS_MARK`, run under `caffeinate`, summarize `delivered` via `scripts/summarize_frame_profile.py`).
 
 ## 30. Mid-frame `UpdateMeshBuffer()` costs ~1.4 ms per call, independent of payload (17/11/2026)
 
@@ -1990,6 +2018,7 @@ and index binding 1; compute rebinds its own field buffer at binding 1.
 
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2027-01-02 | Antigravity | §31–§34: `RLVK_PASS_MARK` clock skew, `#ifdef` SPIR-V specialization, `R16F` linear-depth sky cutoff/clamp, 3D AABB water SSR masking | `post_process/scene_targets.c`, `post_process/ssr.c`, `post_process/shaders/ssr_*.comp`, `environment/volumetric/volumetric_fog.c`, `maps/toolkit/map_props_trees.inl`, `maps/toolkit/map_props_water.inl` | Ground-truth |
 | 2026-12-03 | Codex | Simulated gas shader locations | `environment/volumetric/shaders/gas_volume.fs` | Ground-truth |
 | 2026-12-02 | Codex | Reusing Vulkan indirect buffers across frames | `third_party/vulkan/rlvk/rlvk_compute.inl`, two-submit synchronization validation | Ground-truth |
 | 2026-10-23 | DeepSeek | Fill-bound frame: pixel count is the lever | `post_process/render_scale.*` + scene/post resize + 7 size-coupling fixes; paired song_quao runs (1.00 vs 0.85) | Ground-truth |

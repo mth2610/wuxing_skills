@@ -339,6 +339,7 @@ _Inline helpers / macros only — see header._
   void ParticleSystem_SpawnLegacy(ParticleConfig config);
   void ParticleSystem_ClearSurfaceOverlay(int owner);
   void ParticleSystem_DrawSurfaceOverlays(Camera3D camera, Texture2D texture);
+  bool ParticleSystem_TrySpawnCanonical(ParticleConfig config, int emitterId, int renderMode);
   void ParticleSystem_SpawnFromEmitter(ParticleConfig config, int emitterId, int renderMode);
   int ParticleSystem_GetSurfaceSamples(int emitterId, ParticleSurfaceSample *outSamples, int maxSamples);
   int ParticleSystem_CountSurfaceSamples(int emitterId);
@@ -786,6 +787,7 @@ _Inline helpers / macros only — see header._
   void VFXLight_Update(float dt);
   void VFXLight_GetActive(VFXLightData *out, int *count, int maxCount);
   void VFXLight_GetStats(int *active, int *max);
+  bool VFXLight_HasActiveOrDebug(void);
   void VFXLight_BindToShader(Shader shader, int maxLights);
   void VFXLight_RegisterShader(Shader shader);
   void VFXLight_BindAll(int maxLights);

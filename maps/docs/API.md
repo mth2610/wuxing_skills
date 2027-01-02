@@ -1428,5 +1428,10 @@ TWI uses contributing area per contour width divided by slope, consistent with
 [the GRASS topographic-index definition](https://grass.osgeo.org/grass85/manuals/r.watershed.html).
 The implementation is a local D8 bake, not an invocation of GRASS.
 
+`MapProp_GetVisibleWaterBoxes(BoundingBox *outBoxes, int maxBoxes)` (`maps/toolkit/map_props.h`) returns the world-space AABBs of water surfaces drawn this frame, padded downward by `maxDepth + 0.50 m` (riverbed depth under `rlDisableDepthMask()`), upward by `waveHeight + 0.35 m`, and XZ by `1.5 m`, for feeding `SSR_SetWaterBounds`.
+
+`VillageScene_DrawOpaqueEx` and `VillageScene_DrawOverlayAndDynamicEx` (`maps/toolkit/map_village_kit.h`) extend `VillageScene_DrawOpaque` / `VillageScene_DrawOverlayAndDynamic` by accepting a `noStoneShader` (`MAP_SURFACE_NO_STONE_WEATHER`) and pre-baked `surfaceGrain` LUT texture (`VILLAGE_SURFACE_GRAIN_LUT`) so non-stone village groups and overlays skip procedural stone-weathering ALU without altering shading.
+
 - 26/10/2026: **DEM Island Pipeline Modularization**: Extracted generic DEM island runtime queries (`MapDemIsland`, `MapDem_*`), procedural vegetation placement algorithms (`MapFlora_GenerateReedPlacements`, `MapFlora_GeneratePampasPlacements`), rock item population/sinking (`MapProp_PopulateRockItems`, `MapProp_AddCragPlacements`), atmospheric spores system (`MapFluffSystem`), shadow grid snapping (`MapProp_SnapShadowFocus`), and skip mask profiling (`MapProp_GetSkipMask`) from `maps/worlds/song_quao/song_quao.c` into `maps/toolkit/`. `song_quao.c` now exclusively contains map-specific constants, flora density tuning, color palettes, and lighting setups.
 - 02/12/2026: Independent tree and shrub caster contract, diagnostics, and DEM callback wind inputs. Ground-truth from `map_props_trees.inl`, `map_props_shrubs.inl` and `map_props_dem.inl`.
+- 02/01/2027: Documented `MapProp_GetVisibleWaterBoxes` (`map_props.h`/`map_props_water.inl`/`map_props_nature.inl`) and `VillageScene_DrawOpaqueEx` / `VillageScene_DrawOverlayAndDynamicEx` (`map_village_kit.h`/`map_village_kit.c`). Ground-truth.

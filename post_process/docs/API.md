@@ -28,11 +28,12 @@ Documents the **Post-Processing** module (`post_process/post_fx.h` and `post_pro
 | `ColorGradeLut_Texture()` | `post_process/color_grade_lut.h` | Returns the active 2D strip texture for shader binding. |
 | `SceneTargets_GetWidth()` / `GetHeight()` | `post_process/scene_targets.h` | Size actually in use by the scene chain — the render scale may make it smaller than the window. Anything drawing **into** the scene target must use these. |
 | `SceneTargets_SetClipPlanes(nearP, farP)` / `GetNearPlane()` / `GetFarPlane()` | `post_process/scene_targets.h` | Synchronizes the active camera clip range across main 3D projection, depth copy linearization, TAA/SSR/SSGI/ContactShadows, and volumetric/aerial passes (default `1.0..1000.0`; open-world maps raise `farP` up to `6000.0` and restore on unload). |
-| `SceneTargets_GetColorFormat()` | `post_process/scene_targets.h` | Active HDR/LDR pixel format (`R11G11B10F` on Vulkan by default for half-bandwidth HDR; `RGBA16F` when `WUXING_FORCE_RGBA16F=1` or probe active). |
+| `SceneTargets_GetColorFormat()` | `post_process/scene_targets.h` | Active HDR/LDR pixel format (`R11G11B10F` on Vulkan by default for half-bandwidth HDR; `RGBA16F` when `WUXING_FORCE_RGBA16F=1` or probe active). On Vulkan, linear-depth snapshots (`prevDepthTex`) use `R16F` (`RL_PIXELFORMAT_UNCOMPRESSED_R16`, clamped to `65504.0`) and `s_gbFlags` uses `R8G8_UNORM` (`.r`/`.g` only) for half-bandwidth DRAM traffic. |
 | `SceneTargets_GetPostBackgroundLuma()` / `GetBackgroundLumaSerial()` | `post_process/scene_targets.h` | Downsampled scene luminance target and monotonic capture serial used to throttle auto-exposure histogram updates. |
 | `HiZ_BuildMaxMips(linearDepth, maxMips)` | `post_process/hiz_pyramid.h` | Builds a bounded subset of Hi-Z mip levels (keeping full-pyramid `HiZ_Build()` intact). |
 | `HiZ_BuildFirstMinLevel(linearDepth)` | `post_process/hiz_pyramid.h` | Returns a borrowed half-size texture whose red channel matches the minimum depth in mip 1 of the full pyramid. Read it at mip 0. The standalone build does not rotate full-pyramid history. Returns an empty texture if unavailable. |
 | `SSR_HasValidHistory()` / `SSR_KeepActiveFromHistory()` | `post_process/ssr.h` | Queries warm temporal history and keeps SSR bound on staggered non-trace frames. |
+| `SSR_SetWaterBounds(boxes, count)` | `post_process/ssr.h` | Supplies up to 8 visible water world-space `BoundingBox`es for water-only SSR (when no G-Buffer is bound), masking non-water pixels in `ssr_trace.comp` and enabling 1-fetch early-out in `ssr_resolve.comp`. |
 | `SSGI_HasValidHistory()` / `SSGI_KeepActiveFromHistory()` | `post_process/ssgi.h` | Queries warm temporal history and keeps SSGI bound on staggered non-trace frames. |
 | `ContactShadows_HasValidResult()` / `ContactShadows_KeepActiveFromHistory()` | `post_process/contact_shadows.h` | Queries warm result and keeps contact shadows bound on staggered non-trace frames. |
 | `SceneTargets_BeginWorldRefraction()` / `EndWorldRefraction()` | `post_process/scene_targets.h` | Brackets the 3D refraction layer (shield / metaball 3D) that runs after `SceneTargets_End`: scene FBO with the **target** viewport, then the window viewport back for the 2D composite layer. |
@@ -192,6 +193,7 @@ step. Both were observed in play.
 
 | Date | Editor | Section edited | Based on which source | Tier |
 |---|---|---|---|---|
+| 2027-01-02 | Antigravity | Documented `SSR_SetWaterBounds` (`ssr.h`) and Vulkan `R16F` linear depth + `R8G8_UNORM` flags formats (`scene_targets.c`) | `post_process/ssr.h`, `post_process/ssr.c`, `post_process/scene_targets.c` | Ground-truth |
 | 2027-01-01 | Codex | Standalone first minimum-depth level and motion target clear contract | hiz_pyramid.h, scene_targets.c | Ground-truth |
 | 2026-12-31 | Codex | Velocity pass attachment contract | scene_targets.h | Ground-truth |
 | 2026-12-24 | Codex | Map AO radius, native depth request and gamut compression | post_fx.h, post_fx.c, gtao.c, scene_targets.c, shaders/gtao.fs, shaders/post_process.fs | Ground-truth |
