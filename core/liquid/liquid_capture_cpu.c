@@ -5,7 +5,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define LIQUID_CAPTURE_CPU_VERTEX_CAPACITY (LIQUID_CAPTURE_CPU_MAX_INSTANCES * 6)
+#define LIQUID_CAPTURE_CPU_VERTEX_CAPACITY (LIQUID_CAPTURE_CPU_MAX_INSTANCES * 4)
+#if LIQUID_CAPTURE_CPU_VERTEX_CAPACITY > 65536
+#error "Liquid capture exceeds the uint16 index range"
+#endif
 /* rlvk's canonical mesh streams have fixed strides. Keep planar attributes in
  * one persistent buffer; an interleaved stride is not a supported backend path. */
 typedef struct LiquidCaptureCPUVertices
@@ -16,7 +19,7 @@ typedef struct LiquidCaptureCPUVertices
 } LiquidCaptureCPUVertices;
 
 static LiquidCaptureCPUVertices s_vertices;
-static unsigned int s_vao, s_vbo;
+static unsigned int s_vao, s_vbo, s_ebo;
 static Shader s_shader;
 static bool s_ready;
 static int s_preparedCount, s_vertexCount;
@@ -71,19 +74,40 @@ bool LiquidCaptureCPU_Init(void)
     LiquidCaptureCPU_Attribute(0, 3, offsetof(LiquidCaptureCPUVertices, position));
     LiquidCaptureCPU_Attribute(1, 2, offsetof(LiquidCaptureCPUVertices, ndc));
     LiquidCaptureCPU_Attribute(4, 4, offsetof(LiquidCaptureCPUVertices, radii));
+    /* Each splat has four unique corners. The front and back passes share
+     * this immutable index buffer and the same four-vertex upload. */
+    uint16_t indices[LIQUID_CAPTURE_CPU_MAX_INSTANCES * 6];
+    for (int i = 0; i < LIQUID_CAPTURE_CPU_MAX_INSTANCES; ++i)
+    {
+        const int base = 4 * i;
+        const int offset = 6 * i;
+        indices[offset] = indices[offset + 3] = (uint16_t)base;
+        indices[offset + 1] = (uint16_t)(base + 1);
+        indices[offset + 2] = indices[offset + 4] = (uint16_t)(base + 2);
+        indices[offset + 5] = (uint16_t)(base + 3);
+    }
+    s_ebo = rlLoadVertexBufferElement(indices, sizeof(indices), false);
+    if (s_ebo) rlEnableVertexBufferElement(s_ebo);
     rlDisableVertexBuffer();
     rlDisableVertexArray();
+    if (!s_ebo)
+    {
+        LiquidCaptureCPU_Unload();
+        return false;
+    }
     s_ready = true;
     return true;
 }
 
 void LiquidCaptureCPU_Unload(void)
 {
+    if (s_ebo)
+        rlUnloadVertexBuffer(s_ebo);
     if (s_vbo)
         rlUnloadVertexBuffer(s_vbo);
     if (s_vao)
         rlUnloadVertexArray(s_vao);
-    s_vbo = s_vao = 0;
+    s_ebo = s_vbo = s_vao = 0;
     s_shader = (Shader){0};
     s_frontDepth = (Texture2D){0};
     s_orthographic = 0;
@@ -136,7 +160,6 @@ int LiquidCaptureCPU_Prepare(const LiquidCaptureCPUInstance *instances, int coun
 {
     /* Quad corners: 0=(minX,minY), 1=(maxX,minY), 2=(maxX,maxY), 3=(minX,maxY).
      * NDC goes directly to clip space. Pack the slot in the unused radius lane. */
-    static const int triCorner[6] = {0, 1, 2, 0, 2, 3};
     s_preparedCount = s_vertexCount = 0;
     if (!s_ready || !instances || count <= 0)
         return 0;
@@ -180,15 +203,14 @@ int LiquidCaptureCPU_Prepare(const LiquidCaptureCPUInstance *instances, int coun
         radii4.w = (float)matClamped;
 
         int base = s_vertexCount;
-        for (int vertex = 0; vertex < 6; ++vertex)
+        for (int vertex = 0; vertex < 4; ++vertex)
         {
-            int c = triCorner[vertex];
             int v = base + vertex;
             s_vertices.position[v] = centerView;
-            s_vertices.ndc[v] = cornerNDC[c];
+            s_vertices.ndc[v] = cornerNDC[vertex];
             s_vertices.radii[v] = radii4;
         }
-        s_vertexCount = base + 6;
+        s_vertexCount = base + 4;
         s_preparedCount++;
     }
 
@@ -237,7 +259,7 @@ void LiquidCaptureCPU_Draw(bool backDepth)
         rlEnableTexture(s_frontDepth.id);
     rlEnableShader(s_shader.id);
     rlEnableVertexArray(s_vao);
-    rlDrawVertexArray(0, s_vertexCount);
+    rlDrawVertexArrayElements(0, s_preparedCount * 6, NULL);
     rlDisableVertexArray();
     rlDisableShader();
     if (match > 0.5f)

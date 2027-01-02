@@ -179,6 +179,7 @@ _Inline helpers / macros only — see header._
 ### `core/liquid/liquid_mesh.h`
 ```c
   void LiquidMesh_Init(void);
+  Shader LiquidMesh_GetShader(void);
   void LiquidMesh_Unload(void);
   Texture2D LiquidMesh_GetWaveTexture(void);
   bool LiquidMesh_Begin(Camera3D cam, float time, Color deepColor, Color shallowColor, Color foamColor);

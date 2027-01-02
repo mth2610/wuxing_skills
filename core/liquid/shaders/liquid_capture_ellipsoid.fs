@@ -40,23 +40,30 @@ void main() {
         rayDirectionView = normalize(nearView);
     }
 
-    /* Radii are aligned with the WORLD axes, not the camera axes. Rotate the
-     * ray relative to the centre into that frame before scaling to a unit ball.
-     * Keeping the origin relative avoids cancellation of large world positions. */
-    mat3 viewToWorld = mat3(u_viewToWorld);
-    vec3 invRadii = 1.0 / max(v_radii, vec3(1e-6));
-    vec3 o = (viewToWorld * (rayOriginView - v_centerView)) * invRadii;
-    vec3 d = (viewToWorld * rayDirectionView) * invRadii;
-    float a = max(dot(d, d), 1e-12);
-    float closest = -dot(o, d) / a;
-    vec3 residual = o + d * closest;
-    /* B*B-A*C loses a centimetre kernel's entire chord at gameplay distance.
-     * Closest approach keeps the discriminant on the unit ellipsoid's scale. */
-    float chordMetric = 1.0 - dot(residual, residual);
+    vec3 origin = rayOriginView - v_centerView;
+    float closest, chordMetric, invA;
+    if (v_radii.x == v_radii.y && v_radii.x == v_radii.z) {
+        // For a spherical sample the view rotation cancels. Stay in metres
+        // through closest approach and normalize only the coverage metric.
+        closest = -dot(origin, rayDirectionView);
+        vec3 residual = origin + rayDirectionView * closest;
+        invA = v_radii.x * v_radii.x;
+        chordMetric = 1.0 - dot(residual, residual) / invA;
+    } else {
+        // Ellipsoid semiaxes remain aligned to world space.
+        mat3 viewToWorld = mat3(u_viewToWorld);
+        vec3 invRadii = 1.0 / max(v_radii, vec3(1e-6));
+        vec3 o = (viewToWorld * origin) * invRadii;
+        vec3 d = (viewToWorld * rayDirectionView) * invRadii;
+        invA = 1.0 / max(dot(d, d), 1e-12);
+        closest = -dot(o, d) * invA;
+        vec3 residual = o + d * closest;
+        chordMetric = 1.0 - dot(residual, residual);
+    }
     float chordWidth = (u_backDepth == 0) ? max(fwidth(chordMetric), 1e-6) : 1e-6;
     if (chordMetric < 0.0) discard;
 
-    float halfChord = sqrt(max(chordMetric, 0.0) / a);
+    float halfChord = sqrt(max(chordMetric, 0.0) * invA);
     float root = closest + (u_backDepth != 0 ? halfChord : -halfChord);
     if (root < 0.0) discard;
 

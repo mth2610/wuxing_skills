@@ -5,6 +5,7 @@
 // once and stay bounded at close range. The radial weight vanishes at the
 // boundary, so an exact-radius tap never needs a fetch.
 #include <math.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -60,7 +61,24 @@ int main(void)
     CHECK(fs && strstr(fs, "#define LIQUID_FILTER2D_MAX_RADIUS 10"));
     CHECK(fs && strstr(fs, "clamp(u_filterRadius, 3, LIQUID_FILTER2D_MAX_RADIUS)"));
     CHECK(fs && strstr(fs, "for (int y = -radius; y <= radius; ++y)"));
-    CHECK(fs && strstr(fs, "for (int x = -radius; x <= radius; ++x)"));
+    CHECK(fs && strstr(fs, "int span = int(sqrt(max(0.0, reach * reach - float(y*y)))"));
+    CHECK(fs && strstr(fs, "for (int x = -span; x <= span; ++x)"));
+    /* Check the row spans against the full disk at fractional projected radii. */
+    for (int k = 40; k <= 16 * LIQUID_FILTER2D_MAX_RADIUS; ++k) {
+        float reach = k / 16.0f;
+        int radius = (int)floorf(reach);
+        for (int y = -radius; y <= radius; ++y) {
+            int span = (int)(sqrtf(fmaxf(0.0f, reach * reach - y*y)) + 0.0001f);
+            for (int x = -radius; x <= radius; ++x) {
+                int r2 = x*x + y*y;
+                bool inDisk = r2 < reach * reach && r2 > 0;
+                bool fetched = abs(x) <= span && 1.0f - r2 / (reach * reach) > 0.0f && r2 != 0;
+                CHECK(fetched == inDisk);
+            }
+        }
+    }
+    CHECK(fs && strstr(fs, "Bracketed(sL, sR)") && strstr(fs, "Bracketed(sD, sU)"));
+    CHECK(fs && strstr(fs, "Bracketed(sDL, sUR)") && strstr(fs, "Bracketed(sDR, sUL)"));
     CHECK(fs && strstr(fs, "radial <= 0.0 || r2 == 0.0"));
     CHECK(fs && strstr(fs, "DepthForMaterial(fragTexCoord + vec2(x, y) * u_texel, material)"));
     CHECK(fs && !strstr(fs, "u_direction"));

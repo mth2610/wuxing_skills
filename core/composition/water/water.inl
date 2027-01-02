@@ -133,6 +133,7 @@ static void WaterFx_InitShared(void)
 #include "ice_crystal.inl"
 #include "vc_frost_echo.inl"
 #include "vc_ice_sword_array.inl"
+#include "core/liquid/liquid_water_palette.h"
 #include "vc_guided_liquid.inl"
 #include "vc_water_dragon.inl"
 #include "vc_water_splash.inl"

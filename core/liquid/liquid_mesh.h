@@ -77,6 +77,8 @@ typedef struct {
 typedef LiquidMeshTubeSample (*LiquidMeshTubeEvalFn)(float u, void *userData);
 
 void LiquidMesh_Init(void);
+/* Borrow the initialized shader for scene pipeline prewarming. */
+Shader LiquidMesh_GetShader(void);
 void LiquidMesh_Unload(void);
 
 /* Shared 256x256 tileable 6-octave wave normal/height/hash texture (R=dH/dx, G=dH/dz, B=H, A=hash). */

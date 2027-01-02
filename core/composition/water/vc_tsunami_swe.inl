@@ -96,6 +96,13 @@ VFX_TsunamiConfig *VFX_Tsunami_GetLiveConfig(void)
 {
     if (!s_tsunamiLiveInit) {
         s_tsunamiLiveConfig = VFX_Tsunami_DefaultConfig();
+        const char *preset = getenv("WUXING_TSUNAMI_PRESET");
+        for (int p = 1; preset && p < VFX_TSUNAMI_PRESET_COUNT; ++p) {
+            if (strcmp(preset, s_tsunamiPresetNames[p]) == 0) {
+                VFX_Tsunami_ApplyPreset(&s_tsunamiLiveConfig, (VFX_TsunamiPreset)p);
+                break;
+            }
+        }
         s_tsunamiLiveInit = true;
     }
     return &s_tsunamiLiveConfig;
@@ -153,8 +160,6 @@ void VFX_Tsunami_ApplyPreset(VFX_TsunamiConfig *cfg, VFX_TsunamiPreset preset)
         cfg->duration = 4.0f;
         cfg->curlIntensity = 1.15f;
         cfg->drag = 0.50f;
-        cfg->deepColor = (Color){10, 72, 88, 245};
-        cfg->crestColor = (Color){24, 148, 152, 236};
         break;
     case VFX_TSUNAMI_PRESET_TAI_CHI_WHIP:
         cfg->pattern = VFX_TSUNAMI_ATLA_TAI_CHI_WHIP;
@@ -227,8 +232,6 @@ void VFX_Tsunami_ApplyPreset(VFX_TsunamiConfig *cfg, VFX_TsunamiPreset preset)
         cfg->length = 17.0f;
         cfg->duration = 3.80f;
         cfg->skillPower = 1.45f;
-        cfg->deepColor = (Color){14, 96, 138, 242};
-        cfg->crestColor = (Color){44, 206, 224, 236};
         break;
     case VFX_TSUNAMI_PRESET_GLACIAL_SURGE:
         cfg->pattern = VFX_TSUNAMI_ATLA_GLACIAL_SURGE;

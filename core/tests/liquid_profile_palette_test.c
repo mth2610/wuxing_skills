@@ -44,8 +44,9 @@ int main(void)
     char *shader=ReadFile("core/liquid/shaders/liquid_surface.fs");
     char *swe=ReadFile("core/liquid/liquid_swe.c");
     char *wave=ReadFile("core/shaders/tsunami_swe.fs");
+    char *mesh=ReadFile("core/liquid/shaders/liquid_mesh.fs");
     const int body[]=LIQUID_WATER_BODY, crest[]=LIQUID_WATER_CREST, foam[]=LIQUID_WATER_FOAM;
-    if (!host || !shader || !swe || !wave) bad++;
+    if (!host || !shader || !swe || !wave || !mesh) bad++;
     else {
         const char *swatches[]={"(Color)LIQUID_WATER_BODY","(Color)LIQUID_WATER_CREST","(Color)LIQUID_WATER_FOAM"};
         for (int i=0;i<3;i++) {
@@ -53,7 +54,12 @@ int main(void)
             CHECK(body[i]<crest[i] && crest[i]<foam[i]);
         }
         CHECK(body[2]>body[1] && body[1]>body[0]);
-        CHECK(strstr(shader,"LiquidWaterShade(") && strstr(wave,"LiquidWaterShade("));
+        const char *paths[]={mesh,shader,wave};
+        for (int i=0;i<3;i++) {
+            CHECK(strstr(paths[i],"LiquidWaterShade(")!=NULL);
+            CHECK(strstr(paths[i],"LiquidFoamColor(")!=NULL);
+            CHECK(strstr(paths[i],"LiquidRefractOffset(")!=NULL);
+        }
         CHECK(strstr(host,"(Color){52, 175, 42, 255}")!=NULL);
         CHECK(strstr(host,"(Color){92, 58, 34, 255}")!=NULL);
         CHECK(strstr(host,"(Color){78, 16, 5, 255}")!=NULL);
@@ -73,7 +79,7 @@ int main(void)
         CHECK(fabsf(ScatterGain(1.2f)-0.42216f)<0.0001f);
         CHECK(ScatterGain(32.0f)>0.99f);
     }
-    free(host); free(shader); free(swe); free(wave);
+    free(host); free(shader); free(swe); free(wave); free(mesh);
     printf("fluid profile palette: %s\n",bad?"FAIL":"PASS");
     return bad!=0;
 }

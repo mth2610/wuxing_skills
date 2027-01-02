@@ -195,9 +195,15 @@ static void GL_ResolveCountsAndRadii(const VFX_GuidedLiquidConfig *cfg,
 
 static LiquidDesc GL_BuildMaterial(const VFX_GuidedLiquidConfig *cfg)
 {
-    LiquidDesc mat = LiquidSurface_DielectricDesc(cfg->liquidBodyColor,
-                                                  cfg->liquidGlowColor,
+    LiquidDesc mat = LiquidSurface_DielectricDesc(cfg->liquidBodyColor, cfg->liquidGlowColor,
                                                   cfg->liquidFoamColor);
+    LiquidDesc profile = LiquidSurface_ProfileDesc((LiquidMotionProfile)cfg->liquidProfile);
+    bool defaults = ColorIsEqual(mat.body, (Color)LIQUID_WATER_BODY) &&
+                    ColorIsEqual(mat.glow, (Color)LIQUID_WATER_CREST) &&
+                    ColorIsEqual(mat.soft, (Color)LIQUID_WATER_FOAM);
+    if (defaults || !mat.body.a) mat.body = profile.body;
+    if (defaults || !mat.glow.a) mat.glow = profile.glow;
+    if (defaults || !mat.soft.a) mat.soft = profile.soft;
     mat.waterOptics = cfg->liquidProfile == LIQUID_MOTION_WATER;
     mat.ior = (cfg->ior > 1.0f) ? cfg->ior : 1.333f;
     mat.foam = Clamp(cfg->foamAmount, 0.0f, 1.0f);
@@ -602,6 +608,120 @@ static Vector3 GL_SpinePos(const VFX_GuidedLiquidConfig *cfg,
     return p;
 }
 
+/* Surface tension keeps a burst centred on the guide. Both the sample
+ * cloud and its mesh envelope use the same transverse and axial scales. */
+static float GL_TransverseScale(const VFX_GuidedLiquidConfig *cfg, float u, float breath)
+{
+    float swell = u > 0.78f ? sinf(((u - 0.78f) / 0.22f) * PI) * 0.28f : 0.0f;
+    float taper = cfg->trajectoryMode == VFX_LIQUID_TRAJ_JET_STREAM
+                    ? Lerp(0.80f, 0.48f, u) : 1.0f - 0.16f * sinf(u * PI);
+    return taper * breath + swell;
+}
+
+typedef struct {
+    const VFX_GuidedLiquidConfig *cfg;
+    Vector3 fwd, right, up;
+    float age;
+    float uTail, uHead;
+    float baseRx, baseRy;
+    float helixPhase;
+    float helixRadius;
+    float coneAng;
+    float coneTilt;
+    float foamBase;
+    bool isJet;
+    bool isBlade;
+    bool isConeStrand;
+} GLMeshBodyCtx;
+
+typedef struct {
+    Vector3 center;
+    Vector3 right, up, fwd;
+    float majorR;
+    float tubeR;
+    float age;
+    float foam;
+} GLMeshRingCtx;
+
+static LiquidMeshTubeSample GLMesh_EvalMainBody(float u, void *userData);
+static LiquidMeshTubeSample GLMesh_EvalRingTorus(float u, void *userData);
+
+static GLMeshRingCtx GL_FlightRing(const VFX_GuidedLiquidConfig *cfg, float u, float age,
+                                   Vector3 fwd, Vector3 right, Vector3 up,
+                                   float shapeR, float dropR, float foam)
+{
+    float inner = fmaxf(cfg->emissionInnerRadius, shapeR * 0.55f);
+    float scale = GL_TransverseScale(cfg, u, 1.0f);
+    GLMeshRingCtx ring = {
+        .center = GL_SpinePos(cfg, u, age, fwd, right, up),
+        .majorR = 0.5f * (inner + shapeR) * scale,
+        .tubeR = fabsf(shapeR - inner) * 0.5f * scale + dropR,
+        .age = age, .foam = foam + 0.10f
+    };
+    Vector3 a = GL_SpinePos(cfg, fmaxf(u - 0.01f, 0.0f), age, fwd, right, up);
+    Vector3 b = GL_SpinePos(cfg, fminf(u + 0.01f, 1.0f), age, fwd, right, up);
+    GL_ComputeBasis(Vector3Subtract(b, a), &ring.fwd, &ring.right, &ring.up);
+    return ring;
+}
+
+static GLMeshBodyCtx GL_StreamBody(const VFX_GuidedLiquidConfig *cfg, float age, float tail, float head,
+                                   Vector3 fwd, Vector3 right, Vector3 up, float shapeR, int strand)
+{
+    bool twin = cfg->emissionShape == VFX_LIQUID_SHAPE_HELIX;
+    float rx = twin ? fmaxf(shapeR * 0.54f, 0.085f) : fmaxf(shapeR * 0.72f, 0.10f);
+    return (GLMeshBodyCtx){
+        .cfg = cfg, .age = age, .uTail = tail, .uHead = head,
+        .fwd = fwd, .right = right, .up = up,
+        .baseRx = rx, .baseRy = twin ? fmaxf(shapeR * 0.48f, 0.078f) : rx * 0.92f,
+        .helixPhase = strand * PI, .helixRadius = twin ? fmaxf(shapeR * 0.58f, 0.11f) : 0.0f,
+        .foamBase = Clamp(cfg->foamAmount * 0.24f, 0.02f, 0.22f),
+        .isJet = !twin || cfg->spawnMode == VFX_LIQUID_SPAWN_STREAM
+    };
+}
+
+/* Sample the mesh's own centreline and section radii once per station.
+ * SSF splats occupy the interior, so their radii count towards the envelope. */
+#define GL_STREAM_STEPS 38
+static Vector3 GL_SampleSection(const LiquidMeshTubeSample *row, int steps, float u,
+                                float h1, float h2, float *radius)
+{
+    float x = Clamp(u, 0.0f, 1.0f) * steps;
+    int k = (int)x;
+    if (k >= steps) k = steps - 1;
+    const LiquidMeshTubeSample *a = &row[k], *b = &row[k + 1];
+    float rx = Lerp(a->radiusX, b->radiusX, x - k);
+    float ry = Lerp(a->radiusY, b->radiusY, x - k);
+    *radius = fminf(*radius, 0.95f * fminf(rx, ry));
+    Vector3 fwd, right, up;
+    GL_ComputeBasis(Vector3Subtract(b->pos, a->pos), &fwd, &right, &up);
+    float angle = h1 * 2.0f * PI;
+    float radial = sqrtf(h2);
+    Vector3 p = Vector3Lerp(a->pos, b->pos, x - k);
+    p = Vector3Add(p, Vector3Scale(right, cosf(angle) * radial * (rx - *radius)));
+    return Vector3Add(p, Vector3Scale(up, sinf(angle) * radial * (ry - *radius)));
+}
+
+static bool GL_HasSharedWake(const GuidedLiquidInstance *inst)
+{
+    const VFX_GuidedLiquidConfig *cfg = &inst->cfg;
+    return cfg->renderBackend == VFX_LIQUID_BACKEND_SSF &&
+           cfg->liquidProfile == LIQUID_MOTION_WATER &&
+           inst->age >= cfg->emergeDuration + cfg->hoverDuration &&
+           (cfg->emissionShape == VFX_LIQUID_SHAPE_RING ||
+            cfg->emissionShape == VFX_LIQUID_SHAPE_CYLINDER ||
+            cfg->emissionShape == VFX_LIQUID_SHAPE_HELIX);
+}
+
+/* Thin rupturing films cannot be reconstructed as a second solid SSF
+ * envelope. Share the crown and its detached drops at the contact point.
+ * Puddles, viscous media and casts without a crown retain particle settling. */
+static bool GL_SharedCrown(const VFX_GuidedLiquidConfig *cfg)
+{
+    return cfg->renderBackend == VFX_LIQUID_BACKEND_SSF && cfg->impactCrown &&
+           cfg->liquidProfile == LIQUID_MOTION_WATER &&
+           cfg->impactMode != VFX_LIQUID_IMPACT_EXPANDING_PUDDLE;
+}
+
 static int GuidedLiquid_EvaluateSamples(const GuidedLiquidInstance *inst,
                                         AnalyticFlowSample *outSamples,
                                         int maxSamples,
@@ -620,7 +740,7 @@ static int GuidedLiquid_EvaluateSamples(const GuidedLiquidInstance *inst,
     float emergeT = fmaxf(0.0f, cfg->emergeDuration);
     float hoverT = fmaxf(0.0f, cfg->hoverDuration);
     float launchT = emergeT + hoverT;
-    float stagger = cfg->launchStaggerDelay;
+    float stagger = fmaxf(0.0f, cfg->launchStaggerDelay);
     if (cfg->spawnMode == VFX_LIQUID_SPAWN_STREAM && stagger < 0.15f) stagger = 0.32f;
 
     float cohesion = (cfg->cohesionScale > 0.05f) ? cfg->cohesionScale : 1.0f;
@@ -628,24 +748,58 @@ static int GuidedLiquid_EvaluateSamples(const GuidedLiquidInstance *inst,
     float travelT = fmaxf(inst->travelTime, 0.08f);
     float coneRad = cfg->coneAngleDeg * DEG2RAD;
 
+    bool sheetImpact = inst->impactSheetCount > 0;
+    if (sheetImpact && inst->age >= inst->impactTime + stagger) return 0;
+    float targetY = 0.0f, sourceY = 0.0f;
+    if (!sheetImpact && inst->age - launchT >= travelT)
+        targetY = GL_GroundY(cfg->target.x, cfg->target.z, cfg->target.y);
+    if (cfg->spawnMode == VFX_LIQUID_SPAWN_GROUND_GUSH && inst->age < emergeT + stagger)
+        sourceY = GL_GroundY(cfg->source.x, cfg->source.z, cfg->source.y - 1.0f);
+    float head = Clamp((inst->age - launchT) / travelT, 0.0f, 1.0f);
+    float tail = Clamp((inst->age - launchT - stagger) / travelT, 0.0f, 1.0f);
+    float shapeR = emitR * cohesionScale;
+    bool guided = cfg->renderBackend == VFX_LIQUID_BACKEND_MESH ||
+                  cfg->renderBackend == VFX_LIQUID_BACKEND_SSF;
+    bool ring = guided && stagger == 0.0f && cfg->emissionShape == VFX_LIQUID_SHAPE_RING;
+    bool stream = guided && cfg->spawnMode == VFX_LIQUID_SPAWN_STREAM && head > tail &&
+                  (cfg->emissionShape == VFX_LIQUID_SHAPE_HELIX ||
+                   cfg->emissionShape == VFX_LIQUID_SHAPE_CYLINDER);
+    int strands = cfg->emissionShape == VFX_LIQUID_SHAPE_HELIX ? 2 : 1;
+    LiquidMeshTubeSample sections[2][GL_STREAM_STEPS + 1];
+    Vector3 burstSpine = {0};
+    if (ring && inst->age >= launchT && inst->age - launchT <= travelT) {
+        GLMeshRingCtx ctx = GL_FlightRing(cfg, head, inst->age, fwd, right, up, shapeR, dropR, 0.0f);
+        for (int k = 0; k <= GL_STREAM_STEPS; ++k)
+            sections[0][k] = GLMesh_EvalRingTorus((float)k / GL_STREAM_STEPS, &ctx);
+    } else if (stream) {
+        for (int h = 0; h < strands; ++h) {
+            GLMeshBodyCtx ctx = GL_StreamBody(cfg, inst->age, tail, head, fwd, right, up, shapeR, h);
+            for (int k = 0; k <= GL_STREAM_STEPS; ++k)
+                sections[h][k] = GLMesh_EvalMainBody((float)k / GL_STREAM_STEPS, &ctx);
+        }
+    } else if (stagger == 0.0f) {
+        burstSpine = GL_SpinePos(cfg, head, inst->age, fwd, right, up);
+    }
+
     Vector3 accumPos = {0};
     int activeCount = 0;
     int written = 0;
 
     for (int i = 0; i < count && written < maxSamples; ++i) {
+        float iDelay = ((float)i / (float)count) * stagger;
+        float tLocal = inst->age - iDelay;
+        if (tLocal < 0.0f) break;
+        if (sheetImpact && tLocal >= inst->impactTime) continue;
         float h0 = AnalyticFlow_HaltonSeed(i, 0);
         float h1 = AnalyticFlow_HaltonSeed(i, 1);
         float h2 = AnalyticFlow_HaltonSeed(i, 2);
 
-        float iDelay = ((float)i / (float)count) * stagger;
-        float tLocal = inst->age - iDelay;
-        if (tLocal < 0.0f) continue;
-
         float sizeVar = 1.0f + (h2 - 0.5f) * 2.0f * Clamp(cfg->blobVariation, 0.0f, 0.75f);
         float r = dropR * Clamp(sizeVar, 0.55f, 1.45f);
-        Vector3 baseOff = GL_ShapeOffset(cfg->emissionShape, h0, h1, h2,
-                                         emitR * cohesionScale, cfg->emissionInnerRadius,
-                                         fwd, right, up);
+        Vector3 baseOff = {0};
+        if (tLocal < launchT || (!(ring || stream) && tLocal - launchT <= travelT))
+            baseOff = GL_ShapeOffset(cfg->emissionShape, h0, h1, h2,
+                                     shapeR, cfg->emissionInnerRadius, fwd, right, up);
 
         Vector3 pos = cfg->source;
         float alpha = 1.0f;
@@ -660,7 +814,7 @@ static int GuidedLiquid_EvaluateSamples(const GuidedLiquidInstance *inst,
                                  Vector3Add(Vector3Scale(right, cosf(orbitAng) * orbitR),
                                             Vector3Scale(up, sinf(orbitAng) * orbitR)));
             } else if (cfg->spawnMode == VFX_LIQUID_SPAWN_GROUND_GUSH) {
-                float gy = GL_GroundY(cfg->source.x, cfg->source.z, cfg->source.y - 1.0f);
+                float gy = sourceY;
                 Vector3 gPos = {cfg->source.x + baseOff.x * 0.5f, gy, cfg->source.z + baseOff.z * 0.5f};
                 pos = Vector3Lerp(gPos, Vector3Add(cfg->source, baseOff), e);
             } else if (cfg->spawnMode == VFX_LIQUID_SPAWN_SURROUND_RING) {
@@ -683,18 +837,20 @@ static int GuidedLiquid_EvaluateSamples(const GuidedLiquidInstance *inst,
         } else {
             float flightAge = tLocal - launchT;
             u = flightAge / travelT;
-            if (u <= 1.0f) {
-                Vector3 spine = GL_SpinePos(cfg, u, inst->age, fwd, right, up);
-                float spin = u * cfg->swirlSpeed + inst->age * (2.6f + h2 * 1.4f);
+            if (flightAge <= travelT && (ring || stream)) {
+                float sectionU = ring ? h0 : (u - tail) / (head - tail);
+                pos = GL_SampleSection(sections[i % strands], GL_STREAM_STEPS, sectionU,
+                                       h1, h2, &r);
+            } else if (flightAge <= travelT) {
+                Vector3 spine = stagger == 0.0f ? burstSpine : GL_SpinePos(cfg, u, inst->age, fwd, right, up);
+                bool disc = guided && cfg->emissionShape == VFX_LIQUID_SHAPE_DISC && stagger == 0.0f;
+                float spin = u * cfg->swirlSpeed + inst->age * (disc ? 3.3f : 2.6f + h2 * 1.4f);
                 float cs = cosf(spin), sn = sinf(spin);
                 float bx = Vector3DotProduct(baseOff, right);
                 float by = Vector3DotProduct(baseOff, up);
                 float bz = Vector3DotProduct(baseOff, fwd);
                 float breath = 1.0f + 0.08f * sinf(inst->age * 8.0f + h1 * 9.0f);
-                float headSwell = (u > 0.78f) ? sinf(((u - 0.78f) / 0.22f) * PI) * 0.28f : 0.0f;
-                float squeeze = ((cfg->trajectoryMode == VFX_LIQUID_TRAJ_JET_STREAM)
-                                     ? Lerp(0.80f, 0.48f, u)
-                                     : (1.0f - 0.16f * sinf(u * PI))) * breath + headSwell;
+                float squeeze = GL_TransverseScale(cfg, u, breath);
                 if (cfg->spawnMode == VFX_LIQUID_SPAWN_CONE_SPRAY) {
                     squeeze += u * tanf(coneRad) * 1.4f;
                 }
@@ -713,7 +869,7 @@ static int GuidedLiquid_EvaluateSamples(const GuidedLiquidInstance *inst,
                 float fade = 1.0f - GL_SmoothStep(0.35f, 1.35f, impAge);
                 if (fade <= 0.02f) continue;
 
-                float gy = GL_GroundY(cfg->target.x, cfg->target.z, cfg->target.y);
+                float gy = targetY;
                 float ang = h0 * 2.0f * PI + impAge * ((cfg->impactMode == VFX_LIQUID_IMPACT_VORTEX_MAELSTROM) ? 6.5f : 0.8f);
                 float wetR = fmaxf(cfg->wetRadius, 1.0f);
 
@@ -790,7 +946,7 @@ static int GuidedLiquid_EvaluateSamples(const GuidedLiquidInstance *inst,
     }
 
     // Worthington crown splash droplets on impact
-    if (cfg->impactCrown && splashCount > 0 && inst->age >= inst->impactTime) {
+    if (!sheetImpact && cfg->impactCrown && splashCount > 0 && inst->age >= inst->impactTime) {
         float splashAge = inst->age - inst->impactTime;
         float crownScale = fmaxf(emitR * 2.2f, cfg->wetRadius * 0.55f);
         int rem = maxSamples - written;
@@ -818,6 +974,48 @@ static int GuidedLiquid_EvaluateSamples(const GuidedLiquidInstance *inst,
         *outBodyRadius = fmaxf(emitR * 1.4f, dropR * 3.0f);
     }
     return written;
+}
+
+/* Shadow, surface submission and fallback shadow passes often query the same
+ * cast. The shared scratch buffer always holds the most recently sampled one. */
+static int GL_ReadSamples(const GuidedLiquidInstance *inst, Vector3 *center, float *bodyR)
+{
+    static int handle, count;
+    static float age, radius;
+    static Vector3 mean;
+    if (handle != inst->handle || age != inst->age) {
+        count = GuidedLiquid_EvaluateSamples(inst, s_glEvalBuf, GUIDED_LIQUID_TOTAL_CAP, &mean, &radius);
+        handle = inst->handle;
+        age = inst->age;
+    }
+    *center = mean;
+    *bodyR = radius;
+    return count;
+}
+
+/* SSF must not reconstruct the crown a second time. Keep the shadow
+ * proxies separate and follow the actual sheet, including delayed jets. */
+#define GL_SHEET_SHADOW_COUNT 18
+static int GL_SheetShadows(const GuidedLiquidInstance *inst, AnalyticFlowSample *out)
+{
+    int n = 0;
+    float age = inst->age - inst->impactTime;
+    for (int j = 0; j < inst->impactSheetCount; ++j) {
+        const LiquidMeshSheetDesc *sheet = &inst->impactSheets[j];
+        if (age < sheet->bornTime) continue;
+        int steps = GL_SHEET_SHADOW_COUNT / inst->impactSheetCount;
+        for (int k = 0; k < steps; ++k) {
+            float u = ((float)k + 0.5f) / steps;
+            LiquidMeshSheetSample p = LiquidMesh_EvalSheetPoint(sheet, u, 0.85f, age);
+            if (!p.live) continue;
+            float end = (age - p.born) / fmaxf(0.01f, p.flight);
+            out[n++] = (AnalyticFlowSample){
+                .position = p.pos, .active = true,
+                .radius = 0.09f * p.weight * (1.0f - GL_SmoothStep(0.75f, 1.0f, end))
+            };
+        }
+    }
+    return n;
 }
 
 // ── Composition Entry Points ──────────────────────────────────────────────────
@@ -871,6 +1069,9 @@ int VFX_ComposeGuidedLiquidEx(Vector3 source, Vector3 target, const VFX_GuidedLi
     inst->impactTime = impactTime;
     inst->totalDuration = totalDuration;
     inst->material = GL_BuildMaterial(&c);
+    inst->cfg.liquidBodyColor = inst->material.body;
+    inst->cfg.liquidGlowColor = inst->material.glow;
+    inst->cfg.liquidFoamColor = inst->material.soft;
 
     return inst->handle;
 }
@@ -1081,7 +1282,7 @@ void VC_GuidedLiquid_Update(float dt)
                 }
             }
 
-            if (cfg->renderBackend == VFX_LIQUID_BACKEND_MESH && inst->age < inst->impactTime) {
+            if ((cfg->renderBackend == VFX_LIQUID_BACKEND_MESH || GL_SharedCrown(cfg)) && inst->age < inst->impactTime) {
                 inst->shedAccum += dt;
                 if (inst->shedAccum >= 0.030f) {
                     inst->shedAccum -= 0.030f;
@@ -1108,7 +1309,7 @@ void VC_GuidedLiquid_Update(float dt)
             bool hitWater = MapManager_GetWaterInfoAt(cfg->target.x, cfg->target.z, &waterY, &waterDepth) &&
                             waterDepth > 0.01f;
 
-            if (cfg->renderBackend == VFX_LIQUID_BACKEND_MESH) {
+            if (cfg->renderBackend == VFX_LIQUID_BACKEND_MESH || GL_SharedCrown(cfg)) {
                 float surfY = hitWater ? waterY : GL_GroundY(cfg->target.x, cfg->target.z, cfg->target.y);
                 Vector3 impPt = {cfg->target.x, surfY, cfg->target.z};
                 GL_BuildImpactSheetsAndDroplets(inst, impPt, fwd, hitWater);
@@ -1116,7 +1317,7 @@ void VC_GuidedLiquid_Update(float dt)
 
             if (hitWater) {
                 float spdScale = Clamp(cfg->splashVelocity / 4.2f, 0.65f, 2.0f);
-                if (cfg->preset != VFX_LIQUID_PRESET_WHIP_LASH || cfg->renderBackend != VFX_LIQUID_BACKEND_MESH) {
+                if (cfg->preset != VFX_LIQUID_PRESET_WHIP_LASH || !inst->impactSheetCount) {
                     MapManager_AddWaterImpact((Vector3){cfg->target.x, waterY, cfg->target.z},
                                               fmaxf(emitR * 0.90f, 0.36f), spdScale);
                 }
@@ -1163,7 +1364,7 @@ void VC_GuidedLiquid_SubmitSurface(void)
 
         Vector3 center = {0};
         float bodyR = 0.5f;
-        int n = GuidedLiquid_EvaluateSamples(inst, s_glEvalBuf, GUIDED_LIQUID_TOTAL_CAP, &center, &bodyR);
+        int n = GL_ReadSamples(inst, &center, &bodyR);
         if (n <= 0) continue;
 
         int pCount = 0, splashCount = 0;
@@ -1197,7 +1398,7 @@ void VC_GuidedLiquid_Draw3D(Camera3D cam)
         if (!inst->active) continue;
 
         VFX_LiquidRenderBackend backend = inst->cfg.renderBackend;
-        if (backend == VFX_LIQUID_BACKEND_MESH) {
+        if (backend == VFX_LIQUID_BACKEND_MESH || inst->impactSheetCount > 0 || GL_HasSharedWake(inst)) {
             SceneTargets_RequestSceneSnapshot();
         }
         bool useMetaball = (backend == VFX_LIQUID_BACKEND_METABALL3D || backend == VFX_LIQUID_BACKEND_HYBRID);
@@ -1205,7 +1406,22 @@ void VC_GuidedLiquid_Draw3D(Camera3D cam)
 
         Vector3 center = {0};
         float bodyR = 0.5f;
-        int n = GuidedLiquid_EvaluateSamples(inst, s_glEvalBuf, GUIDED_LIQUID_TOTAL_CAP, &center, &bodyR);
+        int n = GL_ReadSamples(inst, &center, &bodyR);
+        if (drawSmartShadows && inst->impactSheetCount) {
+            AnalyticFlowSample sheets[GL_SHEET_SHADOW_COUNT];
+            int live = GL_SheetShadows(inst, sheets);
+            if (live) {
+                Vector3 origin = inst->impactSheets[0].origin;
+                float reach = 0.0f;
+                for (int k = 0; k < live; ++k) {
+                    Vector3 delta = Vector3Subtract(sheets[k].position, origin);
+                    reach = fmaxf(reach, delta.x * delta.x + delta.z * delta.z);
+                }
+                float radius = sqrtf(reach) * sqrtf((float)live / GL_SHEET_SHADOW_COUNT);
+                origin.y += 0.02f;
+                Environment_DrawSmartShadow(origin, ENV_SHAPE_SPHERE, radius, radius);
+            }
+        }
         if (n <= 0) continue;
 
         if (drawSmartShadows) {
@@ -1270,13 +1486,13 @@ void VC_GuidedLiquid_DrawShadowPass(void)
 
         Vector3 center = {0};
         float bodyR = 0.5f;
-        int n = GuidedLiquid_EvaluateSamples(inst, s_glEvalBuf, GUIDED_LIQUID_TOTAL_CAP, &center, &bodyR);
-        if (n <= 0) continue;
-
-        // Cast ~18 compact shadow spheres per effect for crisp, fast directional shadows
-        int step = (n > 24) ? (n / 18) : 1;
-        for (int k = 0; k < n; k += step) {
-            const AnalyticFlowSample *s = &s_glEvalBuf[k];
+        int n = GL_ReadSamples(inst, &center, &bodyR);
+        AnalyticFlowSample sheets[GL_SHEET_SHADOW_COUNT];
+        int live = GL_SheetShadows(inst, sheets);
+        int step = n > 24 ? n / 18 : 1;
+        int flight = (n + step - 1) / step;
+        for (int k = 0; k < flight + live; ++k) {
+            const AnalyticFlowSample *s = k < flight ? &s_glEvalBuf[k * step] : &sheets[k - flight];
             if (!s->active || s->radius <= 0.01f) continue;
             float r = s->radius * 0.90f;
             Matrix xf = MatrixIdentity();
@@ -1294,36 +1510,11 @@ typedef struct {
     Vector3 fwd, right, up;
     float age;
     float uTail, uHead;
-    float baseRx, baseRy;
-    float helixPhase;
-    float helixRadius;
-    float coneAng;
-    float coneTilt;
-    float foamBase;
-    bool isJet;
-    bool isBlade;
-    bool isConeStrand;
-} GLMeshBodyCtx;
-
-typedef struct {
-    const VFX_GuidedLiquidConfig *cfg;
-    Vector3 fwd, right, up;
-    float age;
-    float uTail, uHead;
     float orbitRadius;
     float width;
     float phaseOffset;
     float peelStrength;
 } GLMeshFilamentCtx;
-
-typedef struct {
-    Vector3 center;
-    Vector3 right, up, fwd;
-    float majorR;
-    float tubeR;
-    float age;
-    float foam;
-} GLMeshRingCtx;
 
 typedef struct {
     Vector3 source;
@@ -1350,32 +1541,6 @@ typedef struct {
     bool drillMode;
 } GLMeshVortexCtx;
 
-static void GL_ResolveMeshColors(const VFX_GuidedLiquidConfig *cfg,
-                                 Color *outDeep, Color *outShallow, Color *outFoam)
-{
-    if (cfg->liquidProfile == 1) { // Poison
-        *outDeep    = (Color){18, 64, 34, 255};
-        *outShallow = (Color){68, 168, 92, 255};
-        *outFoam    = (Color){206, 236, 212, 255};
-    } else if (cfg->liquidProfile == 2) { // Mud
-        *outDeep    = (Color){54, 38, 24, 255};
-        *outShallow = (Color){118, 86, 56, 255};
-        *outFoam    = (Color){188, 170, 144, 255};
-    } else if (cfg->liquidProfile == 3) { // Lava
-        *outDeep    = (Color){92, 22, 10, 255};
-        *outShallow = (Color){248, 114, 26, 255};
-        *outFoam    = (Color){255, 228, 152, 255};
-    } else if (cfg->liquidProfile == 4) { // Liquid Metal
-        *outDeep    = (Color){44, 54, 68, 255};
-        *outShallow = (Color){174, 192, 208, 255};
-        *outFoam    = (Color){242, 247, 252, 255};
-    } else { // Clear photorealistic natural water (subtle cool absorption, never cartoon cyan)
-        *outDeep    = (Color){16, 46, 58, 255};
-        *outShallow = (Color){92, 148, 162, 255};
-        *outFoam    = (Color){232, 238, 242, 255};
-    }
-}
-
 static void GL_ApplyMeshMaterialParams(const VFX_GuidedLiquidConfig *cfg)
 {
     float ior = (cfg->ior > 1.05f) ? cfg->ior : 1.333f;
@@ -1388,7 +1553,7 @@ static void GL_ApplyMeshMaterialParams(const VFX_GuidedLiquidConfig *cfg)
     } else if (cfg->liquidProfile == 4) { // Liquid Metal
         LiquidMesh_SetMaterialParams(0.05f, 0.06f, 2.65f, 0.0f);
     } else { // Clear glass-like dielectric water
-        LiquidMesh_SetMaterialParams(0.95f, 0.055f, ior, 0.0f);
+        LiquidMesh_SetMaterialParams(0.92f, 0.055f, ior, 0.0f);
     }
 }
 
@@ -1549,27 +1714,33 @@ static LiquidMeshTubeSample GLMesh_EvalImpactVortex(float u, void *userData)
     };
 }
 
+typedef struct {
+    Vector3 center, axis;
+    float length, radiusX, radiusY, foam;
+} GLMeshOrb;
+
+static LiquidMeshTubeSample GLMesh_EvalOrb(float u, void *userData)
+{
+    const GLMeshOrb *orb = userData;
+    float theta = u * PI;
+    float ring = sinf(theta);
+    return (LiquidMeshTubeSample){
+        .pos = Vector3Add(orb->center, Vector3Scale(orb->axis, -orb->length * cosf(theta))),
+        .radiusX = orb->radiusX * ring, .radiusY = orb->radiusY * ring,
+        .foam = orb->foam
+    };
+}
+
 void VC_GuidedLiquid_DrawRefraction(Camera3D cam)
 {
-    bool anyMesh = false;
-    for (int i = 0; i < GUIDED_LIQUID_MAX_INSTANCES; ++i) {
-        if (s_glInstances[i].active &&
-            s_glInstances[i].cfg.renderBackend == VFX_LIQUID_BACKEND_MESH) {
-            anyMesh = true;
-            break;
-        }
-    }
-    if (!anyMesh) return;
-
     for (int i = 0; i < GUIDED_LIQUID_MAX_INSTANCES; ++i) {
         const GuidedLiquidInstance *inst = &s_glInstances[i];
-        if (!inst->active || inst->cfg.renderBackend != VFX_LIQUID_BACKEND_MESH) continue;
-
+        if (!inst->active) continue;
         const VFX_GuidedLiquidConfig *cfg = &inst->cfg;
-        Color deepCol, shallowCol, foamCol;
-        GL_ResolveMeshColors(cfg, &deepCol, &shallowCol, &foamCol);
-
-        if (!LiquidMesh_Begin(cam, inst->age, deepCol, shallowCol, foamCol)) continue;
+        bool meshFlight = cfg->renderBackend == VFX_LIQUID_BACKEND_MESH;
+        if (!meshFlight && !inst->impactSheetCount && !GL_HasSharedWake(inst)) continue;
+        if (!LiquidMesh_Begin(cam, inst->age, inst->material.body,
+                              inst->material.glow, inst->material.soft)) continue;
         GL_ApplyMeshMaterialParams(cfg);
 
         Vector3 dir = Vector3Subtract(cfg->target, cfg->source);
@@ -1577,7 +1748,11 @@ void VC_GuidedLiquid_DrawRefraction(Camera3D cam)
         Vector3 fwd, right, up;
         GL_ComputeBasis(dir, &fwd, &right, &up);
 
-        float emitR = (cfg->emissionRadius > 0.02f) ? Clamp(cfg->emissionRadius, 0.08f, 3.0f) : 0.36f;
+        float emitR, dropR;
+        int count, splashCount;
+        GL_ResolveCountsAndRadii(cfg, &count, &emitR, &dropR, &splashCount);
+        float cohesion = cfg->cohesionScale > 0.05f ? cfg->cohesionScale : 1.0f;
+        float shapeR = emitR / Clamp(cohesion, 0.4f, 2.2f);
         float emergeT = fmaxf(0.0f, cfg->emergeDuration);
         float hoverT = fmaxf(0.0f, cfg->hoverDuration);
         float launchT = emergeT + hoverT;
@@ -1588,7 +1763,7 @@ void VC_GuidedLiquid_DrawRefraction(Camera3D cam)
         float foamBase = Clamp(cfg->foamAmount * 0.24f, 0.02f, 0.22f);
 
         // ── Phase 1: Emerge & Hover gathering mesh ───────────────────────────
-        if (launchT > 0.01f && inst->age < launchT + 0.14f) {
+        if (meshFlight && launchT > 0.01f && inst->age < launchT + 0.14f) {
             float eProg = (emergeT > 0.01f) ? Clamp(inst->age / emergeT, 0.0f, 1.0f) : 1.0f;
             float eFade = (inst->age <= launchT)
                               ? GL_SmoothStep(0.0f, fmaxf(emergeT * 0.25f, 0.04f), inst->age)
@@ -1629,95 +1804,94 @@ void VC_GuidedLiquid_DrawRefraction(Camera3D cam)
 
         // ── Phase 2: Flight sculpted liquid body + peeling filaments ─────────
         float flightAge = inst->age - launchT;
-        float tailLag = (cfg->spawnMode == VFX_LIQUID_SPAWN_STREAM || stagger > 0.10f)
-                            ? Clamp((stagger + 0.14f) / travelT, 0.36f, 0.90f)
+        float tailLag = stagger > 0.0f
+                            ? stagger / travelT
                             : Clamp((emitR * 3.1f) / fmaxf(dist, 1.5f), 0.20f, 0.48f);
         float uHead = Clamp(flightAge / travelT, 0.0f, 1.0f);
         float uTail = Clamp((flightAge - tailLag * travelT) / travelT, 0.0f, 1.0f);
 
-        if (flightAge > 0.0f && uHead > uTail + 0.015f) {
+        bool disc = cfg->emissionShape == VFX_LIQUID_SHAPE_DISC;
+        bool orb = (disc || cfg->emissionShape == VFX_LIQUID_SHAPE_SPHERE) &&
+                   cfg->spawnMode != VFX_LIQUID_SPAWN_CONE_SPRAY && stagger == 0.0f;
+        if (meshFlight && orb && flightAge >= 0.0f && flightAge < travelT) {
+            float coreR = (disc ? 0.70f : 0.65f) * shapeR;
+            float transverse = shapeR * GL_TransverseScale(cfg, uHead, 1.0f);
+            Vector3 refUp = up;
+            if (disc) {
+                float spin = uHead * cfg->swirlSpeed + inst->age * 3.3f;
+                refUp = Vector3Subtract(Vector3Scale(up, cosf(spin)), Vector3Scale(right, sinf(spin)));
+            }
+            GLMeshOrb body = {
+                .center = GL_SpinePos(cfg, uHead, inst->age, fwd, right, up),
+                .axis = fwd,
+                .length = coreR * (1.0f + 0.45f * uHead) + dropR,
+                .radiusX = (disc ? transverse : 0.65f * transverse) + dropR,
+                .radiusY = (disc ? 0.0f : 0.65f * transverse) + dropR,
+                .foam = foamBase
+            };
+            LiquidMesh_DrawTube(24, 24, GLMesh_EvalOrb, &body, LIQUID_MESH_KIND_WATER_BODY,
+                                0.066f, refUp, inst->age, 1.0f);
+        } else if (!orb && (meshFlight || GL_HasSharedWake(inst)) && flightAge > 0.0f && uHead > uTail + 0.015f) {
             float flightFade = GL_SmoothStep(0.0f, 0.06f, flightAge) *
                                (1.0f - GL_SmoothStep(0.92f, 1.0f, uTail));
 
-            if (cfg->spawnMode == VFX_LIQUID_SPAWN_CONE_SPRAY) {
-                int jetCount = 6;
-                float coneRad = Clamp(cfg->coneAngleDeg * DEG2RAD, 0.08f, 1.15f);
-                for (int j = 0; j < jetCount; ++j) {
+            if (meshFlight) {
+                if (cfg->spawnMode == VFX_LIQUID_SPAWN_CONE_SPRAY) {
+                    int jetCount = 6;
+                    float coneRad = Clamp(cfg->coneAngleDeg * DEG2RAD, 0.08f, 1.15f);
+                    for (int j = 0; j < jetCount; ++j) {
+                        GLMeshBodyCtx bCtx = {
+                            .cfg = cfg, .fwd = fwd, .right = right, .up = up,
+                            .age = inst->age, .uTail = uTail, .uHead = uHead,
+                            .baseRx = fmaxf(emitR * 0.34f, 0.055f),
+                            .baseRy = fmaxf(emitR * 0.30f, 0.050f),
+                            .helixPhase = (float)j * 1.15f,
+                            .helixRadius = 0.0f,
+                            .coneAng = (float)j * (2.0f * PI / (float)jetCount) + inst->age * 0.8f,
+                            .coneTilt = coneRad * (0.55f + 0.45f * (float)(j & 1)),
+                            .foamBase = foamBase + 0.08f,
+                            .isJet = true, .isBlade = false, .isConeStrand = true
+                        };
+                        LiquidMesh_DrawTube(28, 8, GLMesh_EvalMainBody, &bCtx,
+                                            (j % 2 == 0) ? LIQUID_MESH_KIND_WATER_BODY : LIQUID_MESH_KIND_FOAMY_CREST,
+                                            0.45f, up, inst->age, flightFade);
+                    }
+                } else if (cfg->emissionShape == VFX_LIQUID_SHAPE_HELIX ||
+                           cfg->emissionShape == VFX_LIQUID_SHAPE_CYLINDER) {
+                    int strands = cfg->emissionShape == VFX_LIQUID_SHAPE_HELIX ? 2 : 1;
+                    for (int h = 0; h < strands; ++h) {
+                        GLMeshBodyCtx ctx = GL_StreamBody(cfg, inst->age, uTail, uHead, fwd, right, up, shapeR, h);
+                        LiquidMesh_DrawTube(GL_STREAM_STEPS, strands == 2 ? 10 : 12, GLMesh_EvalMainBody, &ctx,
+                                            LIQUID_MESH_KIND_WATER_BODY, 0.14f, up, inst->age, flightFade);
+                    }
+                } else if (cfg->emissionShape == VFX_LIQUID_SHAPE_RING) {
+                    if (flightAge < travelT || stagger > 0.0f) {
+                        GLMeshRingCtx ctx = GL_FlightRing(cfg, uHead, inst->age, fwd, right, up, shapeR, dropR, foamBase);
+                        LiquidMesh_DrawTube(GL_STREAM_STEPS, 11, GLMesh_EvalRingTorus, &ctx,
+                                            LIQUID_MESH_KIND_WATER_BODY, 0.12f, ctx.fwd, inst->age, flightFade);
+                    }
+                } else {
+                    // Sphere / Disc main sculpted refractive body
+                    bool isBlade = (cfg->emissionShape == VFX_LIQUID_SHAPE_DISC);
+                    bool isJet = (cfg->trajectoryMode == VFX_LIQUID_TRAJ_JET_STREAM);
+                    float rx = isBlade ? fmaxf(emitR * 1.15f, 0.22f)
+                                       : (isJet ? fmaxf(emitR * 0.72f, 0.10f) : fmaxf(emitR * 0.78f, 0.14f));
+                    float ry = isBlade ? fmaxf(emitR * 0.34f, 0.08f) : rx * 0.92f;
                     GLMeshBodyCtx bCtx = {
                         .cfg = cfg, .fwd = fwd, .right = right, .up = up,
                         .age = inst->age, .uTail = uTail, .uHead = uHead,
-                        .baseRx = fmaxf(emitR * 0.34f, 0.055f),
-                        .baseRy = fmaxf(emitR * 0.30f, 0.050f),
-                        .helixPhase = (float)j * 1.15f,
-                        .helixRadius = 0.0f,
-                        .coneAng = (float)j * (2.0f * PI / (float)jetCount) + inst->age * 0.8f,
-                        .coneTilt = coneRad * (0.55f + 0.45f * (float)(j & 1)),
-                        .foamBase = foamBase + 0.08f,
-                        .isJet = true, .isBlade = false, .isConeStrand = true
-                    };
-                    LiquidMesh_DrawTube(28, 8, GLMesh_EvalMainBody, &bCtx,
-                                        (j % 2 == 0) ? LIQUID_MESH_KIND_WATER_BODY : LIQUID_MESH_KIND_FOAMY_CREST,
-                                        0.45f, up, inst->age, flightFade);
-                }
-            } else if (cfg->emissionShape == VFX_LIQUID_SHAPE_HELIX) {
-                // Twin intertwined sculpted liquid helix strands + 2 outer whip ribbons
-                float hRad = fmaxf(emitR * 0.58f, 0.11f);
-                for (int h = 0; h < 2; ++h) {
-                    GLMeshBodyCtx bCtx = {
-                        .cfg = cfg, .fwd = fwd, .right = right, .up = up,
-                        .age = inst->age, .uTail = uTail, .uHead = uHead,
-                        .baseRx = fmaxf(emitR * 0.54f, 0.085f),
-                        .baseRy = fmaxf(emitR * 0.48f, 0.078f),
-                        .helixPhase = (float)h * PI,
-                        .helixRadius = hRad,
+                        .baseRx = rx, .baseRy = ry,
+                        .helixPhase = 0.0f, .helixRadius = 0.0f,
                         .foamBase = foamBase,
-                        .isJet = (cfg->spawnMode == VFX_LIQUID_SPAWN_STREAM),
-                        .isBlade = false, .isConeStrand = false
+                        .isJet = isJet, .isBlade = isBlade, .isConeStrand = false
                     };
-                    LiquidMesh_DrawTube(38, 10, GLMesh_EvalMainBody, &bCtx,
-                                        LIQUID_MESH_KIND_WATER_BODY, 0.42f, up, inst->age, flightFade);
+                    LiquidMesh_DrawTube(38, 12, GLMesh_EvalMainBody, &bCtx,
+                                        LIQUID_MESH_KIND_WATER_BODY, 0.40f, up, inst->age, flightFade);
                 }
-            } else if (cfg->emissionShape == VFX_LIQUID_SHAPE_RING) {
-                // Flying sculpted water torus + trailing liquid wake
-                float uRing = Clamp(uHead - 0.06f, 0.0f, 1.0f);
-                Vector3 ringPos = GL_SpinePos(cfg, uRing, inst->age, fwd, right, up);
-                Vector3 ringNext = GL_SpinePos(cfg, Clamp(uRing + 0.04f, 0.0f, 1.0f), inst->age, fwd, right, up);
-                Vector3 rFwd, rRight, rUp;
-                GL_ComputeBasis(Vector3Subtract(ringNext, ringPos), &rFwd, &rRight, &rUp);
-                float majorR = fmaxf(emitR * 0.78f, 0.24f);
-                GLMeshRingCtx rCtx = {
-                    .center = ringPos,
-                    .right = rRight, .up = rUp, .fwd = rFwd,
-                    .majorR = majorR,
-                    .tubeR = fmaxf(emitR * 0.22f, 0.065f),
-                    .age = inst->age,
-                    .foam = foamBase + 0.10f
-                };
-                LiquidMesh_DrawTube(34, 11, GLMesh_EvalRingTorus, &rCtx,
-                                    LIQUID_MESH_KIND_WATER_BODY, 0.36f, rFwd, inst->age, flightFade);
-            } else {
-                // Sphere / Cylinder / Disc main sculpted refractive body
-                bool isBlade = (cfg->emissionShape == VFX_LIQUID_SHAPE_DISC);
-                bool isJet = (cfg->emissionShape == VFX_LIQUID_SHAPE_CYLINDER ||
-                              cfg->trajectoryMode == VFX_LIQUID_TRAJ_JET_STREAM);
-                float rx = isBlade ? fmaxf(emitR * 1.15f, 0.22f)
-                                   : (isJet ? fmaxf(emitR * 0.72f, 0.10f) : fmaxf(emitR * 0.78f, 0.14f));
-                float ry = isBlade ? fmaxf(emitR * 0.34f, 0.08f) : rx * 0.92f;
-                GLMeshBodyCtx bCtx = {
-                    .cfg = cfg, .fwd = fwd, .right = right, .up = up,
-                    .age = inst->age, .uTail = uTail, .uHead = uHead,
-                    .baseRx = rx, .baseRy = ry,
-                    .helixPhase = 0.0f, .helixRadius = 0.0f,
-                    .foamBase = foamBase,
-                    .isJet = isJet, .isBlade = isBlade, .isConeStrand = false
-                };
-                LiquidMesh_DrawTube(38, 12, GLMesh_EvalMainBody, &bCtx,
-                                    LIQUID_MESH_KIND_WATER_BODY, 0.40f, up, inst->age, flightFade);
             }
 
             // Delicate tearing water filaments peeling off the flight wake
-            int filCount = (cfg->emissionShape == VFX_LIQUID_SHAPE_RING) ? 3
-                         : ((cfg->spawnMode == VFX_LIQUID_SPAWN_CONE_SPRAY) ? 2 : 3);
+            int filCount = cfg->spawnMode == VFX_LIQUID_SPAWN_CONE_SPRAY ? 2 : 3;
             for (int f = 0; f < filCount; ++f) {
                 GLMeshFilamentCtx fCtx = {
                     .cfg = cfg, .fwd = fwd, .right = right, .up = up,
@@ -1733,7 +1907,7 @@ void VC_GuidedLiquid_DrawRefraction(Camera3D cam)
         }
 
         // ── Phase 3: Thuy-Anh Lagrangian ballistic impact sheets + vortex/drill ribbons ─
-        if (inst->age >= inst->impactTime) {
+        if ((meshFlight || inst->impactSheetCount) && inst->age >= inst->impactTime) {
             float impAge = inst->age - inst->impactTime;
             float impDur = fmaxf(inst->totalDuration - inst->impactTime, 0.95f);
             float impFade = 1.0f - GL_SmoothStep(impDur * 0.64f, impDur, impAge);

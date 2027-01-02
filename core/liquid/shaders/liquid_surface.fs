@@ -543,11 +543,19 @@ void main() {
      * and skips 2x FBM noise evaluation on calm interior pixels where foamWeight == 0. */
     vec3 foam = vec3(0.0);
     if (!emissive && crustGain > 0.001) {
-        float thicknessL = DecodeOpticalThickness(textureLod(u_thicknessTex, fragTexCoord - vec2(u_texel.x, 0.0), 0.0).r);
-        float thicknessR = DecodeOpticalThickness(textureLod(u_thicknessTex, fragTexCoord + vec2(u_texel.x, 0.0), 0.0).r);
-        float thicknessD = DecodeOpticalThickness(textureLod(u_thicknessTex, fragTexCoord - vec2(0.0, u_texel.y), 0.0).r);
-        float thicknessU = DecodeOpticalThickness(textureLod(u_thicknessTex, fragTexCoord + vec2(0.0, u_texel.y), 0.0).r);
-        float thicknessGradient = length(vec2(thicknessR - thicknessL, thicknessU - thicknessD)) * 0.5;
+        float shoreline = 0.0;
+        // No shoreline can form beyond the near-contact band. Keep the
+        // four gradient reads out of the airborne and deep-water paths.
+        if (sceneGap < 0.070 && kernelThickness > 0.018) {
+            float thicknessL = DecodeOpticalThickness(textureLod(u_thicknessTex, fragTexCoord - vec2(u_texel.x, 0.0), 0.0).r);
+            float thicknessR = DecodeOpticalThickness(textureLod(u_thicknessTex, fragTexCoord + vec2(u_texel.x, 0.0), 0.0).r);
+            float thicknessD = DecodeOpticalThickness(textureLod(u_thicknessTex, fragTexCoord - vec2(0.0, u_texel.y), 0.0).r);
+            float thicknessU = DecodeOpticalThickness(textureLod(u_thicknessTex, fragTexCoord + vec2(0.0, u_texel.y), 0.0).r);
+            float thicknessGradient = length(vec2(thicknessR - thicknessL, thicknessU - thicknessD)) * 0.5;
+            shoreline = smoothstep(0.004, 0.030, thicknessGradient)
+                      * (1.0 - smoothstep(0.010, 0.070, sceneGap))
+                      * smoothstep(0.018, 0.080, kernelThickness);
+        }
 
         /* Mirror invalid/disjoint neighbours using the exact post-jump valid flags
          * so silhouettes never create fake curvature foam rings. */
@@ -559,9 +567,6 @@ void main() {
         float surfaceLaplacian = abs(zL + zR + zD + zU - 4.0 * zC);
 
         float curvature = smoothstep(0.0012, 0.010, surfaceLaplacian);
-        float receiverProximity = 1.0 - smoothstep(0.010, 0.070, sceneGap);
-        float shoreline = smoothstep(0.004, 0.030, thicknessGradient) * receiverProximity
-                        * smoothstep(0.018, 0.080, kernelThickness);
         float crest = curvature * smoothstep(0.025, 0.085, kernelThickness)
                     * (1.0 - smoothstep(0.16, 0.30, kernelThickness)) * 0.62
                     * mix(1.0, 0.16, airborneWeight);
@@ -569,8 +574,12 @@ void main() {
         if (rawFoam > 0.001) {
             float foamPattern = LiquidFoamPattern(worldPosition, u_time, u_qualityTier);
             float foamMask = clamp(rawFoam * foamPattern, 0.0, 0.78);
-            vec3 foamColor = mix(materialSoft, vec3(1.0), 0.20);
-            foam = foamColor * foamMask * (0.38 + 0.62 * dot(ambient, vec3(0.333333))) * crustGain;
+            if (clearWater) {
+                base = mix(base, LiquidFoamColor(materialSoft, dot(N, L)), clamp(foamMask * crustGain, 0.0, 1.0));
+            } else {
+                vec3 foamColor = mix(materialSoft, vec3(1.0), 0.20);
+                foam = foamColor * foamMask * (0.38 + 0.62 * dot(ambient, vec3(0.333333))) * crustGain;
+            }
         }
     }
 

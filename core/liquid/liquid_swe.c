@@ -393,7 +393,8 @@ LiquidSWESample LiquidSWE_EvalManifoldPoint(const LiquidSWEManifold *m,
         });
 
         float alignT = sphN.x * tan3D.x + sphN.y * tan3D.y + sphN.z * tan3D.z;
-        float laminarWave = 0.035f * sinf(alignT * 6.0f - phase * 2.2f) + 0.02f * cosf(phi * 3.0f + phase * 1.5f);
+        float laminarWave = 0.035f * sinf(alignT * 6.0f - phase * 2.2f) +
+                            0.02f * sinf(theta) * sinf(theta) * cosf(phi * 3.0f + phase * 1.5f);
         float neckPull = SWE_SmoothStep(0.22f, 0.02f, tau) * SWE_SmoothStep(-0.2f, -0.95f, sphN.y);
         float effR = orbR * 0.92f + fminf(localH, 0.45f) * 0.16f + laminarWave * orbR;
 
@@ -814,6 +815,26 @@ static void SWE_StepVirtualPipe(LiquidSWEInstance *inst, float dt)
             float foam = inst->foam[iz][ix];
             float wet = inst->wet[iz][ix];
 
+            float hR = (ix < SWE_NX - 1) ? inst->h[iz][ix + 1] : h;
+            float hL = (ix > 0)          ? inst->h[iz][ix - 1] : h;
+            float hT = (iz < SWE_NZ - 1) ? inst->h[iz + 1][ix] : h;
+            float hB = (iz > 0)          ? inst->h[iz - 1][ix] : h;
+            float avgNeighborH = 0.25f * (hR + hL + hT + hB);
+
+            uint32_t emit = maskX[ix] & maskZ[iz];
+            /* Pass 1 clears flux from dry cells. With a dry four-neighbour
+             * stencil and no source, only residual foam and wetness evolve. */
+            if (h == 0.0f && avgNeighborH == 0.0f && !emit) {
+                inst->hNext[iz][ix] = 0.0f;
+                inst->speedGrid[iz][ix] = 0.0f;
+                inst->foam[iz][ix] = foam * foamDecay * 0.75f;
+                if (wet > 0.0f) {
+                    float sponge = 0.82f + 0.18f * (spongeX[ix] * spongeZ);
+                    inst->wet[iz][ix] = fmaxf(0.0f, wet - dt * 0.28f) * sponge;
+                }
+                continue;
+            }
+
             float fInL = (ix > 0)          ? inst->fR[iz][ix - 1] : 0.0f;
             float fInR = (ix < SWE_NX - 1) ? inst->fL[iz][ix + 1] : 0.0f;
             float fInB = (iz > 0)          ? inst->fT[iz - 1][ix] : 0.0f;
@@ -822,18 +843,11 @@ static void SWE_StepVirtualPipe(LiquidSWEInstance *inst, float dt)
             float outflow = inst->fR[iz][ix] + inst->fL[iz][ix] + inst->fT[iz][ix] + inst->fB[iz][ix];
 
             float dh = (inflow - outflow) * 0.24f;
-            float hR = (ix < SWE_NX - 1) ? inst->h[iz][ix + 1] : h;
-            float hL = (ix > 0)          ? inst->h[iz][ix - 1] : h;
-            float hT = (iz < SWE_NZ - 1) ? inst->h[iz + 1][ix] : h;
-            float hB = (iz > 0)          ? inst->h[iz - 1][ix] : h;
-            float avgNeighborH = 0.25f * (hR + hL + hT + hB);
-
             h = fmaxf(0.0f, h + dh);
             if (h > 0.002f && bObs < 0.65f) {
                 h = SWE_Lerp(h, avgNeighborH, 0.032f);
             }
 
-            uint32_t emit = maskX[ix] & maskZ[iz];
             Vector3 wp = {0};
             if (emit || moatCount) wp = SWE_CellWorldXZ(inst, ix, iz);
             float emitterFoamBoost = 0.0f;
@@ -923,7 +937,7 @@ static void SWE_StepVirtualPipe(LiquidSWEInstance *inst, float dt)
     memcpy(inst->h, inst->hNext, sizeof(inst->h));
 }
 
-static void SWE_RebuildMeshCache(LiquidSWEInstance *inst, bool updateFoam)
+static void SWE_RebuildMeshCache(LiquidSWEInstance *inst, bool updateFoam, bool buildNormals)
 {
     float curlGain = SWE_Clamp(inst->desc.curlIntensity, 0.0f, 1.5f);
     bool isATLA = SWE_IsATLAPattern(inst->desc.pattern);
@@ -976,6 +990,8 @@ static void SWE_RebuildMeshCache(LiquidSWEInstance *inst, bool updateFoam)
 
     inst->peakH = peakH;
     inst->peakPos = peakPos;
+    /* Intermediate spray ticks use positions, foam and peak only. */
+    if (!buildNormals) return;
 
     for (int iz = 0; iz < SWE_NZ; ++iz) {
         for (int ix = 0; ix < SWE_NX; ++ix) {
@@ -1425,7 +1441,7 @@ int LiquidSWE_Spawn(const LiquidSWEDesc *desc)
     }
 
     SWE_ScheduleATLAEmitters(inst);
-    SWE_RebuildMeshCache(inst, true);
+    SWE_RebuildMeshCache(inst, true, true);
     return inst->handle;
 }
 
@@ -1494,7 +1510,7 @@ void LiquidSWE_SetOrigin(int handle, Vector3 origin, Vector3 forward)
                 inst->bObs[iz][ix] = SWE_ComputeObstacleBathymetry((Vector2){p.x,p.z}, target, inst->desc.obstacleScale);
         }
     }
-    SWE_RebuildMeshCache(inst, false);
+    SWE_RebuildMeshCache(inst, false, true);
 }
 
 bool LiquidSWE_IsAnyActive(void)
@@ -1544,7 +1560,7 @@ static void SWE_Step(float dt, bool sprayTick, bool finalTick)
         SWE_StepVirtualPipe(inst, dt);
         /* Odd ticks may refresh geometry for a high-refresh display, but
          * never feed the extra render sample back into the foam field. */
-        if (sprayTick || finalTick) SWE_RebuildMeshCache(inst, sprayTick);
+        if (sprayTick || finalTick) SWE_RebuildMeshCache(inst, sprayTick, finalTick);
         if (!sprayTick) continue;
 
         /* Spawn ballistic spray & falling water droplets */
@@ -1767,11 +1783,17 @@ static void SWE_BindScene(void)
     if (scene.id && depth.id) SetShaderValueTexture(s_sweShader, s_sweSceneDepthLoc, depth);
 }
 
+/* rlgl splits 0-1-2 / 0-2-3. Start at the lower left to preserve the
+ * original 0-1-2 / 1-3-2 triangle diagonal and winding on all four layers. */
+static const int s_sweQuad[4] = {2, 0, 1, 3};
+
 static void SWE_DrawManifoldStrip(const LiquidSWEInstance *inst, const LiquidSWEManifold *mf,
                                   float fade, float uMin, float uMax)
 {
     const int nu = (mf->shape == LIQUID_SWE_SHAPE_TORUS_CHAKRAM) ? 72 : LIQUID_SWE_MANIFOLD_U_STEPS;
     const int nv = LIQUID_SWE_MANIFOLD_V_STEPS;
+    /* Lane B below the spray band identifies a closed spherical shell. */
+    unsigned char shell = mf->shape == LIQUID_SWE_SHAPE_SPHERE ? 64 : 0;
     unsigned char orbByte = (unsigned char)SWE_Clamp(mf->detachAlpha * 255.0f, 0.0f, 255.0f);
     unsigned char fadeByte = (unsigned char)SWE_Clamp(fade * 255.0f, 0.0f, 255.0f);
     unsigned char spdByte = 160;
@@ -1781,7 +1803,7 @@ static void SWE_DrawManifoldStrip(const LiquidSWEInstance *inst, const LiquidSWE
     float hLoc = SWE_SampleLocalH(inst, mf->center.x, mf->center.z);
     /* Shared edges use exactly the same UVs, normal and column depth. */
     LiquidSWESample rows[2][LIQUID_SWE_MANIFOLD_V_STEPS + 1];
-    rlBegin(RL_TRIANGLES);
+    rlBegin(RL_QUADS);
     for (int iu = 0; iu <= nu; ++iu) {
         float u = SWE_Lerp(uMin, uMax, (float)iu / (float)nu);
         LiquidSWESample *cur = rows[iu & 1], *prev = rows[(iu & 1) ^ 1];
@@ -1790,15 +1812,14 @@ static void SWE_DrawManifoldStrip(const LiquidSWEInstance *inst, const LiquidSWE
             cur[iv] = LiquidSWE_EvalManifoldPoint(mf, u, v, hLoc);
         }
         if (iu == 0) continue;
-        if (rlCheckRenderBatchLimit(nv * 6) && !s_sweShadowPass) SWE_BindScene();
+        if (rlCheckRenderBatchLimit(nv * 4) && !s_sweShadowPass) SWE_BindScene();
         for (int iv = 0; iv < nv; ++iv) {
             const LiquidSWESample *pts[4] = {&prev[iv], &cur[iv], &prev[iv + 1], &cur[iv + 1]};
-            const int idx[6] = {0, 1, 2, 1, 3, 2};
-            for (int t = 0; t < 6; ++t) {
-                const LiquidSWESample *sp = pts[idx[t]];
+            for (int t = 0; t < 4; ++t) {
+                const LiquidSWESample *sp = pts[s_sweQuad[t]];
                 Vector3 wp = sp->position;
                 wp.y += groundBase;
-                rlColor4ub(orbByte, spdByte, 0, fadeByte);
+                rlColor4ub(orbByte, spdByte, shell, fadeByte);
                 rlTexCoord2f(sp->columnMetres, 0.25f);
                 rlNormal3f(sp->normal.x, sp->normal.y, sp->normal.z);
                 rlVertex3f(wp.x, wp.y, wp.z);
@@ -1871,9 +1892,9 @@ void LiquidSWE_Draw3D(Camera3D cam)
         /* 1. Draw Terrain-Conforming Ground Wetness Pass */
         if (inst->desc.emitWetGround) {
             SWE_BindScene();
-            rlBegin(RL_TRIANGLES);
+            rlBegin(RL_QUADS);
             for (int iz = 0; iz < SWE_NZ - 1; ++iz) {
-                if (rlCheckRenderBatchLimit((SWE_NX - 1) * 6)) SWE_BindScene();
+                if (rlCheckRenderBatchLimit((SWE_NX - 1) * 4)) SWE_BindScene();
                 float nz0 = (float)iz / (float)(SWE_NZ - 1);
                 float nz1 = (float)(iz + 1) / (float)(SWE_NZ - 1);
                 float fz0 = SWE_SmoothStep(0.05f, 0.22f, nz0) * SWE_SmoothStep(0.95f, 0.78f, nz0);
@@ -1898,9 +1919,8 @@ void LiquidSWE_Draw3D(Camera3D cam)
 
                     const Vector3 wPos[4] = {p00, p10, p01, p11};
                     const float ws[4] = {w00 * fx0 * fz0, w10 * fx1 * fz0, w01 * fx0 * fz1, w11 * fx1 * fz1};
-                    const int idx[6] = {0, 1, 2, 1, 3, 2};
-                    for (int t = 0; t < 6; ++t) {
-                        int id = idx[t];
+                    for (int t = 0; t < 4; ++t) {
+                        int id = s_sweQuad[t];
                         rlColor4ub(0, 0, 255, 255);
                         rlTexCoord2f(ws[id], 0.0f);
                         rlNormal3f(0.0f, 1.0f, 0.0f);
@@ -1913,9 +1933,9 @@ void LiquidSWE_Draw3D(Camera3D cam)
 
         /* 2. Draw Ground SWE Sheet */
         SWE_BindScene();
-        rlBegin(RL_TRIANGLES);
+        rlBegin(RL_QUADS);
         for (int iz = 0; iz < SWE_NZ - 1; ++iz) {
-            if (rlCheckRenderBatchLimit((SWE_NX - 1) * 6)) SWE_BindScene();
+            if (rlCheckRenderBatchLimit((SWE_NX - 1) * 4)) SWE_BindScene();
             float nz0 = (float)iz / (float)(SWE_NZ - 1);
             float nz1 = (float)(iz + 1) / (float)(SWE_NZ - 1);
             float fz0 = SWE_SmoothStep(0.0f, 0.08f, nz0) * SWE_SmoothStep(1.0f, 0.92f, nz0);
@@ -1960,9 +1980,8 @@ void LiquidSWE_Draw3D(Camera3D cam)
                     inst->speedGrid[iz + 1][ix + 1]
                 };
 
-                const int idx[6] = {0, 1, 2, 1, 3, 2};
-                for (int t = 0; t < 6; ++t) {
-                    int id = idx[t];
+                for (int t = 0; t < 4; ++t) {
+                    int id = s_sweQuad[t];
                     float columnMetres = hs[id] * edgeF[id];
                     unsigned char spdByte = (unsigned char)SWE_Clamp(spds[id] * 180.0f, 0.0f, 255.0f);
                     rlColor4ub(0, spdByte, 0, 255);
@@ -1992,7 +2011,7 @@ void LiquidSWE_Draw3D(Camera3D cam)
         }
 
         /* 4. Draw only this cast's spray while its palette and cryo uniforms are active. */
-        rlBegin(RL_TRIANGLES);
+        rlBegin(RL_QUADS);
         for (int d = 0; d < SWE_MAX_DROPLETS; ++d) {
             const SWEDroplet *dr = &s_sweDroplets[d];
             if (!dr->active || dr->instIdx != i) continue;
@@ -2001,7 +2020,7 @@ void LiquidSWE_Draw3D(Camera3D cam)
             float alpha = (1.0f - SWE_SmoothStep(0.65f, 1.0f, life01)) * SWE_SmoothStep(0.0f, 0.08f, life01);
             if (alpha <= 0.02f) continue;
 
-            if (rlCheckRenderBatchLimit(6)) SWE_BindScene();
+            if (rlCheckRenderBatchLimit(4)) SWE_BindScene();
             Vector3 toCam = SWE_V3Norm(SWE_V3Sub(cam.position, dr->pos));
             float spd = SWE_V3Len(dr->vel);
             Vector3 upAxis = (spd > 0.25f) ? SWE_V3Scale(dr->vel, 1.0f / spd) : (Vector3){0.0f, 1.0f, 0.0f};
@@ -2017,12 +2036,11 @@ void LiquidSWE_Draw3D(Camera3D cam)
 
             const Vector3 pts[4] = {p0, p1, p2, p3};
             const float uvs[4][2] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}, {1.0f, 1.0f}};
-            const int idx[6] = {0, 1, 2, 1, 3, 2};
             unsigned char aByte = (unsigned char)SWE_Clamp(alpha * 255.0f, 0.0f, 255.0f);
             unsigned char diameter = (unsigned char)SWE_Clamp(halfW * 510.0f + 0.5f, 0.0f, 255.0f);
 
-            for (int t = 0; t < 6; ++t) {
-                int id = idx[t];
+            for (int t = 0; t < 4; ++t) {
+                int id = s_sweQuad[t];
                 rlColor4ub(0, diameter, 128, aByte);
                 rlTexCoord2f(uvs[id][0], uvs[id][1]);
                 rlNormal3f(sideAxis.x, sideAxis.y, sideAxis.z);

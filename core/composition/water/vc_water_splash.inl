@@ -184,9 +184,9 @@ VFX_WaterSplashConfig VFX_WaterSplash_DefaultConfig(void)
     cfg.includeSlashWave = false;
     cfg.accentDroplets = true;
     cfg.rippleOnWater = true;
-    cfg.deepColor = (Color){16, 46, 58, 255};
-    cfg.shallowColor = (Color){92, 148, 162, 255};
-    cfg.foamColor = (Color){232, 238, 242, 255};
+    cfg.deepColor = (Color)LIQUID_WATER_BODY;
+    cfg.shallowColor = (Color)LIQUID_WATER_CREST;
+    cfg.foamColor = (Color)LIQUID_WATER_FOAM;
     return cfg;
 }
 

@@ -74,10 +74,13 @@ void main() {
         float r = length(vec2(uv.x * taper, uv.y)) * 2.0;
         if (r > 1.0) discard;
 
-        float ang = atan(uv.y, uv.x);
-        float hexStar = 1.0 - 0.28 * pow(abs(sin(ang * 3.0)), 0.7);
-        float effR = mix(r, r / max(hexStar, 0.55), cryo);
-        if (effR > 1.0) discard;
+        float effR = r;
+        if (cryo > 0.0) {
+            float ang = atan(uv.y, uv.x);
+            float hexStar = 1.0 - 0.28 * pow(abs(sin(ang * 3.0)), 0.7);
+            effR = mix(r, r / max(hexStar, 0.55), cryo);
+            if (effR > 1.0) discard;
+        }
 
         // Crisp surface-tension meniscus edge (never soft/fuzzy like gas)
         float edgeMask = 1.0 - smoothstep(mix(0.80, 0.55, cryo), 1.0, effR);
@@ -112,11 +115,13 @@ void main() {
         vec3 sheenCol = vec3(0.38, 0.60, 0.78) * fresnel * 0.45 + vec3(0.95, 0.96, 0.90) * wetSpec;
         vec3 waterWetCol = dampTint + sheenCol * wetMask;
 
-        float frostNoise = fbm2(v_worldPos.xz * 7.5);
-        float frostSparkle = smoothstep(0.68, 0.92, fbm2(v_worldPos.xz * 18.0));
-        vec3 frostCol = mix(vec3(0.55, 0.82, 0.95), vec3(0.90, 0.97, 1.0), frostNoise) + vec3(0.35) * frostSparkle;
-
-        vec3 col = mix(waterWetCol, frostCol, cryo);
+        vec3 col = waterWetCol;
+        if (cryo > 0.0) {
+            float frostNoise = fbm2(v_worldPos.xz * 7.5);
+            float frostSparkle = smoothstep(0.68, 0.92, fbm2(v_worldPos.xz * 18.0));
+            vec3 frostCol = mix(vec3(0.55, 0.82, 0.95), vec3(0.90, 0.97, 1.0), frostNoise);
+            col = mix(col, frostCol + vec3(0.35) * frostSparkle, cryo);
+        }
         float alpha = clamp(wetMask * mix(0.52, 0.74, cryo), 0.0, 0.76);
         finalColor = VFX_ResolveBody(col, 1.0, alpha);
         return;
@@ -142,6 +147,13 @@ void main() {
     }
 
     vec3 baseN = normalize(fragNormal);
+    // A snapshot already contains the background. Resolve a closed sphere
+    // once at the front surface with the full chord, as in mesh and SSF.
+    if (fragColor.b > 0.20 && u_snapshotMode > 0) {
+        float facing = dot(baseN, V);
+        if (facing < 0.0) discard;
+        columnMetres *= 2.0 * max(0.12, facing);
+    }
     if (dot(baseN, V) < 0.0) baseN = -baseN;
     vec3 N = LiquidWaterNormal(baseN, v_worldPos, u_time, u_qualityTier, 0.080 * (1.0 - cryo));
     if (dot(N, V) < 0.0) N = -N;
@@ -157,7 +169,7 @@ void main() {
         float breaking = max(smoothstep(0.08, 0.66, 1.0 - abs(baseN.y)), orbAlpha);
         foamMask = smoothstep(0.1, 0.92, foam) * (0.04 + 0.72 * pattern) * mix(0.20, 1.0, breaking);
     }
-    vec3 color = mix(water.rgb, mix(u_foamColor, vec3(1.0), 0.2) * (0.86 + 0.14 * sunLit), foamMask);
+    vec3 color = mix(water.rgb, LiquidFoamColor(u_foamColor, dot(N, L)), foamMask);
 
     // Cryo-Freeze Transition: Crystalline fracture veins + frosted glacial ice sheen
     if (cryo > 0.01) {

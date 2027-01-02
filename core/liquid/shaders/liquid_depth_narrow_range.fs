@@ -68,9 +68,13 @@ float DepthForMaterial(vec2 uv, int material) {
     return textureLod(texture0, uv, 0.0).r;
 }
 
-/* Interior pinhole filler: only bridges genuine gaps bracketed by fluid on opposite
- * sides (or surrounded by >= 3 neighbours) so exterior silhouettes never bloat or
- * form flat stepped rims. */
+/* Three taps on the same side of an edge describe a silhouette, not a hole.
+ * The two ends of a bridge must also belong to the same fluid. */
+bool Bracketed(vec4 a, vec4 b) {
+    return a.r < 0.99999 && b.r < 0.99999 &&
+           (u_sourceCarriesMaterial == 0 || int(a.b + 0.5) == int(b.b + 0.5));
+}
+
 float FillInteriorPinhole(vec2 uv, out int filledSlot) {
     filledSlot = -1;
     vec4 sL = textureLod(texture0, uv - vec2(u_texel.x, 0.0), 0.0);
@@ -78,23 +82,14 @@ float FillInteriorPinhole(vec2 uv, out int filledSlot) {
     vec4 sD = textureLod(texture0, uv - vec2(0.0, u_texel.y), 0.0);
     vec4 sU = textureLod(texture0, uv + vec2(0.0, u_texel.y), 0.0);
 
-    bool hL = sL.r < 0.99999;
-    bool hR = sR.r < 0.99999;
-    bool hD = sD.r < 0.99999;
-    bool hU = sU.r < 0.99999;
-
-    int cardinalCount = int(hL) + int(hR) + int(hD) + int(hU);
-    bool bracketedCardinal = (hL && hR) || (hD && hU);
-
-    if (bracketedCardinal || cardinalCount >= 3) {
-        float nearest = 1.0;
-        float nearestSlot = 0.0;
-        if (hL && sL.r < nearest) { nearest = sL.r; nearestSlot = sL.b; }
-        if (hR && sR.r < nearest) { nearest = sR.r; nearestSlot = sR.b; }
-        if (hD && sD.r < nearest) { nearest = sD.r; nearestSlot = sD.b; }
-        if (hU && sU.r < nearest) { nearest = sU.r; nearestSlot = sU.b; }
-        if (u_sourceCarriesMaterial != 0) filledSlot = clamp(int(nearestSlot + 0.5), 0, 5);
-        return nearest;
+    bool acrossL = Bracketed(sL, sR);
+    bool acrossD = Bracketed(sD, sU);
+    if (acrossL || acrossD) {
+        vec4 first = sL.r <= sR.r ? sL : sR;
+        vec4 second = sD.r <= sU.r ? sD : sU;
+        vec4 nearest = acrossL && (!acrossD || first.r <= second.r) ? first : second;
+        if (u_sourceCarriesMaterial != 0) filledSlot = clamp(int(nearest.b + 0.5), 0, 5);
+        return nearest.r;
     }
 
     /* Check diagonal brackets for 1-texel pinholes on diagonal particle ridges. */
@@ -103,25 +98,14 @@ float FillInteriorPinhole(vec2 uv, out int filledSlot) {
     vec4 sUL = textureLod(texture0, uv + vec2(-u_texel.x,  u_texel.y), 0.0);
     vec4 sUR = textureLod(texture0, uv + vec2( u_texel.x,  u_texel.y), 0.0);
 
-    bool hDL = sDL.r < 0.99999;
-    bool hDR = sDR.r < 0.99999;
-    bool hUL = sUL.r < 0.99999;
-    bool hUR = sUR.r < 0.99999;
-
-    int totalCount = cardinalCount + int(hDL) + int(hDR) + int(hUL) + int(hUR);
-    if ((hDL && hUR) || (hDR && hUL) || totalCount >= 3) {
-        float nearest = 1.0;
-        float nearestSlot = 0.0;
-        if (hL  && sL.r  < nearest) { nearest = sL.r;  nearestSlot = sL.b;  }
-        if (hR  && sR.r  < nearest) { nearest = sR.r;  nearestSlot = sR.b;  }
-        if (hD  && sD.r  < nearest) { nearest = sD.r;  nearestSlot = sD.b;  }
-        if (hU  && sU.r  < nearest) { nearest = sU.r;  nearestSlot = sU.b;  }
-        if (hDL && sDL.r < nearest) { nearest = sDL.r; nearestSlot = sDL.b; }
-        if (hDR && sDR.r < nearest) { nearest = sDR.r; nearestSlot = sDR.b; }
-        if (hUL && sUL.r < nearest) { nearest = sUL.r; nearestSlot = sUL.b; }
-        if (hUR && sUR.r < nearest) { nearest = sUR.r; nearestSlot = sUR.b; }
-        if (u_sourceCarriesMaterial != 0) filledSlot = clamp(int(nearestSlot + 0.5), 0, 5);
-        return nearest;
+    bool acrossDL = Bracketed(sDL, sUR);
+    bool acrossDR = Bracketed(sDR, sUL);
+    if (acrossDL || acrossDR) {
+        vec4 first = sDL.r <= sUR.r ? sDL : sUR;
+        vec4 second = sDR.r <= sUL.r ? sDR : sUL;
+        vec4 nearest = acrossDL && (!acrossDR || first.r <= second.r) ? first : second;
+        if (u_sourceCarriesMaterial != 0) filledSlot = clamp(int(nearest.b + 0.5), 0, 5);
+        return nearest.r;
     }
 
     return 1.0;

@@ -186,9 +186,9 @@ VFX_WaterDragonConfig VFX_WaterDragon_DefaultConfig(void)
     cfg.headScale = 1.15f;
     cfg.spiralSpeed = 12.0f;
     cfg.spiralRadius = 0.65f;
-    cfg.waterBodyColor = (Color){16, 46, 58, 255};
-    cfg.waterGlowColor = (Color){92, 148, 162, 255};
-    cfg.waterFoamColor = (Color){232, 238, 242, 255};
+    cfg.waterBodyColor = (Color)LIQUID_WATER_BODY;
+    cfg.waterGlowColor = (Color)LIQUID_WATER_CREST;
+    cfg.waterFoamColor = (Color)LIQUID_WATER_FOAM;
     cfg.puddleRadius = 3.2f;
     cfg.puddleDuration = 1.70f;
     cfg.impactGeyser = true;
@@ -352,9 +352,9 @@ int VFX_ComposeWaterDragonEx(Vector3 source, Vector3 target, const VFX_WaterDrag
 
     inst->config = cfg ? *cfg : *VFX_WaterDragon_GetLiveConfig();
     // Preserve sane defaults if caller zero-initialized newer append-only fields
-    if (inst->config.waterBodyColor.a == 0) inst->config.waterBodyColor = (Color){16, 46, 58, 255};
-    if (inst->config.waterGlowColor.a == 0) inst->config.waterGlowColor = (Color){92, 148, 162, 255};
-    if (inst->config.waterFoamColor.a == 0) inst->config.waterFoamColor = (Color){232, 238, 242, 255};
+    if (inst->config.waterBodyColor.a == 0) inst->config.waterBodyColor = (Color)LIQUID_WATER_BODY;
+    if (inst->config.waterGlowColor.a == 0) inst->config.waterGlowColor = (Color)LIQUID_WATER_CREST;
+    if (inst->config.waterFoamColor.a == 0) inst->config.waterFoamColor = (Color)LIQUID_WATER_FOAM;
     if (inst->config.dropletScale <= 0.01f) inst->config.dropletScale = 1.0f;
     if (inst->config.puddleDuration <= 0.2f) inst->config.puddleDuration = 1.65f;
     if (inst->config.bodyRadius <= 0.05f) inst->config.bodyRadius = 0.36f;

@@ -1,4 +1,4 @@
-// Shared SSF and SWE water optics. Requires noise.glsl. All directions are
+// Shared mesh, SSF and SWE water optics. Requires noise.glsl. All directions are
 // world-space, pointing away from the surface. Column length is in metres.
 #define LIQUID_SPECULAR_AA_VARIANCE 0.15
 #define LIQUID_SPECULAR_AA_THRESHOLD 0.25
@@ -14,34 +14,26 @@ vec3 FresnelSchlick(float ndv, vec3 f0) {
     return f0 + (vec3(1.0) - f0) * (t2 * t2 * t);
 }
 
-/* Quality-tiered procedural wave slope in world space.
- * Skewed 3D->2D coordinates prevent vertical stretching on orbs and splash walls,
- * and proper 1/eps derivative scaling ensures physically meaningful ripple angles. */
+// Differentiate the wave field in metres. Each octave now hashes its
+// cell once instead of sampling three displaced copies of the same field.
 vec3 WaterMultiOctaveWaves(vec3 worldPosition, int qualityTier, float time) {
     vec2 p = worldPosition.xz + worldPosition.y * vec2(0.37, -0.41);
-    if (qualityTier <= 1) {
-        vec2 uv = p * 1.65 + vec2(time * 1.20, -time * 0.85);
-        float h = vnoise(uv);
-        return vec3(h - vnoise(uv + vec2(0.12, 0.0)), 0.0,
-                    h - vnoise(uv + vec2(0.0, 0.12))) * 6.0;
-    }
-
-    const float eps = 0.05;
-    const float invEps = 20.0;
     vec2 uv1 = p * 1.65 + vec2(time * 1.20, -time * 0.85);
-    float h0 = fbm2(uv1);
-    float hx = fbm2(uv1 + vec2(eps * 1.65, 0.0));
-    float hz = fbm2(uv1 + vec2(0.0, eps * 1.65));
-
-    if (qualityTier >= 3) {
-        vec2 uv2 = p * 3.40 + vec2(-time * 0.95, time * 1.35);
-        h0 += 0.45 * fbm2(uv2);
-        hx += 0.45 * fbm2(uv2 + vec2(eps * 3.40, 0.0));
-        hz += 0.45 * fbm2(uv2 + vec2(0.0, eps * 3.40));
+    vec2 dh;
+    if (qualityTier <= 1) {
+        dh = 0.72 * vnoiseGradient(uv1);
+    } else {
+        dh = (1.65 * 0.42) * fbm2Gradient(uv1);
+        if (qualityTier >= 3) {
+            vec2 uv2 = p * 3.40 + vec2(-time * 0.95, time * 1.35);
+            dh += (3.40 * 0.45 * 0.42) * fbm2Gradient(uv2);
+        }
     }
-
-    vec2 dh = vec2(hx - h0, hz - h0) * (invEps * 0.42);
     return vec3(-dh.x, 0.0, -dh.y);
+}
+
+vec3 LiquidFoamColor(vec3 soft, float ndl) {
+    return mix(soft, vec3(1.0), 0.20) * (0.93 + 0.07 * clamp(ndl, -1.0, 1.0));
 }
 
 float NormalFilteredRoughness(vec3 N, float perceptualRoughness) {

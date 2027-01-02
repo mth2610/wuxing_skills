@@ -159,6 +159,20 @@ int main(void)
             CHECK(allUnitNormals, "Manifold shape produces unit normals");
             float center = LiquidSWE_EvalManifoldPoint(&mf, 0.04f, 0.0f, 0.25f).columnMetres;
             CHECK(center > 0.0f, "Each manifold has a positive local water column");
+            if (sh == LIQUID_SWE_SHAPE_SPHERE) {
+                /* Every longitude must meet at each pole, even as the ripple rotates. */
+                for (int pole = -1; pole <= 1; pole += 2) {
+                    LiquidSWESample ref = LiquidSWE_EvalManifoldPoint(&mf, (float)pole, 0.0f, 0.25f);
+                    for (int iv = -8; iv <= 8; ++iv) {
+                        LiquidSWESample pt = LiquidSWE_EvalManifoldPoint(&mf, (float)pole, iv / 8.0f, 0.25f);
+                        Vector3 delta = SWE_V3Sub(pt.position, ref.position);
+                        CHECK(fabsf(delta.x) + fabsf(delta.y) + fabsf(delta.z) < 1e-5f,
+                              "Rotating water sphere stays closed at both poles");
+                        CHECK(fabsf(pt.columnMetres - ref.columnMetres) < 1e-5f,
+                              "Water thickness is continuous at both poles");
+                    }
+                }
+            }
             if (sh == LIQUID_SWE_SHAPE_TAI_CHI_WHIP || sh == LIQUID_SWE_SHAPE_TWIN_WHIP) {
                 float tip = LiquidSWE_EvalManifoldPoint(&mf, 1.0f, 0.0f, 0.25f).columnMetres;
                 CHECK(tip < 0.02f * center, "Whip tip becomes transparent as it narrows");

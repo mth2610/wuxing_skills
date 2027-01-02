@@ -3030,6 +3030,11 @@ int main(int argc, char **argv) {
                     CountPipelinePrewarm(&warmStats, rlvkPrewarmBatchPipeline(effects[i].shader.id, targets.sceneFbo,
                         true, false, effects[i].extraBlend, RLVK_PREWARM_CULL_DISABLED));
             }
+            // Guided SSF first needs this depth-writing batch on impact.
+            Shader liquidMesh = LiquidMesh_GetShader();
+            if (targets.sceneFbo && liquidMesh.id && liquidMesh.id != rlGetShaderIdDefault())
+                CountPipelinePrewarm(&warmStats, rlvkPrewarmBatchPipeline(liquidMesh.id, targets.sceneFbo,
+                    true, true, RL_BLEND_ALPHA, RLVK_PREWARM_CULL_DISABLED));
             // The post-projection pass draws Guided Fire tongues and embers.
             Shader litParticle = ResourceManager_LoadShader("core/particles/shaders/particle_lit.vs",
                                                             "core/particles/shaders/particle_lit.fs");

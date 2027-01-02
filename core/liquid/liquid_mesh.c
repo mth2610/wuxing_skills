@@ -1,4 +1,5 @@
 #include "core/liquid/liquid_mesh.h"
+#include "core/liquid/liquid_surface.h"
 #include "core/resource_manager.h"
 #include "core/scene_targets.h"
 #include "core/gfx_quality.h"
@@ -35,7 +36,8 @@ static int s_lmLocShallowColor = -1;
 static int s_lmLocFoamColor = -1;
 static int s_lmLocSunColor = -1;
 static int s_lmLocSkyAmbient = -1;
-static int s_lmLocNightFactor = -1;
+static int s_lmLocGroundAmbient = -1;
+static int s_lmLocWater = -1;
 static int s_lmLocCamRight = -1;
 static int s_lmLocCamUp = -1;
 static int s_lmLocMatParams = -1;
@@ -143,7 +145,8 @@ static void LiquidMesh_EnsureResources(void)
             s_lmLocFoamColor = GetShaderLocation(s_lmShader, "u_foamColor");
             s_lmLocSunColor = GetShaderLocation(s_lmShader, "u_sunColor");
             s_lmLocSkyAmbient = GetShaderLocation(s_lmShader, "u_skyAmbient");
-            s_lmLocNightFactor = GetShaderLocation(s_lmShader, "u_nightFactor");
+            s_lmLocGroundAmbient = GetShaderLocation(s_lmShader, "u_groundAmbient");
+            s_lmLocWater = GetShaderLocation(s_lmShader, "u_waterOptics");
             s_lmLocCamRight = GetShaderLocation(s_lmShader, "u_camRight");
             s_lmLocCamUp = GetShaderLocation(s_lmShader, "u_camUp");
             s_lmLocMatParams = GetShaderLocation(s_lmShader, "u_matParams");
@@ -252,9 +255,17 @@ Texture2D LiquidMesh_GetWaveTexture(void)
     return s_lmWaveTex;
 }
 
+static void LmEnsureSheetProfiles(void);
+
 void LiquidMesh_Init(void)
 {
     LiquidMesh_EnsureResources();
+    LmEnsureSheetProfiles();
+}
+
+Shader LiquidMesh_GetShader(void)
+{
+    return s_lmShader;
 }
 
 void LiquidMesh_Unload(void)
@@ -303,7 +314,10 @@ bool LiquidMesh_Begin(Camera3D cam, float time, Color deepColor, Color shallowCo
     const Vector3 sunRgb = {sunC.x * sunI, sunC.y * sunI, sunC.z * sunI};
     const Vector4 skyC = ColorNormalize(Environment_GetSkyAmbient());
     const Vector3 skyRgb = {skyC.x, skyC.y, skyC.z};
-    const float nightFactor = Environment_GetNightFactor();
+    const Vector4 groundC = ColorNormalize(Environment_GetGroundAmbient());
+    const Vector3 groundRgb = {groundC.x, groundC.y, groundC.z};
+    const LiquidDesc water = LiquidSurface_ProfileDesc(LIQUID_MOTION_WATER);
+    const Vector2 optics = {water.opacityPerMetre, water.roughnessScale};
 
     const Vector3 deepRgb = {deepColor.r / 255.0f, deepColor.g / 255.0f, deepColor.b / 255.0f};
     const Vector3 shallowRgb = {shallowColor.r / 255.0f, shallowColor.g / 255.0f, shallowColor.b / 255.0f};
@@ -352,8 +366,10 @@ bool LiquidMesh_Begin(Camera3D cam, float time, Color deepColor, Color shallowCo
         SetShaderValue(s_lmShader, s_lmLocSunColor, &sunRgb, SHADER_UNIFORM_VEC3);
     if (s_lmLocSkyAmbient >= 0)
         SetShaderValue(s_lmShader, s_lmLocSkyAmbient, &skyRgb, SHADER_UNIFORM_VEC3);
-    if (s_lmLocNightFactor >= 0)
-        SetShaderValue(s_lmShader, s_lmLocNightFactor, &nightFactor, SHADER_UNIFORM_FLOAT);
+    if (s_lmLocGroundAmbient >= 0)
+        SetShaderValue(s_lmShader, s_lmLocGroundAmbient, &groundRgb, SHADER_UNIFORM_VEC3);
+    if (s_lmLocWater >= 0)
+        SetShaderValue(s_lmShader, s_lmLocWater, &optics, SHADER_UNIFORM_VEC2);
     if (s_lmLocCamRight >= 0)
         SetShaderValue(s_lmShader, s_lmLocCamRight, &camRight, SHADER_UNIFORM_VEC3);
     if (s_lmLocCamUp >= 0)
@@ -399,6 +415,8 @@ void LiquidMesh_End(void)
     s_lmDrawing = false;
 }
 
+/* Emit each grid cell in 10,00,01,11 order. rlgl indexes the same two
+ * triangles across the 10-01 diagonal without duplicating edge vertices. */
 static inline void LmEmitVert(Vector3 p, Vector3 n, float u, float v,
                               unsigned char foamB, unsigned char kindB,
                               unsigned char fadeB, unsigned char covB)
@@ -433,7 +451,9 @@ void LiquidMesh_DrawTube(int steps, int rings, LiquidMeshTubeEvalFn evalFn, void
 
     const unsigned char kindB = LmByte((float)kind / 15.0f);
     const unsigned char fadeB = LmByte(fade);
-    const unsigned char covB = 255;
+    /* Alpha is otherwise constant on tubes. Encode the diameter in metres
+     * with a square-root curve for thin tips. 255 identifies an open sheet. */
+    unsigned char diameter[2];
 
     float angles[LM_MAX_TUBE_RINGS], cosA[LM_MAX_TUBE_RINGS], sinA[LM_MAX_TUBE_RINGS];
     for (int j = 0; j < rings; ++j) {
@@ -445,7 +465,7 @@ void LiquidMesh_DrawTube(int steps, int rings, LiquidMeshTubeEvalFn evalFn, void
     Vector3 B = {0};
     float arcLen = 0.0f;
 
-    rlBegin(RL_TRIANGLES);
+    rlBegin(RL_QUADS);
     for (int i = 0; i <= steps; i++)
     {
         const LiquidMeshTubeSample *cur = &s_lmSamples[i];
@@ -495,6 +515,7 @@ void LiquidMesh_DrawTube(int steps, int rings, LiquidMeshTubeEvalFn evalFn, void
         const int prevSlot = curSlot ^ 1;
         s_lmRingU[curSlot] = arcLen;
         s_lmRingFoam[curSlot] = cur->foam;
+        diameter[curSlot] = (unsigned char)fminf(254.0f, 127.0f * sqrtf(2.0f * wh) + 0.5f);
 
         for (int j = 0; j < rings; j++)
         {
@@ -523,7 +544,7 @@ void LiquidMesh_DrawTube(int steps, int rings, LiquidMeshTubeEvalFn evalFn, void
 
         if (i > 0)
         {
-            if (rlCheckRenderBatchLimit(rings * 6))
+            if (rlCheckRenderBatchLimit(rings * 4))
                 LiquidMesh_RebindSamplers();
 
             const unsigned char f0 = LmByte(s_lmRingFoam[prevSlot]);
@@ -545,13 +566,10 @@ void LiquidMesh_DrawTube(int steps, int rings, LiquidMeshTubeEvalFn evalFn, void
                 const Vector3 n10 = s_lmRingNrm[curSlot][j];
                 const Vector3 n11 = s_lmRingNrm[curSlot][j + 1];
 
-                LmEmitVert(p00, n00, u0, v0, f0, kindB, fadeB, covB);
-                LmEmitVert(p01, n01, u0, v1, f0, kindB, fadeB, covB);
-                LmEmitVert(p10, n10, u1, v0, f1, kindB, fadeB, covB);
-
-                LmEmitVert(p10, n10, u1, v0, f1, kindB, fadeB, covB);
-                LmEmitVert(p01, n01, u0, v1, f0, kindB, fadeB, covB);
-                LmEmitVert(p11, n11, u1, v1, f1, kindB, fadeB, covB);
+                LmEmitVert(p10, n10, u1, v0, f1, kindB, fadeB, diameter[curSlot]);
+                LmEmitVert(p00, n00, u0, v0, f0, kindB, fadeB, diameter[prevSlot]);
+                LmEmitVert(p01, n01, u0, v1, f0, kindB, fadeB, diameter[prevSlot]);
+                LmEmitVert(p11, n11, u1, v1, f1, kindB, fadeB, diameter[curSlot]);
             }
         }
     }
@@ -733,7 +751,7 @@ void LiquidMesh_DrawOrientedCrown(Vector3 center, Vector3 surfaceNormal, Vector3
     const float invLayers = 1.0f / (float)layers;
     const float spinOff = fullRing ? (age * age * 0.12f + phaseOffset) : 0.0f;
 
-    rlBegin(RL_TRIANGLES);
+    rlBegin(RL_QUADS);
     for (int i = 0; i <= cells; i++)
     {
         float frac = (float)i * invCells;
@@ -766,7 +784,7 @@ void LiquidMesh_DrawOrientedCrown(Vector3 center, Vector3 surfaceNormal, Vector3
 
         if (i > 0)
         {
-            if (rlCheckRenderBatchLimit(layers * 6))
+            if (rlCheckRenderBatchLimit(layers * 4))
                 LiquidMesh_RebindSamplers();
 
             float u0 = (((float)(i - 1) * invCells) * span + spinOff) * 1.4f;
@@ -780,11 +798,8 @@ void LiquidMesh_DrawOrientedCrown(Vector3 center, Vector3 surfaceNormal, Vector3
                 unsigned char f0 = LmByte(y0 * y0 * 0.53f);
                 unsigned char f1 = LmByte(y1 * y1 * 0.53f);
 
+                LmEmitVert(currPts[j],     currNrm[j],     u1, v0, f0, kindB, fadeB, covB);
                 LmEmitVert(prevPts[j],     prevNrm[j],     u0, v0, f0, kindB, fadeB, covB);
-                LmEmitVert(prevPts[j + 1], prevNrm[j + 1], u0, v1, f1, kindB, fadeB, covB);
-                LmEmitVert(currPts[j],     currNrm[j],     u1, v0, f0, kindB, fadeB, covB);
-
-                LmEmitVert(currPts[j],     currNrm[j],     u1, v0, f0, kindB, fadeB, covB);
                 LmEmitVert(prevPts[j + 1], prevNrm[j + 1], u0, v1, f1, kindB, fadeB, covB);
                 LmEmitVert(currPts[j + 1], currNrm[j + 1], u1, v1, f1, kindB, fadeB, covB);
             }
@@ -865,7 +880,7 @@ void LiquidMesh_DrawSlashArc(Vector3 center, Vector3 forward, Vector3 planeNorma
     const float invCross = 1.0f / (float)crossSteps;
     const float safeThick = fmaxf(thickness, 0.025f);
 
-    rlBegin(RL_TRIANGLES);
+    rlBegin(RL_QUADS);
     for (int i = 0; i <= arcSteps; i++)
     {
         float u = (float)i * invArc; /* 0 = trailing tail, 1 = leading blade tip */
@@ -918,7 +933,7 @@ void LiquidMesh_DrawSlashArc(Vector3 center, Vector3 forward, Vector3 planeNorma
 
         if (i > 0)
         {
-            if (rlCheckRenderBatchLimit(ringVerts * 6))
+            if (rlCheckRenderBatchLimit(ringVerts * 4))
                 LiquidMesh_RebindSamplers();
 
             float u0 = ((float)(i - 1) * invArc) * span * radius * 0.65f;
@@ -932,11 +947,8 @@ void LiquidMesh_DrawSlashArc(Vector3 center, Vector3 forward, Vector3 planeNorma
                 unsigned char fc0 = LmByte(currFoam[c]);
                 unsigned char fc1 = LmByte(currFoam[c + 1]);
 
+                LmEmitVert(currPts[c],     currNrm[c],     u1, tv0, fc0, kindB, fadeB, covB);
                 LmEmitVert(prevPts[c],     prevNrm[c],     u0, tv0, fp0, kindB, fadeB, covB);
-                LmEmitVert(prevPts[c + 1], prevNrm[c + 1], u0, tv1, fp1, kindB, fadeB, covB);
-                LmEmitVert(currPts[c],     currNrm[c],     u1, tv0, fc0, kindB, fadeB, covB);
-
-                LmEmitVert(currPts[c],     currNrm[c],     u1, tv0, fc0, kindB, fadeB, covB);
                 LmEmitVert(prevPts[c + 1], prevNrm[c + 1], u0, tv1, fp1, kindB, fadeB, covB);
                 LmEmitVert(currPts[c + 1], currNrm[c + 1], u1, tv1, fc1, kindB, fadeB, covB);
             }
@@ -1178,30 +1190,40 @@ void LiquidMesh_DrawLagrangianSheet(const LiquidMeshSheetDesc *desc, float now,
     const float span = slash ? desc->radiusOrLen : fmaxf(0.08f, desc->radiusOrLen * fmaxf(fabsf(desc->arcSpanRad), 0.35f));
     const float baseStock = (jet ? 0.0045f : (wake ? 0.0024f : 0.0041f)) * span * fminf(desc->upSpeed * 0.29f, 1.35f);
     const float ageNormDenom = wake ? 0.23f : (desc->mode == LIQUID_SHEET_OUTER_SPLASH ? 0.29f : (jet ? 0.43f : 0.383f));
+    /* Even the last row of the slowest launch profile has zero support
+     * once ageRatio reaches 1.52 in liquid_mesh.fs. Include slash travel. */
+    float lastBorn = desc->bornTime + (slash ? fmaxf(desc->driftOrDur, 0.0f) : 0.0f)
+                   + 1.30f * (jet ? 0.165f : (wake ? 0.068f : 0.108f));
+    if (now > lastBorn + 1.52f * ageNormDenom) return;
     const float uvScaleU = slash ? 6.0f : (jet ? 2.0f : (wake ? 2.0f : 8.0f));
 
-    const unsigned char uvScaleB = LmByte(uvScaleU * 0.1f);
+    /* Store U in texture periods. The Jacobian grows by uvScaleU, so
+     * divide the stock by the same factor to preserve film thickness. */
+    const float stockScale = 100.0f * baseStock / uvScaleU;
     const unsigned char kindB    = LmByte((float)LIQUID_MESH_KIND_LAGRANGIAN_SHEET / 15.0f);
     const unsigned char fadeB    = LmByte(fade);
 
     Vector3 axisF, axisR, axisN;
     LmBuildSheetBasis(desc->forward, desc->surfaceNormal, desc->rollRad, &axisF, &axisR, &axisN);
 
-    Vector3 prevPts[LM_SHEET_MAX_ROWS + 1];
-    Vector3 prevMeta[LM_SHEET_MAX_ROWS + 1]; /* x=ageRatio, y=stock, z=fingerL */
-    unsigned char prevW[LM_SHEET_MAX_ROWS + 1];
-    Vector3 currPts[LM_SHEET_MAX_ROWS + 1];
-    Vector3 currMeta[LM_SHEET_MAX_ROWS + 1];
-    unsigned char currW[LM_SHEET_MAX_ROWS + 1];
+    Vector3 pts[2][LM_SHEET_MAX_ROWS + 1];
+    Vector3 meta[2][LM_SHEET_MAX_ROWS + 1]; /* ageRatio, scaled stock, 1 */
+    unsigned char fingers[2];
+    unsigned char weights[2][LM_SHEET_MAX_ROWS + 1];
 
     const float invCols = 1.0f / (float)cols;
     const float invRows = 1.0f / (float)rows;
 
-    rlBegin(RL_TRIANGLES);
+    rlBegin(RL_QUADS);
     for (int i = 0; i <= cols; i++)
     {
         float u = (float)i * invCols;
         LmSheetColumn col = LmPrepareColumn(desc, u);
+        int curr = i & 1, prev = curr ^ 1;
+        Vector3 *currPts = pts[curr], *prevPts = pts[prev];
+        Vector3 *currMeta = meta[curr], *prevMeta = meta[prev];
+        unsigned char *currW = weights[curr], *prevW = weights[prev];
+        fingers[curr] = LmByte(col.l);
         bool colHasLive = false;
         for (int j = 0; j <= rows; j++)
         {
@@ -1209,7 +1231,7 @@ void LiquidMesh_DrawLagrangianSheet(const LiquidMeshSheetDesc *desc, float now,
             LiquidMeshSheetSample s = LmSampleColumn(desc, &col, v, now, axisF, axisR, axisN);
             float age = now - s.born;
             float ageRatio = (age > 0.0f) ? (age / ageNormDenom) : 0.0f;
-            float stock = baseStock * s.weight * (0.59f + 0.66f * s.fingerL);
+            float stock = stockScale * s.weight * (0.59f + 0.66f * s.fingerL);
             /* Suppress sunken parcels that have fallen back below origin surface plane */
             float belowFade = 1.0f;
             if (age > s.flight * 0.85f && s.flight > 0.05f)
@@ -1220,19 +1242,23 @@ void LiquidMesh_DrawLagrangianSheet(const LiquidMeshSheetDesc *desc, float now,
                 colHasLive = true;
 
             currPts[j] = s.pos;
-            currMeta[j] = (Vector3){ageRatio, stock, s.fingerL};
+            currMeta[j] = (Vector3){ageRatio, stock, 1.0f};
             currW[j] = LmByte(s.weight * belowFade);
         }
 
         if (i > 0 && colHasLive)
         {
-            if (rlCheckRenderBatchLimit(rows * 6))
+            if (rlCheckRenderBatchLimit(rows * 4))
                 LiquidMesh_RebindSamplers();
 
-            float u0 = (float)(i - 1) * invCols;
-            float u1 = u;
+            float u0 = (float)(i - 1) * invCols * uvScaleU;
+            float u1 = u * uvScaleU;
             for (int j = 0; j < rows; j++)
             {
+                if (!(prevW[j] | prevW[j + 1] | currW[j] | currW[j + 1])) continue;
+                if (prevMeta[j].x >= 1.52f && prevMeta[j + 1].x >= 1.52f &&
+                    currMeta[j].x >= 1.52f && currMeta[j + 1].x >= 1.52f)
+                    continue;
                 if (prevMeta[j].x <= 0.0005f && prevMeta[j + 1].x <= 0.0005f &&
                     currMeta[j].x <= 0.0005f && currMeta[j + 1].x <= 0.0005f)
                     continue;
@@ -1240,19 +1266,13 @@ void LiquidMesh_DrawLagrangianSheet(const LiquidMeshSheetDesc *desc, float now,
                 float v0 = (float)j * invRows;
                 float v1 = (float)(j + 1) * invRows;
 
-                LmEmitVert(prevPts[j],     prevMeta[j],     u0, v0, uvScaleB, kindB, fadeB, prevW[j]);
-                LmEmitVert(prevPts[j + 1], prevMeta[j + 1], u0, v1, uvScaleB, kindB, fadeB, prevW[j + 1]);
-                LmEmitVert(currPts[j],     currMeta[j],     u1, v0, uvScaleB, kindB, fadeB, currW[j]);
-
-                LmEmitVert(currPts[j],     currMeta[j],     u1, v0, uvScaleB, kindB, fadeB, currW[j]);
-                LmEmitVert(prevPts[j + 1], prevMeta[j + 1], u0, v1, uvScaleB, kindB, fadeB, prevW[j + 1]);
-                LmEmitVert(currPts[j + 1], currMeta[j + 1], u1, v1, uvScaleB, kindB, fadeB, currW[j + 1]);
+                LmEmitVert(currPts[j],     currMeta[j],     u1, v0, fingers[curr], kindB, fadeB, currW[j]);
+                LmEmitVert(prevPts[j],     prevMeta[j],     u0, v0, fingers[prev], kindB, fadeB, prevW[j]);
+                LmEmitVert(prevPts[j + 1], prevMeta[j + 1], u0, v1, fingers[prev], kindB, fadeB, prevW[j + 1]);
+                LmEmitVert(currPts[j + 1], currMeta[j + 1], u1, v1, fingers[curr], kindB, fadeB, currW[j + 1]);
             }
         }
 
-        memcpy(prevPts, currPts, (size_t)(rows + 1) * sizeof(Vector3));
-        memcpy(prevMeta, currMeta, (size_t)(rows + 1) * sizeof(Vector3));
-        memcpy(prevW, currW, (size_t)(rows + 1) * sizeof(unsigned char));
     }
     rlEnd();
 }

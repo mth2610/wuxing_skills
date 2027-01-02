@@ -37,12 +37,7 @@ float hash3(vec3 p3) {
 // 2D Value Noise → [0, 1]
 // Tối ưu SIMD: Tính đồng thời cả 4 góc (0,0), (1,0), (0,1), (1,1) trong 1 vector vec4
 // thay vì gọi hàm hash2() 4 lần rời rạc.
-float vnoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    // Quintic interpolation curve giúp triệt tiêu các vệt lưới vuông khi làm biến dạng UV
-    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-
+vec4 vnoiseCorners(vec2 i) {
     vec4 c = vec4(i.x, i.y, i.x + 1.0, i.y + 1.0);
     vec4 hx = fract(c.xzxz * 0.1031);
     vec4 hy = fract(c.yyww * 0.1031);
@@ -53,9 +48,36 @@ float vnoise(vec2 p) {
     hx += d;
     hy += d;
     hz += d;
-    vec4 h = fract((hx + hy) * hz);
+    return fract((hx + hy) * hz);
+}
 
+float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    // Quintic interpolation curve giúp triệt tiêu các vệt lưới vuông khi làm biến dạng UV
+    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+    vec4 h = vnoiseCorners(i);
     return mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y);
+}
+
+// Both derivatives of the same quintic interpolant from one set of hashes.
+vec2 vnoiseGradient(vec2 p) {
+    vec4 h = vnoiseCorners(floor(p));
+    vec2 f = fract(p);
+    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    vec2 t = f * (1.0 - f);
+    return 30.0 * t * t * vec2(mix(h.y - h.x, h.w - h.z, u.y),
+                                 mix(h.z - h.x, h.w - h.y, u.x));
+}
+
+// Chain rule cancels the 2x frequency against the 1/2 amplitude at each
+// octave. Pull gradients back to the original frame with the inverse rotation.
+vec2 fbm2Gradient(vec2 p) {
+    vec2 p1 = WUXING_FBM_ROT * p * 2.0;
+    vec2 p2 = WUXING_FBM_ROT * p1 * 2.0;
+    vec2 g1 = vnoiseGradient(p1) + vnoiseGradient(p2) * WUXING_FBM_ROT;
+    return 0.5 * (vnoiseGradient(p) + g1 * WUXING_FBM_ROT);
 }
 
 // 3-octave FBM (Đã tháo vòng lặp - Unrolled để tối ưu hóa thanh ghi)
