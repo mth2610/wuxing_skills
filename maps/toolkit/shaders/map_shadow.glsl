@@ -386,26 +386,18 @@ float MapDynamicShadowVisibility(vec3 worldPos, float slope)
     return MapDynamicShadowVisibilityCov(worldPos, slope, coverage);
 }
 
-float MapStaticShadowVisibilityLS(vec4 lightSpace, float slope)
+float MapShadowStaticFilter(highp sampler2D mapTexture, vec2 uv,
+                            float compareDepth, float texelSize)
 {
-    if (u_staticShadowEnabled < 0.5 || lightSpace.w <= 0.0001)
-        return 1.0;
-    vec3 projected = lightSpace.xyz * (0.5 / lightSpace.w) + 0.5;
-    if (projected.z <= 0.0 || projected.z >= 1.0 ||
-        projected.x <= 0.0 || projected.x >= 1.0 ||
-        projected.y <= 0.0 || projected.y >= 1.0)
-        return 1.0;
-    float fade = MapShadowCoverageFade(projected.xy);
-    if (fade <= 0.0)
-        return 1.0;
-    float bias = clamp(MapShadowStatWorldTexel() * mix(0.55, 1.45, slope) * MapShadowStatDepthPerMeter(),
-                       0.00022, 0.0028);
-    float compareDepth = projected.z - bias;
-    float staticQuality = min(MAP_SHADOW_QUALITY, float(MAP_STATIC_SHADOW_FILTER_CAP));
-    float visibility = MapShadowFilteredVisibilityTier(
-        staticShadowMap, projected.xy, compareDepth, u_staticShadowTexel, 1.38, 0.0,
-        staticQuality);
-    return mix(1.0, visibility, fade);
+    if (!(texelSize > 0.0 && texelSize <= 1.0))
+        return MapShadowCompare(mapTexture, uv, compareDepth);
+#if MAP_STATIC_SHADOW_FILTER_CAP <= 1
+    return MapShadowCompareBilinear(mapTexture, uv, compareDepth, texelSize);
+#else
+    if (MAP_SHADOW_QUALITY < 1.5)
+        return MapShadowCompareBilinear(mapTexture, uv, compareDepth, texelSize);
+    return MapShadowCompareBSpline3x3(mapTexture, uv, compareDepth, texelSize, 0.0);
+#endif
 }
 
 float MapStaticShadowVisibilityLSDist(vec4 lightSpace, float slope, float camDistSqXZ)
@@ -423,16 +415,15 @@ float MapStaticShadowVisibilityLSDist(vec4 lightSpace, float slope, float camDis
     float bias = clamp(MapShadowStatWorldTexel() * mix(0.55, 1.45, slope) * MapShadowStatDepthPerMeter(),
                        0.00022, 0.0028);
     float compareDepth = projected.z - bias;
-    float visibility;
-    if (camDistSqXZ > 10000.0) {
-        visibility = MapShadowCompare(staticShadowMap, projected.xy, compareDepth);
-    } else {
-        float staticQuality = min(MAP_SHADOW_QUALITY, float(MAP_STATIC_SHADOW_FILTER_CAP));
-        visibility = MapShadowFilteredVisibilityTier(
-            staticShadowMap, projected.xy, compareDepth, u_staticShadowTexel, 1.38, 0.0,
-            staticQuality);
-    }
+    float visibility = (camDistSqXZ > 10000.0)
+        ? MapShadowCompare(staticShadowMap, projected.xy, compareDepth)
+        : MapShadowStaticFilter(staticShadowMap, projected.xy, compareDepth, u_staticShadowTexel);
     return mix(1.0, visibility, fade);
+}
+
+float MapStaticShadowVisibilityLS(vec4 lightSpace, float slope)
+{
+    return MapStaticShadowVisibilityLSDist(lightSpace, slope, 0.0);
 }
 
 float MapStaticShadowVisibility(vec3 worldPos, float slope)
@@ -484,17 +475,13 @@ float MapShadowVisibilityCovLSFar(vec4 lightSpace, vec4 staticLightSpace, vec3 n
 
 #ifdef MAP_SHADOW_NEAR_PRIORITY
     if (dynamicCoverage >= 1.0 || !inStat) return dynamicShadow;
-    // Keep filtered static shadows across the whole village sightline (<=95m) so roof eaves
-    // never degrade into 1-tap staircase sawteeth; fall back to 1-tap only on far hills (>95m).
-    float farVisibility = (camDistSq > 9025.0)
-        ? MapStaticShadowVisibilityLSDist(statLS, slope, camDistSq)
-        : MapStaticShadowVisibilityLS(statLS, slope);
+    // Keep filtered static shadows across the whole village sightline (<=100m) so roof eaves
+    // never degrade into 1-tap staircase sawteeth; fall back to 1-tap only on far hills (>100m).
+    float farVisibility = MapStaticShadowVisibilityLSDist(statLS, slope, camDistSq);
     return clamp(dynamicShadow + (farVisibility - 1.0) * (1.0 - dynamicCoverage), 0.0, 1.0);
 #else
     if (!inStat) return dynamicShadow;
-    float farVisibility = (camDistSq > 3600.0)
-        ? MapStaticShadowVisibilityLSDist(statLS, slope, camDistSq)
-        : MapStaticShadowVisibilityLS(statLS, slope);
+    float farVisibility = MapStaticShadowVisibilityLSDist(statLS, slope, camDistSq);
     return min(dynamicShadow, farVisibility);
 #endif
 }

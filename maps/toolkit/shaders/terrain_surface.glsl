@@ -28,6 +28,39 @@ float TerrainGrain(sampler2D material, vec2 p, vec2 dx, vec2 dy, float patchMix)
     return clamp(mix(cA, cB, patchMix), -0.52, 0.58);
 }
 
+#ifdef TERRAIN_PACKED_EARTH_GRAVEL
+// Packed counterpart of TerrainGrain reading pre-baked local contrast from .r
+// (0.0 at byte 120, scale 0.0045 => 1.1475), cutting 4 fetches + 2 divs to 1-2 textureGrad
+// fetches while piggybacking clods noise from .a for free.
+float TerrainGrainPacked(sampler2D packedTex, vec2 p, vec2 dx, vec2 dy, float patchMix, out float outClods)
+{
+    const mat2 turn = mat2(0.60, 0.80, -0.80, 0.60);
+    float cA = 0.0;
+    float cB = 0.0;
+    outClods = 0.5;
+    if (patchMix < 0.995) {
+        vec2 ra = textureGrad(packedTex, p, dx, dy).ra;
+        cA = (ra.x - (120.0 / 255.0)) * 1.1475;
+        outClods = ra.y;
+    }
+    if (patchMix > 0.005) {
+        vec2 q = turn * p * 1.69 + vec2(0.31, 0.79);
+        vec2 rb = textureGrad(packedTex, q, turn * dx * 1.69, turn * dy * 1.69).ra;
+        cB = (rb.x - (120.0 / 255.0)) * 1.1475;
+        if (patchMix >= 0.995) outClods = rb.y;
+    }
+    return clamp(mix(cA, cB, patchMix), -0.52, 0.58);
+}
+
+vec2 TerrainGravelPacked(sampler2D packedTex, vec2 p)
+{
+    vec2 q = mat2(0.80, -0.60, 0.60, 0.80) * p * 7.8;
+    q += vec2(sin(p.y * 2.3 + p.x * 1.1), cos(p.x * 2.1 - p.y * 1.3)) * 0.28;
+    vec2 g = texture(packedTex, q * (1.0 / 32.0)).gb;
+    return vec2((g.x - (96.0 / 255.0)) * 0.918, g.y * 0.023);
+}
+#endif
+
 // Sediment sizes are independent of the map extent and camera. The coarser
 // field also controls which side of a material boundary collects grit.
 vec2 TerrainSedimentLod(vec2 p, bool needClods)

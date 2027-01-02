@@ -17,7 +17,9 @@
 #include "environment/shaders/cloud_shadow.glsl"
 #include "environment/shaders/aerial_perspective.glsl"
 #include "core/shaders/common/pbr_wuxia.glsl"
+#ifndef MAP_SURFACE_NO_CLUSTERED
 #include "core/shaders/common/clustered_lights.glsl"
+#endif
 #include "core/shaders/common/specular_aa.glsl"
 uniform sampler2D u_cloudNoise;
 uniform mat4 u_worldFromView;
@@ -77,7 +79,40 @@ out vec4 finalColor;
 #include "maps/toolkit/shaders/rock_weathering.glsl"
 #endif
 
-#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION)
+#if defined(MAP_SURFACE_TERRAIN) && defined(TERRAIN_SURFACE_GRAIN_LUT)
+uniform sampler2D u_surfaceGrain;
+uniform float u_hasSurfaceGrain;
+
+// LUT-backed hillside relief for MAP_SURFACE_TERRAIN when u_surfaceGrain.gr is guaranteed bound,
+// eliminating all procedural vnoise() code from the hot terrain SPIR-V (keeps SIMD16 occupancy).
+vec3 MapSurfaceHillsideLod(vec2 p, float pxSize, out float relief)
+{
+    vec2 q = mat2(0.80, -0.60, 0.60, 0.80) * p;
+    float macroRidge = texture(u_surfaceGrain, q * (0.016 / 16.0)).g;
+    float stand = (pxSize < 1.5)
+        ? texture(u_surfaceGrain, q * (0.053 / 16.0)).g
+        : (0.500 * texture(u_surfaceGrain, q * (0.053 / 14.0)).r + 0.1875);
+    float canopyBump = (pxSize < 2.4)
+        ? (texture(u_surfaceGrain, (q * 0.14 + vec2(macroRidge * 2.5)) * (1.0 / 14.0)).r - 0.5)
+        : 0.0;
+    float brushVis = 1.0 - smoothstep(0.45, 1.6, pxSize);
+    float brush = 0.4375;
+    if (brushVis > 0.005) {
+        vec2 bp = q * 0.38 + stand * 2.0;
+        float bRaw = 0.500 * texture(u_surfaceGrain, bp * (1.0 / 14.0)).r + 0.1875;
+        brush = mix(0.4375, bRaw, brushVis);
+    }
+    float clump = smoothstep(0.22, 0.68, stand * 0.52 + brush * 0.22 + macroRidge * 0.26);
+    float macroWeight = 1.0 - smoothstep(6.0, 18.0, pxSize);
+    float standWeight = 1.0 - smoothstep(2.0, 8.0, pxSize);
+    relief = macroRidge * 16.5 * macroWeight + stand * 6.4 * standWeight
+           + canopyBump * 1.10 * standWeight + brush * 0.34;
+    vec3 sunlitSlope = vec3(1.16, 1.10, 0.88);
+    vec3 shadedGroves = vec3(0.46, 0.68, 0.60);
+    return mix(sunlitSlope, shadedGroves, clump)
+         * (0.74 + 0.28 * macroRidge + 0.32 * brush + 0.16 * canopyBump);
+}
+#elif defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION)
 float MapSurfaceFbm2Oct(vec2 p)
 {
     float v = 0.500 * vnoise(p);
@@ -160,8 +195,10 @@ uniform vec3 u_roadGravelLight;
 uniform vec3 u_roadVergeTint;
 #endif
 #ifdef MAP_SURFACE_TERRAIN
+#ifndef TERRAIN_SURFACE_GRAIN_LUT
 uniform sampler2D u_surfaceGrain;
 uniform float u_hasSurfaceGrain;
+#endif
 #ifdef TERRAIN_EARTH_TEXTURE
 uniform sampler2D u_earthGrain;
 #endif
@@ -175,20 +212,41 @@ void main()
     vec3 masks = texture(texture0, uv).rgb;
     float rooted = masks.b;
     masks.b = MapSurfaceStreamMask(p);
-    // Sample compact native-res tiling grain texture (1 MB vs 16.8 MB mask) when bound,
-    // eliminating full-screen L2 cache thrashing while keeping identical grain values.
-    float grain = ((u_hasSurfaceGrain > 0.5)
-        ? texture(u_surfaceGrain, p / vec2(4.8, 3.6)).a
-        : texture(texture0, p / vec2(4.8, 3.6)).a) - 0.765;
-    // Share one pair of world-XZ derivatives across footprint, earthGrain, and regional grain
-    // instead of keeping 3 separate dFdx/dFdy pairs alive across the terrain body.
+    // Sample compact native-res tiling grain+noise LUT (1 MB vs 16.8 MB mask) when bound:
+    //   surfFine (.a = grain, .r = speckle) + surfMacro (.g = cover FBM, .b = sediment bed.x)
+    // replaces 6 procedural vnoise() calls with just 2 hardware-filtered fetches total!
     vec2 pDx = dFdx(p), pDy = dFdy(p);
     float axX = length(pDx), axY = length(pDy);
     float footprint = max(axX, axY);
     float fine = 1.0 - smoothstep(0.06, 0.22, footprint);
-    float cover = MapSurfaceFbm2Oct(p * 0.13) - 0.5;
-    float speckle = (fine > 0.005) ? (vnoise(p * 3.4) - 0.5) : 0.0;
-    vec2 bed = TerrainSedimentLod(p, fine > 0.005 || masks.b > 0.001);
+#ifdef TERRAIN_SURFACE_GRAIN_LUT
+    vec2 surfFine = texture(u_surfaceGrain, p / vec2(4.8, 3.6)).ar;
+    float grain = surfFine.x - 0.765;
+    float speckle = (fine > 0.005) ? (surfFine.y - 0.5) : 0.0;
+    vec2 macroUV = (mat2(0.80, 0.60, -0.60, 0.80) * p) * (1.0 / 120.0);
+    vec2 surfMacro = texture(u_surfaceGrain, macroUV).gb;
+    float cover = surfMacro.x - 0.5;
+    vec2 bed = vec2(surfMacro.y, (fine > 0.005 || masks.b > 0.001) ? surfFine.y : 0.5);
+#else
+    float grain;
+    float cover;
+    float speckle;
+    vec2 bed;
+    if (u_hasSurfaceGrain > 0.5) {
+        vec2 surfFine = texture(u_surfaceGrain, p / vec2(4.8, 3.6)).ar;
+        grain = surfFine.x - 0.765;
+        speckle = (fine > 0.005) ? (surfFine.y - 0.5) : 0.0;
+        vec2 macroUV = (mat2(0.80, 0.60, -0.60, 0.80) * p) * (1.0 / 120.0);
+        vec2 surfMacro = texture(u_surfaceGrain, macroUV).gb;
+        cover = surfMacro.x - 0.5;
+        bed = vec2(surfMacro.y, (fine > 0.005 || masks.b > 0.001) ? surfFine.y : 0.5);
+    } else {
+        grain = texture(texture0, p / vec2(4.8, 3.6)).a - 0.765;
+        cover = MapSurfaceFbm2Oct(p * 0.13) - 0.5;
+        speckle = (fine > 0.005) ? (vnoise(p * 3.4) - 0.5) : 0.0;
+        bed = TerrainSedimentLod(p, fine > 0.005 || masks.b > 0.001);
+    }
+#endif
     float field = 0.0;
     if (u_paddyRect.y > u_paddyRect.x && u_paddyRect.w > u_paddyRect.z) {
         float pWarp = 0.55 * cover + 0.32 * (bed.x - 0.5);
@@ -203,9 +261,17 @@ void main()
         float grains = 1.0 - smoothstep(0.019, 0.069, max(0.25 * footprint, min(axX, axY)));
         // Dense rooted turf away from roads/streams/paddies has near-zero exposed soil;
         // skip the multi-tap TEX_EARTH micro-grain fetch there while keeping 100% fidelity on exposed earth.
-        if (grains > 0.005 && (masks.r > 0.001 || masks.b > 0.001 || field > 0.001 || rooted < 0.90))
+        if (grains > 0.005 && (masks.r > 0.001 || masks.b > 0.001 || field > 0.001 || rooted < 0.90)) {
+#ifdef TERRAIN_PACKED_EARTH_GRAVEL
+            float packedClods = bed.y;
+            dirt = TerrainGrainPacked(u_earthGrain, p * (1.0 / 2.4), pDx * (1.0 / 2.4), pDy * (1.0 / 2.4),
+                                      smoothstep(0.32, 0.68, bed.x), packedClods) * grains;
+            if (u_hasSurfaceGrain > 0.5 && (fine > 0.005 || masks.b > 0.001)) bed.y = packedClods;
+#else
             dirt = TerrainGrain(u_earthGrain, p * (1.0 / 2.4), pDx * (1.0 / 2.4), pDy * (1.0 / 2.4),
                                 smoothstep(0.32, 0.68, bed.x)) * grains;
+#endif
+        }
     }
 #endif
     float stream = 0.0;
@@ -271,7 +337,11 @@ void main()
             bool needRoadRock = (roadW > 0.025 && u_roadDetail.w > 0.001 && chipDetail > 0.01 &&
                                  max(u_roadStyle.x, shoulder * u_roadStyle.y) > 0.005);
             bool needStreamRock = (streamW > 0.025 && chipDetail > 0.01);
+#if defined(TERRAIN_EARTH_TEXTURE) && defined(TERRAIN_PACKED_EARTH_GRAVEL)
+            vec2 rock = (needRoadRock || needStreamRock) ? TerrainGravelPacked(u_earthGrain, p) : vec2(0.0);
+#else
             vec2 rock = (needRoadRock || needStreamRock) ? TerrainGravel(p) : vec2(0.0);
+#endif
             if (roadW > 0.001) {
                 float clayBlend = (u_clayGradient.y > u_clayGradient.x)
                     ? smoothstep(u_clayGradient.x, u_clayGradient.y, p.y) : 0.0;
@@ -307,15 +377,22 @@ void main()
         }
     }
 
-    float colony = textureLod(texture0, uv, 2.0).b;
     float eligible = (1.0 - road) * (1.0 - stream) * (1.0 - parcel);
-    soil = MeadowGround(soil, MeadowCanopyColor(fragColor.a), rooted, colony,
-                        eligible, length(fragPosition));
+    float colony = 0.0;
+    if (eligible > 0.001) {
+        colony = textureLod(texture0, uv, 2.0).b;
+        soil = MeadowGround(soil, MeadowCanopyColor(fragColor.a), rooted, colony,
+                            eligible, length(fragPosition));
+    }
     vec3 terrainGeomN = normalize(terrainNormal);
     if (regional > 0.0) {
         float hillsideHeight = 0.0;
         vec3 hillside = MapSurfaceHillsideLod(p, footprint, hillsideHeight);
+#ifdef TERRAIN_SURFACE_GRAIN_LUT
+        float hillGrain = textureGrad(u_surfaceGrain, p * 0.2, pDx * 0.2, pDy * 0.2).a;
+#else
         float hillGrain = textureGrad(texture0, p * 0.2, pDx * 0.2, pDy * 0.2).a;
+#endif
         float regFine = 1.0 - smoothstep(0.08, 0.35, footprint);
         vec3 farSoil = fragColor.rgb * hillside * (1.0 + (hillGrain - 0.765) * 0.80 + cover * 0.22 * regFine);
         // Match MAP_SURFACE_REGION's MeadowGround handoff so s_terrain -> s_region has zero border seam.
@@ -710,7 +787,11 @@ void main()
                                       u_surfaceLightDir, surfDistSq, coverage) * smoothstep(0.005, 0.075, geomSunDot)
         : 0.0;
 #endif
+#ifdef MAP_SURFACE_NO_DEBUG
+    float cloud = (visibility > 0.001)
+#else
     float cloud = (visibility > 0.001 || u_surfaceDebug == 7)
+#endif
 #if defined(MAP_SURFACE_REGION)
         ? ((surfDistSq > 25600.0)
             ? Environment_CloudVisibilityFast(u_cloudNoise, surfaceWorld)
@@ -731,6 +812,14 @@ void main()
 #else
     bool evalSh9 = (u_iblEnabled > 0.5 && surfDistSq < 3600.0);
 #endif
+#ifdef MAP_SURFACE_NO_CLUSTERED
+    if (evalSh9) {
+        vec3 rawW = mat3(u_worldFromView) * litNormal;
+        worldLitN = rawW * inversesqrt(max(dot(rawW, rawW), 1e-8));
+        vec3 shIrr = WuxiaPBR_EvalSH9(worldLitN, u_iblSH);
+        hemi = mix(hemi, max(hemi * 0.72, shIrr), 0.44);
+    }
+#else
     if (evalSh9 || u_clusteredEnabled > 0.5) {
         vec3 rawW = mat3(u_worldFromView) * litNormal;
         worldLitN = rawW * inversesqrt(max(dot(rawW, rawW), 1e-8));
@@ -739,8 +828,13 @@ void main()
         vec3 shIrr = WuxiaPBR_EvalSH9(worldLitN, u_iblSH);
         hemi = mix(hemi, max(hemi * 0.72, shIrr), 0.44);
     }
+#endif
+#ifdef MAP_SURFACE_NO_DEBUG
+    vec3 direct = u_surfaceSunColor * u_surfaceShadowStrength;
+#else
     vec3 direct = ((u_gfxDebugFlags & 2) != 0) ? vec3(0.0) : (u_surfaceSunColor * u_surfaceShadowStrength);
     if (u_gfxDebugView == 17) color.rgb = vec3(0.5);
+#endif
 #if defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
     // Balanced indirect/direct lighting ratio so village facades, recessed eaves, and shaded
     // porches sculpt crisp 3D volume without crushing shaded earthen walls into dark mud.
@@ -835,9 +929,13 @@ void main()
         color.rgb *= mix(1.0, 0.84, eaveBand * 0.72);
     }
     float roof = smoothstep(2.4, 3.2, surfaceWorld.y) * max(up, 0.0);
-    // Roof weathering variation: subtle dark moss/rain-runoff streaks on thatch & tiles
-    float roofPatina = fbm2(surfaceWorld.xz * 0.55 + vec2(surfaceWorld.y * 0.35));
-    color.rgb *= mix(1.0, 0.84 + 0.28 * roofPatina, roof * 0.68);
+    // Roof weathering variation: only run 3-octave fbm2 on elevated roofs (y > 2.4m),
+    // saving 3 vnoise() calls on every vertical wall and ground courtyard apron pixel.
+    float roofPatina = 0.4375;
+    if (roof > 0.001) {
+        roofPatina = fbm2(surfaceWorld.xz * 0.55 + vec2(surfaceWorld.y * 0.35));
+        color.rgb *= mix(1.0, 0.84 + 0.28 * roofPatina, roof * 0.68);
+    }
     // Keep straw thatch matte (rough 0.86); reserve subtle ceramic sheen for darker fired clay tiles
     float isTileRoof = roof * smoothstep(0.46, 0.24, wallLuma) * smoothstep(0.02, 0.14, color.r - color.g * 0.82);
     float spec9 = 0.0;
@@ -880,6 +978,7 @@ void main()
     }
 #endif
     finalColor = vec4(color.rgb * lightMul, color.a);
+#ifndef MAP_SURFACE_NO_CLUSTERED
     if (u_clusteredEnabled > 0.5) {
         WuxiaMaterial surfMat = WuxiaPBR_DefaultMaterial(color.rgb, worldLitN);
         surfMat.roughness = 0.78;
@@ -894,6 +993,7 @@ void main()
         finalColor.rgb += ClusteredLights_AccumulatePBR(surfaceWorld, length(fragPosition), gl_FragCoord.xy,
                                                         surfMat, worldV, vec3(0.5, 0.04, 0.2));
     }
+#endif
 #ifdef MAP_SURFACE_TREE
     if (barkRoughness < 1.0 && shadow > 0.0)
         finalColor.rgb += direct * shadow * TreeBarkSpecular(litNormal, toCam, u_surfaceLightDir, barkRoughness);
@@ -912,7 +1012,11 @@ void main()
                           (color.rgb * pool * 1.7 + wick * 1.9);
     }
 #endif
+#ifdef MAP_SURFACE_NO_DEBUG
+    if (u_surfaceAerialSkip < 0.5 && surfDistSq > 1156.0) {
+#else
     if (u_surfaceAerialSkip < 0.5 && surfDistSq > 1156.0 && u_gfxDebugView != 17) {
+#endif
         float range = sqrt(surfDistSq);
         // Unified 3-layer atmospheric perspective: cool sage-slate distant mountain layering (#778B83 family)
         vec3 mountainSage = vec3(0.46, 0.55, 0.52) * max(dot(u_surfaceHaze, vec3(0.3, 0.5, 0.2)) * 1.35, 0.45);
@@ -926,6 +1030,7 @@ void main()
         finalColor.rgb = Environment_ApplyAerialPerspective(
             finalColor.rgb, range, surfaceWorld.y, atmoColor, atmoStrength, u_surfaceNight);
     }
+#ifndef MAP_SURFACE_NO_DEBUG
     if (u_surfaceDebug != 0) {
         float slope = 1.0 - clamp(geomSunDot, 0.0, 1.0);
         if (u_surfaceDebug == 1) finalColor.rgb = color.rgb;
@@ -956,4 +1061,5 @@ void main()
         else if (u_gfxDebugView == 7) finalColor.rgb = vec3(visibility);
         else if (u_gfxDebugView == 8) finalColor.rgb = mix(vec3(0.15, 0.35, 0.85), vec3(0.15, 0.85, 0.25), coverage);
     }
+#endif
 }

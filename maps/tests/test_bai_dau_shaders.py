@@ -6,7 +6,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SHADERS = ROOT / "maps/toolkit/shaders"
-VARIANTS = ("", "BATCH", "VILLAGE", "TERRAIN", "TERRAIN_EARTH", "REGION", "APPROACH", "CART_ROAD", "TREE")
+VARIANTS = ("", "BATCH", "BATCH_LEAN", "VILLAGE", "VILLAGE_LEAN", "TERRAIN", "TERRAIN_EARTH", "TERRAIN_PACKED_LEAN", "REGION", "REGION_LEAN", "APPROACH", "CART_ROAD", "TREE")
 
 
 def expand(path):
@@ -24,6 +24,16 @@ def link_pair(vertex, fragment, variants=("",), defines=""):
                           "precision highp sampler2D;\n" if es else "#version 330\n")
                 if variant == "TERRAIN_EARTH":
                     header += "#define MAP_SURFACE_TERRAIN 1\n#define TERRAIN_EARTH_TEXTURE 1\n"
+                elif variant == "TERRAIN_PACKED_LEAN":
+                    header += ("#define MAP_SURFACE_TERRAIN 1\n#define TERRAIN_EARTH_TEXTURE 1\n"
+                               "#define TERRAIN_PACKED_EARTH_GRAVEL 1\n#define TERRAIN_SURFACE_GRAIN_LUT 1\n"
+                               "#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n")
+                elif variant == "REGION_LEAN":
+                    header += "#define MAP_SURFACE_REGION 1\n#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n"
+                elif variant == "VILLAGE_LEAN":
+                    header += "#define MAP_SURFACE_VILLAGE 1\n#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n"
+                elif variant == "BATCH_LEAN":
+                    header += "#define MAP_SURFACE_BATCH 1\n#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n"
                 elif variant == "CART_ROAD":
                     header += "#define MAP_SURFACE_APPROACH 1\n#define MAP_CART_ROAD 1\n"
                 elif variant:

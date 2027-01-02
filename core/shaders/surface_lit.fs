@@ -279,7 +279,8 @@ void main() {
             rough = clamp(mr.g * rough, 0.04, 1.0);
             metal = clamp(mr.b * max(metal, 1.0), 0.0, 1.0);
         }
-        mat.roughness     = WuxiaPBR_GeometricRoughness(N, rough);
+        // Reuse normalVar computed above instead of recomputing dFdx(N)/dFdy(N) inside WuxiaPBR_GeometricRoughness.
+        mat.roughness     = clamp(sqrt(rough * rough + min(normalVar, 0.5) * 0.28), 0.04, 1.0);
         mat.metallic      = metal;
         mat.clearcoat     = clamp(u_pbrClearcoat, 0.0, 1.0);
         mat.sheen         = clamp(u_pbrSheen, 0.0, 1.0);

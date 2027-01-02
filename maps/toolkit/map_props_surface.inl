@@ -454,6 +454,41 @@ Texture2D MapProp_BakeTerrainMaskTexture(const MapTerrainMaskBakeConfig *cfg)
     return texture;
 }
 
+static inline uint32_t MapSurface_WrapMod(int v, int period)
+{
+    int m = v % period;
+    return (uint32_t)(m < 0 ? m + period : m);
+}
+
+static inline float MapSurface_HashPeriodic(int ix, int iy, int period, uint32_t seed)
+{
+    uint32_t x = MapSurface_WrapMod(ix, period);
+    uint32_t y = MapSurface_WrapMod(iy, period);
+    uint32_t h = (x * 374761393u) ^ (y * 668265263u) ^ (seed * 2246822519u);
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    h ^= (h >> 16u);
+    return (float)(h & 0x00ffffffu) * (1.0f / 16777216.0f);
+}
+
+static float MapSurface_VNoisePeriodic(float x, float y, int period, uint32_t seed)
+{
+    const float fx = floorf(x);
+    const float fy = floorf(y);
+    const int ix = (int)fx;
+    const int iy = (int)fy;
+    const float tx = x - fx;
+    const float ty = y - fy;
+    const float ux = tx * tx * tx * (tx * (tx * 6.0f - 15.0f) + 10.0f);
+    const float uy = ty * ty * ty * (ty * (ty * 6.0f - 15.0f) + 10.0f);
+    const float h00 = MapSurface_HashPeriodic(ix,     iy,     period, seed);
+    const float h10 = MapSurface_HashPeriodic(ix + 1, iy,     period, seed);
+    const float h01 = MapSurface_HashPeriodic(ix,     iy + 1, period, seed);
+    const float h11 = MapSurface_HashPeriodic(ix + 1, iy + 1, period, seed);
+    const float a = h00 + (h10 - h00) * ux;
+    const float b = h01 + (h11 - h01) * ux;
+    return a + (b - a) * uy;
+}
+
 Texture2D MapProp_LoadTerrainGrainTexture(const char *grainImagePath)
 {
     if (!grainImagePath || !grainImagePath[0]) return (Texture2D){0};
@@ -472,10 +507,176 @@ Texture2D MapProp_LoadTerrainGrainTexture(const char *grainImagePath)
     double sum = 0.0;
     for (int i = 0; i < W * H; ++i) sum += pixels[i].g;
     const float mean = (float)(sum / (double)(W * H));
-    for (int i = 0; i < W * H; ++i) {
-        const unsigned char g = (unsigned char)Clamp(195.0f + 1.75f * ((float)pixels[i].g - mean), 98.0f, 255.0f);
-        pixels[i] = (Color){g, g, g, g};
+    const float invW = 1.0f / (float)W;
+    const float invH = 1.0f / (float)H;
+    // Pack seamless periodic noise LUTs into the unused .rgb channels while keeping
+    // .a bit-identical to the legacy grain ramp:
+    //   .r = periodic vnoise (period 14) aligned to p/vec2(4.8,3.6) => ~3.33/m speckle (shared with .a!)
+    //   .g = periodic 2-oct FBM (oct0 period 16 + 45-deg oct1 period 22) aligned to 120m => ~0.133/m cover
+    //   .b = periodic domain-warped TerrainSediment bed.x (broad 58, bed 174) aligned to 120m => ~0.483/m
+    //   .a = grass_ground_diffuse grain ramp
+    for (int r = 0; r < H; ++r) {
+        const float v = ((float)r + 0.5f) * invH;
+        for (int c = 0; c < W; ++c) {
+            const int i = r * W + c;
+            const float u = ((float)c + 0.5f) * invW;
+            const float vn = MapSurface_VNoisePeriodic(u * 14.0f, v * 14.0f, 14, 0x1337u);
+
+            const float fbm = 0.500f * MapSurface_VNoisePeriodic(u * 16.0f, v * 16.0f, 16, 0x4242u)
+                            + 0.250f * MapSurface_VNoisePeriodic((u + v) * 22.0f, (v - u) * 22.0f, 22, 0x9E37u)
+                            + 0.0625f;
+
+            const float broad = MapSurface_VNoisePeriodic(u * 58.0f, v * 58.0f, 58, 0x7F4Au);
+            const float bed = MapSurface_VNoisePeriodic(u * 174.0f + broad * 1.65f,
+                                                        v * 174.0f - broad * 1.65f, 174, 0x517Cu);
+            const float sedX = broad * 0.52f + bed * 0.48f;
+
+            const unsigned char rCh = (unsigned char)Clamp(vn * 255.0f + 0.5f, 0.0f, 255.0f);
+            const unsigned char gCh = (unsigned char)Clamp(fbm * 255.0f + 0.5f, 0.0f, 255.0f);
+            const unsigned char bCh = (unsigned char)Clamp(sedX * 255.0f + 0.5f, 0.0f, 255.0f);
+            const unsigned char aCh = (unsigned char)Clamp(195.0f + 1.75f * ((float)pixels[i].g - mean), 98.0f, 255.0f);
+            pixels[i] = (Color){rCh, gCh, bCh, aCh};
+        }
     }
+    Texture2D texture = LoadTextureFromImage(src);
+    UnloadImage(src);
+    if (texture.id) {
+        GenTextureMipmaps(&texture);
+        SetTextureFilter(texture, TEXTURE_FILTER_TRILINEAR);
+        SetTextureWrap(texture, TEXTURE_WRAP_REPEAT);
+    }
+    return texture;
+}
+
+Texture2D MapProp_LoadTerrainEarthGravelTexture(const char *earthImagePath)
+{
+    if (!earthImagePath || !earthImagePath[0]) return (Texture2D){0};
+    Image src = LoadImage(earthImagePath);
+    if (!src.data || src.width < 8 || src.height < 8) {
+        if (src.data) UnloadImage(src);
+        return (Texture2D){0};
+    }
+    ImageFormat(&src, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+    const int W = src.width, H = src.height;
+    Color *pixels = (Color *)src.data;
+    if (!pixels) {
+        UnloadImage(src);
+        return (Texture2D){0};
+    }
+    // Precompute mip-4 (16x16 block) luminance grid so TerrainGrain contrast
+    // c = clamp(luma / max(baseLuma, 0.09) - 1.0, -0.52, 0.58) is baked directly into .r,
+    // cutting TerrainGrainPacked from 4 fetches + 2 divs to 1-2 textureGrad fetches.
+    const int lw = (W >= 16) ? (W / 16) : 1;
+    const int lh = (H >= 16) ? (H / 16) : 1;
+    float *lowLuma = (float *)MemAlloc((unsigned int)(lw * lh) * sizeof(float));
+    if (!lowLuma) {
+        UnloadImage(src);
+        return (Texture2D){0};
+    }
+    for (int by = 0; by < lh; ++by) {
+        const int y0 = (by * H) / lh;
+        const int y1 = ((by + 1) * H) / lh;
+        for (int bx = 0; bx < lw; ++bx) {
+            const int x0 = (bx * W) / lw;
+            const int x1 = ((bx + 1) * W) / lw;
+            double acc = 0.0;
+            int cnt = 0;
+            for (int y = y0; y < y1; ++y) {
+                for (int x = x0; x < x1; ++x) {
+                    const Color c0 = pixels[y * W + x];
+                    acc += (0.2126 * (double)c0.r + 0.7152 * (double)c0.g + 0.0722 * (double)c0.b) * (1.0 / 255.0);
+                    cnt++;
+                }
+            }
+            lowLuma[by * lw + bx] = (cnt > 0) ? (float)(acc / (double)cnt) : 0.5f;
+        }
+    }
+
+    enum { GRAVEL_PERIOD = 32 };
+    const float invW = 1.0f / (float)W;
+    const float invH = 1.0f / (float)H;
+    // Pack into 512x512 RGBA8:
+    //   .r = pre-baked earth local contrast (0.0 at exact byte 120, scale 0.0045)
+    //   .g = periodic 32-cell TerrainGravel mineral contrast (0.0 at exact byte 96, scale 0.0036)
+    //   .b = periodic 32-cell TerrainGravel dome height ([0, 0.023m])
+    //   .a = periodic 16-cell clods vnoise aligned to p/2.4 => ~6.67/m (shared with .r!)
+    for (int r = 0; r < H; ++r) {
+        const float v = ((float)r + 0.5f) * invH;
+        const float ly = v * (float)lh - 0.5f;
+        const int ly0 = (int)floorf(ly);
+        const float fy = ly - (float)ly0;
+        const int wy0 = (int)MapSurface_WrapMod(ly0, lh);
+        const int wy1 = (int)MapSurface_WrapMod(ly0 + 1, lh);
+
+        const float qy = v * (float)GRAVEL_PERIOD;
+        const float by = floorf(qy);
+        const int startY = (int)by - ((qy - by) < 0.5f ? 1 : 0);
+        for (int c = 0; c < W; ++c) {
+            const int i = r * W + c;
+            const float u = ((float)c + 0.5f) * invW;
+            const Color srcC = pixels[i];
+            const float luma = (0.2126f * (float)srcC.r + 0.7152f * (float)srcC.g + 0.0722f * (float)srcC.b) * (1.0f / 255.0f);
+
+            const float lx = u * (float)lw - 0.5f;
+            const int lx0 = (int)floorf(lx);
+            const float fx = lx - (float)lx0;
+            const int wx0 = (int)MapSurface_WrapMod(lx0, lw);
+            const int wx1 = (int)MapSurface_WrapMod(lx0 + 1, lw);
+            const float b00 = lowLuma[wy0 * lw + wx0];
+            const float b10 = lowLuma[wy0 * lw + wx1];
+            const float b01 = lowLuma[wy1 * lw + wx0];
+            const float b11 = lowLuma[wy1 * lw + wx1];
+            const float baseLuma = (b00 + (b10 - b00) * fx) * (1.0f - fy) + (b01 + (b11 - b01) * fx) * fy;
+            const float contrast = Clamp(luma / fmaxf(baseLuma, 0.09f) - 1.0f, -0.52f, 0.58f);
+
+            const float qx = u * (float)GRAVEL_PERIOD;
+            const float bx = floorf(qx);
+            const int startX = (int)bx - ((qx - bx) < 0.5f ? 1 : 0);
+
+            float rockX = 0.0f;
+            float rockY = 0.0f;
+            for (int ox = 0; ox <= 1; ++ox) {
+                for (int oy = 0; oy <= 1; ++oy) {
+                    const int idx = startX + ox;
+                    const int idy = startY + oy;
+                    const float size = MapSurface_HashPeriodic(idx, idy, GRAVEL_PERIOD, 0x101u);
+                    const float peak = 0.005f + 0.018f * size;
+                    if (peak <= rockY) continue;
+                    const float cx = (float)idx + 0.16f + 0.68f * MapSurface_HashPeriodic(idx, idy, GRAVEL_PERIOD, 0x203u);
+                    const float cy = (float)idy + 0.16f + 0.68f * MapSurface_HashPeriodic(idx, idy, GRAVEL_PERIOD, 0x307u);
+                    const float radius = 0.10f + 0.42f * size * size;
+                    const float dx = qx - cx;
+                    const float dy = qy - cy;
+                    if (dx * dx + dy * dy > radius * radius + 1e-5f) continue;
+                    const float rawAx = MapSurface_HashPeriodic(idx, idy, GRAVEL_PERIOD, 0x409u) - 0.5f + 0.001f;
+                    const float rawAy = MapSurface_HashPeriodic(idx, idy, GRAVEL_PERIOD, 0x50Bu) - 0.5f;
+                    const float axisSq = rawAx * rawAx + rawAy * rawAy;
+                    const float invAx = axisSq > 1e-12f ? (1.0f / sqrtf(axisSq)) : 1.0f;
+                    const float ax = axisSq > 1e-12f ? (rawAx * invAx) : 1.0f;
+                    const float ay = axisSq > 1e-12f ? (rawAy * invAx) : 0.0f;
+                    float lxR = dx * ax + dy * ay;
+                    float lyR = -dx * ay + dy * ax;
+                    lyR *= 1.0f + 0.85f * MapSurface_HashPeriodic(idx, idy, GRAVEL_PERIOD, 0x60Du);
+                    lxR /= radius;
+                    lyR /= radius;
+                    const float r2 = lxR * lxR + lyR * lyR;
+                    const float dome = (1.0f - r2 > 0.0f) ? ((1.0f - r2) * peak) : 0.0f;
+                    if (dome > rockY) {
+                        const float mineral = -0.34f + 0.90f * MapSurface_HashPeriodic(idx, idy, GRAVEL_PERIOD, 0x70Fu);
+                        rockX = mineral * (1.0f - MapSurface_Smooth(0.52f, 1.0f, r2));
+                        rockY = dome;
+                    }
+                }
+            }
+            const float clods = MapSurface_VNoisePeriodic(u * 16.0f, v * 16.0f, 16, 0x8811u);
+            const unsigned char rCh = (unsigned char)Clamp(120.0f + contrast / 0.0045f + 0.5f, 0.0f, 255.0f);
+            const unsigned char gCh = (unsigned char)Clamp(96.0f + rockX / 0.0036f + 0.5f, 0.0f, 255.0f);
+            const unsigned char bCh = (unsigned char)Clamp((rockY / 0.023f) * 255.0f + 0.5f, 0.0f, 255.0f);
+            const unsigned char aCh = (unsigned char)Clamp(clods * 255.0f + 0.5f, 0.0f, 255.0f);
+            pixels[i] = (Color){rCh, gCh, bCh, aCh};
+        }
+    }
+    MemFree(lowLuma);
     Texture2D texture = LoadTextureFromImage(src);
     UnloadImage(src);
     if (texture.id) {

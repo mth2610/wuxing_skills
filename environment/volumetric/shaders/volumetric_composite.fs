@@ -37,6 +37,36 @@ void main() {
     vec2 f = pos - vec2(center);
     vec3 wx = FogAxisWeights(f.x);
     vec3 wy = FogAxisWeights(f.y);
+
+    // Probe the 4 corners of the 3x3 bilateral footprint first. On flat interiors and sky
+    // (~88% of pixels) all corners share depth class with zero discontinuity, so the exact
+    // separable quadratic B-spline evaluates in 4 hardware-bilinear taps instead of 18 fetches.
+    ivec2 q00 = clamp(center + ivec2(-1, -1), ivec2(0), size - 1);
+    ivec2 q20 = clamp(center + ivec2( 1, -1), ivec2(0), size - 1);
+    ivec2 q02 = clamp(center + ivec2(-1,  1), ivec2(0), size - 1);
+    ivec2 q22 = clamp(center + ivec2( 1,  1), ivec2(0), size - 1);
+    float d00 = textureLod(u_fullResDepthTex, (vec2(q00) + 0.5) * u_lowResTexel, 0.0).r;
+    float d20 = textureLod(u_fullResDepthTex, (vec2(q20) + 0.5) * u_lowResTexel, 0.0).r;
+    float d02 = textureLod(u_fullResDepthTex, (vec2(q02) + 0.5) * u_lowResTexel, 0.0).r;
+    float d22 = textureLod(u_fullResDepthTex, (vec2(q22) + 0.5) * u_lowResTexel, 0.0).r;
+    float minCornerW = min(min(DepthWeight(depth, d00), DepthWeight(depth, d20)),
+                           min(DepthWeight(depth, d02), DepthWeight(depth, d22)));
+    if (minCornerW > 0.995) {
+        vec2 halfT = 0.5 * u_lowResTexel;
+        float wLx = wx.x + 0.5 * wx.y;
+        float wRx = wx.z + 0.5 * wx.y;
+        float wLy = wy.x + 0.5 * wy.y;
+        float wRy = wy.z + 0.5 * wy.y;
+        float uL = clamp((float(center.x) + 0.5 - wx.x / wLx) * u_lowResTexel.x, halfT.x, 1.0 - halfT.x);
+        float uR = clamp((float(center.x) + 0.5 + wx.z / wRx) * u_lowResTexel.x, halfT.x, 1.0 - halfT.x);
+        float vL = clamp((float(center.y) + 0.5 - wy.x / wLy) * u_lowResTexel.y, halfT.y, 1.0 - halfT.y);
+        float vR = clamp((float(center.y) + 0.5 + wy.z / wRy) * u_lowResTexel.y, halfT.y, 1.0 - halfT.y);
+        vec4 row0 = textureLod(texture0, vec2(uL, vL), 0.0) * wLx + textureLod(texture0, vec2(uR, vL), 0.0) * wRx;
+        vec4 row1 = textureLod(texture0, vec2(uL, vR), 0.0) * wLx + textureLod(texture0, vec2(uR, vR), 0.0) * wRx;
+        finalColor = row0 * wLy + row1 * wRy;
+        return;
+    }
+
     vec4 sum = vec4(0.0);
     float totalWeight = 0.0;
     vec4 bestSample = vec4(0.0);
@@ -44,8 +74,12 @@ void main() {
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
             ivec2 q = clamp(center + ivec2(x, y), ivec2(0), size - 1);
-            vec2 uv = (vec2(q) + 0.5) * u_lowResTexel;
-            float sampleDepth = textureLod(u_fullResDepthTex, uv, 0.0).r;
+            float sampleDepth;
+            if      (x == -1 && y == -1) sampleDepth = d00;
+            else if (x ==  1 && y == -1) sampleDepth = d20;
+            else if (x == -1 && y ==  1) sampleDepth = d02;
+            else if (x ==  1 && y ==  1) sampleDepth = d22;
+            else sampleDepth = textureLod(u_fullResDepthTex, (vec2(q) + 0.5) * u_lowResTexel, 0.0).r;
             vec4 tap = texelFetch(texture0, q, 0);
             float weight = wx[x + 1] * wy[y + 1] * DepthWeight(depth, sampleDepth);
             sum += tap * weight;

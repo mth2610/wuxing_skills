@@ -6,25 +6,98 @@
 #include "raymath.h"
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 #if defined(__GNUC__) || defined(__clang__)
 extern bool rlvkSetFramebufferDiscardOnBegin(unsigned int fbId, bool discard) __attribute__((weak));
 extern void rlvkSetGlobalMipLodBias(float bias) __attribute__((weak));
 #endif
 
+typedef struct {
+    Shader shader;
+    int historyTex, texelSize, historyTexelSize, firstFrame, historySamples;
+    int currDepthTex, prevDepthTex, depthValid, depthTexelSize, fastTaps, depthFar;
+    int velocityTex, flagsTex, hasVelocity, hasCameraReproj;
+    int invCurrVP, prevVP, camPos, camForward, jitterUV, prevJitterUV, gfxDebugView;
+} TaaProgram;
+
+enum {
+    TAA_VAR_FULL = 0,
+    TAA_VAR_MOVING,
+    TAA_VAR_STATIC_VEL,
+    TAA_VAR_STATIC_NOVEL,
+    TAA_VAR_COUNT
+};
+
 static RenderTexture2D s_history[2];
-static Shader s_taaShader;
-static int s_locHistoryTex = -1, s_locTexelSize = -1, s_locHistoryTexelSize = -1, s_locFirstFrame = -1;
-static int s_locHistorySamples = -1;
-static int s_locCurrDepthTex = -1, s_locPrevDepthTex = -1, s_locDepthValid = -1, s_locDepthTexelSize = -1, s_locFastTaps = -1;
-static int s_locDepthFar = -1;
-static int s_locVelocityTex = -1, s_locFlagsTex = -1, s_locHasVelocity = -1;
-static int s_locHasCameraReproj = -1, s_locInvCurrVP = -1, s_locPrevVP = -1;
-static int s_locCamPos = -1, s_locCamForward = -1, s_locJitterUV = -1;
-static int s_locGfxDebugView = -1;
-static int s_locPrevJitterUV = -1;
+static TaaProgram s_taaVars[TAA_VAR_COUNT];
 static Vector2 s_prevJitterUV;
 static int s_historyDebugView;
+
+static void TAA_ClearProgram(TaaProgram *p)
+{
+    memset(p, 0, sizeof(*p));
+    p->historyTex = p->texelSize = p->historyTexelSize = p->firstFrame = p->historySamples = -1;
+    p->currDepthTex = p->prevDepthTex = p->depthValid = p->depthTexelSize = p->fastTaps = p->depthFar = -1;
+    p->velocityTex = p->flagsTex = p->hasVelocity = p->hasCameraReproj = -1;
+    p->invCurrVP = p->prevVP = p->camPos = p->camForward = p->jitterUV = p->prevJitterUV = p->gfxDebugView = -1;
+}
+
+static bool TAA_InitProgram(TaaProgram *p, const char *src, const char *defines)
+{
+    TAA_ClearProgram(p);
+    Shader sh = {0};
+    if (!defines || !defines[0]) {
+        sh = LoadShaderFromMemory(NULL, src);
+    } else {
+        const char *nl = strchr(src, '\n');
+        if (!nl) return false;
+        size_t pre = (size_t)(nl - src);
+        size_t dlen = strlen(defines);
+        size_t rest = strlen(nl + 1);
+        char *buf = (char *)malloc(pre + 1 + dlen + rest + 2);
+        if (!buf) return false;
+        memcpy(buf, src, pre);
+        buf[pre] = '\n';
+        memcpy(buf + pre + 1, defines, dlen);
+        memcpy(buf + pre + 1 + dlen, nl + 1, rest + 1);
+        sh = LoadShaderFromMemory(NULL, buf);
+        free(buf);
+    }
+    if (!sh.id || sh.id == rlGetShaderIdDefault() || !sh.locs) {
+        if (sh.id && sh.id != rlGetShaderIdDefault()) UnloadShader(sh);
+        return false;
+    }
+    p->shader = sh;
+    p->historyTex = GetShaderLocation(sh, "u_historyTex");
+    p->texelSize = GetShaderLocation(sh, "u_texelSize");
+    p->historyTexelSize = GetShaderLocation(sh, "u_historyTexelSize");
+    p->firstFrame = GetShaderLocation(sh, "u_firstFrame");
+    p->historySamples = GetShaderLocation(sh, "u_historySamples");
+    p->currDepthTex = GetShaderLocation(sh, "u_currDepthTex");
+    p->prevDepthTex = GetShaderLocation(sh, "u_prevDepthTex");
+    p->depthValid = GetShaderLocation(sh, "u_depthValid");
+    p->depthTexelSize = GetShaderLocation(sh, "u_depthTexelSize");
+    p->fastTaps = GetShaderLocation(sh, "u_fastTaps");
+    p->depthFar = GetShaderLocation(sh, "u_depthFar");
+    p->velocityTex = GetShaderLocation(sh, "u_velocityTex");
+    p->flagsTex = GetShaderLocation(sh, "u_flagsTex");
+    p->hasVelocity = GetShaderLocation(sh, "u_hasVelocity");
+    p->hasCameraReproj = GetShaderLocation(sh, "u_hasCameraReproj");
+    p->invCurrVP = GetShaderLocation(sh, "u_invCurrViewProj");
+    p->prevVP = GetShaderLocation(sh, "u_prevViewProj");
+    p->camPos = GetShaderLocation(sh, "u_camPos");
+    p->camForward = GetShaderLocation(sh, "u_camForward");
+    p->jitterUV = GetShaderLocation(sh, "u_jitterUV");
+    p->prevJitterUV = GetShaderLocation(sh, "u_prevJitterUV");
+    p->gfxDebugView = GetShaderLocation(sh, "u_gfxDebugView");
+    if (p->historyTex < 0 || p->texelSize < 0 || p->firstFrame < 0 || p->historySamples < 0) {
+        UnloadShader(sh);
+        TAA_ClearProgram(p);
+        return false;
+    }
+    return true;
+}
 
 static int s_width, s_height, s_outWidth, s_outHeight, s_format;
 static int s_writeIdx, s_frameIdx, s_historySamples;
@@ -231,36 +304,19 @@ void TAA_Init(int width, int height)
     s_format = SceneFormat();
     s_allocationFailed = false;
     s_idleFrames = 0;
-    s_taaShader = LoadShader(0, "post_process/shaders/taa.fs");
-    if (s_taaShader.id == rlGetShaderIdDefault()) s_taaShader = (Shader){0};
-    if (s_taaShader.id && s_taaShader.locs) {
-        s_locHistoryTex = GetShaderLocation(s_taaShader, "u_historyTex");
-        s_locTexelSize = GetShaderLocation(s_taaShader, "u_texelSize");
-        s_locHistoryTexelSize = GetShaderLocation(s_taaShader, "u_historyTexelSize");
-        s_locFirstFrame = GetShaderLocation(s_taaShader, "u_firstFrame");
-        s_locHistorySamples = GetShaderLocation(s_taaShader, "u_historySamples");
-        s_locCurrDepthTex = GetShaderLocation(s_taaShader, "u_currDepthTex");
-        s_locPrevDepthTex = GetShaderLocation(s_taaShader, "u_prevDepthTex");
-        s_locDepthValid = GetShaderLocation(s_taaShader, "u_depthValid");
-        s_locDepthTexelSize = GetShaderLocation(s_taaShader, "u_depthTexelSize");
-        s_locFastTaps = GetShaderLocation(s_taaShader, "u_fastTaps");
-        s_locDepthFar = GetShaderLocation(s_taaShader, "u_depthFar");
-        s_locVelocityTex = GetShaderLocation(s_taaShader, "u_velocityTex");
-        s_locFlagsTex = GetShaderLocation(s_taaShader, "u_flagsTex");
-        s_locHasVelocity = GetShaderLocation(s_taaShader, "u_hasVelocity");
-        s_locHasCameraReproj = GetShaderLocation(s_taaShader, "u_hasCameraReproj");
-        s_locInvCurrVP = GetShaderLocation(s_taaShader, "u_invCurrViewProj");
-        s_locPrevVP = GetShaderLocation(s_taaShader, "u_prevViewProj");
-        s_locCamPos = GetShaderLocation(s_taaShader, "u_camPos");
-        s_locCamForward = GetShaderLocation(s_taaShader, "u_camForward");
-        s_locJitterUV = GetShaderLocation(s_taaShader, "u_jitterUV");
-        s_locPrevJitterUV = GetShaderLocation(s_taaShader, "u_prevJitterUV");
-        s_locGfxDebugView = GetShaderLocation(s_taaShader, "u_gfxDebugView");
+    for (int i = 0; i < TAA_VAR_COUNT; ++i) TAA_ClearProgram(&s_taaVars[i]);
+    char *src = LoadFileText("post_process/shaders/taa.fs");
+    if (src) {
+        TAA_InitProgram(&s_taaVars[TAA_VAR_FULL], src, NULL);
+        TAA_InitProgram(&s_taaVars[TAA_VAR_MOVING], src,
+                        "#define TAA_NO_DEBUG 1\n#define TAA_NATIVE_RES 1\n");
+        TAA_InitProgram(&s_taaVars[TAA_VAR_STATIC_VEL], src,
+                        "#define TAA_NO_DEBUG 1\n#define TAA_STATIC_CAM 1\n#define TAA_NATIVE_RES 1\n");
+        TAA_InitProgram(&s_taaVars[TAA_VAR_STATIC_NOVEL], src,
+                        "#define TAA_NO_DEBUG 1\n#define TAA_STATIC_CAM 1\n#define TAA_NO_VELOCITY 1\n#define TAA_NATIVE_RES 1\n");
+        UnloadFileText(src);
     }
-    if (!s_taaShader.id || !s_taaShader.locs || s_locHistoryTex < 0 ||
-        s_locTexelSize < 0 || s_locFirstFrame < 0 || s_locHistorySamples < 0) {
-        if (s_taaShader.id) UnloadShader(s_taaShader);
-        s_taaShader = (Shader){0};
+    if (!s_taaVars[TAA_VAR_FULL].shader.id) {
         TraceLog(LOG_WARNING, "TAA: resolve shader unavailable or incompatible");
     }
     TAA_InvalidateHistory();
@@ -294,13 +350,10 @@ void TAA_SetOutputSize(int displayWidth, int displayHeight)
 void TAA_Shutdown(void)
 {
     DestroyTargets();
-    if (s_taaShader.id) UnloadShader(s_taaShader);
-    s_taaShader = (Shader){0};
-    s_locHistoryTex = s_locTexelSize = s_locHistoryTexelSize = s_locFirstFrame = s_locHistorySamples = -1;
-    s_locCurrDepthTex = s_locPrevDepthTex = s_locDepthValid = s_locDepthTexelSize = s_locFastTaps = s_locDepthFar = -1;
-    s_locVelocityTex = s_locFlagsTex = s_locHasVelocity = s_locHasCameraReproj = -1;
-    s_locInvCurrVP = s_locPrevVP = s_locCamPos = s_locCamForward = s_locJitterUV = -1;
-    s_locPrevJitterUV = s_locGfxDebugView = -1;
+    for (int i = 0; i < TAA_VAR_COUNT; ++i) {
+        if (s_taaVars[i].shader.id) UnloadShader(s_taaVars[i].shader);
+        TAA_ClearProgram(&s_taaVars[i]);
+    }
     s_width = s_height = s_outWidth = s_outHeight = s_format = 0;
     s_initialized = s_allocationFailed = false;
     s_idleFrames = 0;
@@ -345,7 +398,7 @@ void TAA_NextFrame(Camera3D camera, int width, int height)
     s_jitterX = s_jitterY = 0.0f;
     if (!s_initialized) return;
     if (width >= 8 && height >= 8) TAA_Resize(width, height);
-    if (!s_enabled || !s_taaShader.id || width < 8 || height < 8 || !ValidCamera(camera)) {
+    if (!s_enabled || !s_taaVars[TAA_VAR_FULL].shader.id || width < 8 || height < 8 || !ValidCamera(camera)) {
         TAA_SyncMipBias(false);
         TAA_InvalidateHistory();
         TAA_IdleFrame();
@@ -373,7 +426,7 @@ void TAA_NextFrame(Camera3D camera, int width, int height)
     s_hasPrevCamera = true;
     s_currVP = nextVP;
     SceneTargets_PublishCameraMatrices(s_currVP, s_prevVP, s_hasPrevVP);
-    if (s_locCurrDepthTex >= 0 && s_locPrevDepthTex >= 0) SceneTargets_RequestDepth();
+    if (s_taaVars[TAA_VAR_FULL].currDepthTex >= 0 && s_taaVars[TAA_VAR_FULL].prevDepthTex >= 0) SceneTargets_RequestDepth();
 
     TAA_SyncMipBias(true);
     s_idleFrames = 0;
@@ -429,7 +482,8 @@ Texture2D TAA_Resolve(Texture2D currHdr)
     float samples = (float)s_historySamples;
     Texture2D currDepth = SceneTargets_GetCurrentDepthTexture();
     Texture2D prevDepth = SceneTargets_GetPreviousDepthTexture();
-    bool hasDepthPair = s_historyValid && s_locCurrDepthTex >= 0 && s_locPrevDepthTex >= 0 &&
+    const TaaProgram *fullP = &s_taaVars[TAA_VAR_FULL];
+    bool hasDepthPair = s_historyValid && fullP->currDepthTex >= 0 && fullP->prevDepthTex >= 0 &&
                         currDepth.id != 0 && prevDepth.id != 0 && currDepth.id != prevDepth.id &&
                         currDepth.width > 0 && currDepth.height > 0 &&
                         currDepth.width == prevDepth.width && currDepth.height == prevDepth.height &&
@@ -439,63 +493,75 @@ Texture2D TAA_Resolve(Texture2D currHdr)
 
     Texture2D velTex = SceneTargets_GetGBufferVelocity();
     Texture2D flagsTex = SceneTargets_GetGBufferFlags();
-    float hasVel = (s_locVelocityTex >= 0 && s_locFlagsTex >= 0 &&
+    float hasVel = (fullP->velocityTex >= 0 && fullP->flagsTex >= 0 &&
                     velTex.id && flagsTex.id && velTex.id != dst.texture.id && flagsTex.id != dst.texture.id &&
                     velTex.width == s_width && velTex.height == s_height &&
                     flagsTex.width == s_width && flagsTex.height == s_height) ? 1.0f : 0.0f;
     // Missing depth binds a color fallback, never reconstruct positions from it.
     float hasCamReproj = (hasDepthPair && s_hasPrevVP && s_cameraMoved &&
-                          s_locInvCurrVP >= 0 && s_locPrevVP >= 0) ? 1.0f : 0.0f;
+                          fullP->invCurrVP >= 0 && fullP->prevVP >= 0) ? 1.0f : 0.0f;
     if (s_cameraMoved && hasCamReproj == 0.0f && hasVel == 0.0f) {
         first = 1.0f;
         samples = 0.0f;
         s_historySamples = 0;
     }
+    const bool nativeRes = (ow == s_width && oh == s_height);
+    int varIdx = TAA_VAR_FULL;
+    if (debugOutput == 0 && nativeRes) {
+        if (hasCamReproj < 0.5f && hasVel < 0.5f && s_taaVars[TAA_VAR_STATIC_NOVEL].shader.id)
+            varIdx = TAA_VAR_STATIC_NOVEL;
+        else if (hasCamReproj < 0.5f && s_taaVars[TAA_VAR_STATIC_VEL].shader.id)
+            varIdx = TAA_VAR_STATIC_VEL;
+        else if (s_taaVars[TAA_VAR_MOVING].shader.id)
+            varIdx = TAA_VAR_MOVING;
+    }
+    const TaaProgram *p = &s_taaVars[varIdx];
+    Shader activeSh = p->shader;
     Vector3 fwd = Vector3Normalize(Vector3Subtract(s_currCamera.target, s_currCamera.position));
     float jitterUV[2] = {s_jitterX / (float)s_width, s_jitterY / (float)s_height};
 
     BeginTextureMode(dst);
-    BeginShaderMode(s_taaShader);
-    SetShaderValueTexture(s_taaShader, s_locHistoryTex, hist);
-    SetShaderValue(s_taaShader, s_locTexelSize, texel, SHADER_UNIFORM_VEC2);
-    if (s_locHistoryTexelSize >= 0) SetShaderValue(s_taaShader, s_locHistoryTexelSize, histTexel, SHADER_UNIFORM_VEC2);
-    SetShaderValue(s_taaShader, s_locFirstFrame, &first, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(s_taaShader, s_locHistorySamples, &samples, SHADER_UNIFORM_FLOAT);
-    if (s_locCurrDepthTex >= 0) SetShaderValueTexture(s_taaShader, s_locCurrDepthTex, hasDepthPair ? currDepth : currHdr);
-    if (s_locPrevDepthTex >= 0) SetShaderValueTexture(s_taaShader, s_locPrevDepthTex, hasDepthPair ? prevDepth : currHdr);
-    if (s_locDepthValid >= 0) SetShaderValue(s_taaShader, s_locDepthValid, &depthValid, SHADER_UNIFORM_FLOAT);
-    if (s_locDepthTexelSize >= 0) {
+    BeginShaderMode(activeSh);
+    SetShaderValueTexture(activeSh, p->historyTex, hist);
+    SetShaderValue(activeSh, p->texelSize, texel, SHADER_UNIFORM_VEC2);
+    if (p->historyTexelSize >= 0) SetShaderValue(activeSh, p->historyTexelSize, histTexel, SHADER_UNIFORM_VEC2);
+    SetShaderValue(activeSh, p->firstFrame, &first, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(activeSh, p->historySamples, &samples, SHADER_UNIFORM_FLOAT);
+    if (p->currDepthTex >= 0) SetShaderValueTexture(activeSh, p->currDepthTex, hasDepthPair ? currDepth : currHdr);
+    if (p->prevDepthTex >= 0) SetShaderValueTexture(activeSh, p->prevDepthTex, hasDepthPair ? prevDepth : currHdr);
+    if (p->depthValid >= 0) SetShaderValue(activeSh, p->depthValid, &depthValid, SHADER_UNIFORM_FLOAT);
+    if (p->depthTexelSize >= 0) {
         float depthTexel[2] = {
             (hasDepthPair && currDepth.width > 0) ? (1.0f / (float)currDepth.width) : texel[0],
             (hasDepthPair && currDepth.height > 0) ? (1.0f / (float)currDepth.height) : texel[1]
         };
-        SetShaderValue(s_taaShader, s_locDepthTexelSize, depthTexel, SHADER_UNIFORM_VEC2);
+        SetShaderValue(activeSh, p->depthTexelSize, depthTexel, SHADER_UNIFORM_VEC2);
     }
-    if (s_locFastTaps >= 0) {
+    if (p->fastTaps >= 0) {
         // Full 3x3 rounded YCoCg bounds on >= GFX_HIGH prevent diagonal foliage/roof-edge
         // variance clipping oscillation (shimmering); 5-tap cross kept for MED/LOW mobile.
         float fastTaps = (GfxQuality_Get() >= GFX_HIGH) ? 0.0f : 1.0f;
-        SetShaderValue(s_taaShader, s_locFastTaps, &fastTaps, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(activeSh, p->fastTaps, &fastTaps, SHADER_UNIFORM_FLOAT);
     }
-    if (s_locDepthFar >= 0) {
+    if (p->depthFar >= 0) {
         float depthFar = SceneTargets_GetFarPlane();
-        SetShaderValue(s_taaShader, s_locDepthFar, &depthFar, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(activeSh, p->depthFar, &depthFar, SHADER_UNIFORM_FLOAT);
     }
-    if (s_locVelocityTex >= 0) SetShaderValueTexture(s_taaShader, s_locVelocityTex, hasVel > 0.5f ? velTex : currHdr);
-    if (s_locFlagsTex >= 0) SetShaderValueTexture(s_taaShader, s_locFlagsTex, hasVel > 0.5f ? flagsTex : currHdr);
-    if (s_locHasVelocity >= 0) SetShaderValue(s_taaShader, s_locHasVelocity, &hasVel, SHADER_UNIFORM_FLOAT);
-    if (s_locHasCameraReproj >= 0) SetShaderValue(s_taaShader, s_locHasCameraReproj, &hasCamReproj, SHADER_UNIFORM_FLOAT);
-    if (hasCamReproj > 0.5f) {
-        SetShaderValueMatrix(s_taaShader, s_locInvCurrVP, MatrixInvert(s_currVP));
-        SetShaderValueMatrix(s_taaShader, s_locPrevVP, s_prevVP);
+    if (p->velocityTex >= 0) SetShaderValueTexture(activeSh, p->velocityTex, hasVel > 0.5f ? velTex : currHdr);
+    if (p->flagsTex >= 0) SetShaderValueTexture(activeSh, p->flagsTex, hasVel > 0.5f ? flagsTex : currHdr);
+    if (p->hasVelocity >= 0) SetShaderValue(activeSh, p->hasVelocity, &hasVel, SHADER_UNIFORM_FLOAT);
+    if (p->hasCameraReproj >= 0) SetShaderValue(activeSh, p->hasCameraReproj, &hasCamReproj, SHADER_UNIFORM_FLOAT);
+    if (hasCamReproj > 0.5f && p->invCurrVP >= 0 && p->prevVP >= 0) {
+        SetShaderValueMatrix(activeSh, p->invCurrVP, MatrixInvert(s_currVP));
+        SetShaderValueMatrix(activeSh, p->prevVP, s_prevVP);
     }
-    if (s_locCamPos >= 0) SetShaderValue(s_taaShader, s_locCamPos, &s_currCamera.position, SHADER_UNIFORM_VEC3);
-    if (s_locCamForward >= 0) SetShaderValue(s_taaShader, s_locCamForward, &fwd, SHADER_UNIFORM_VEC3);
-    if (s_locJitterUV >= 0) SetShaderValue(s_taaShader, s_locJitterUV, jitterUV, SHADER_UNIFORM_VEC2);
-    if (s_locPrevJitterUV >= 0)
-        SetShaderValue(s_taaShader, s_locPrevJitterUV, &s_prevJitterUV, SHADER_UNIFORM_VEC2);
-    if (s_locGfxDebugView >= 0) {
-        SetShaderValue(s_taaShader, s_locGfxDebugView, &dv, SHADER_UNIFORM_INT);
+    if (p->camPos >= 0) SetShaderValue(activeSh, p->camPos, &s_currCamera.position, SHADER_UNIFORM_VEC3);
+    if (p->camForward >= 0) SetShaderValue(activeSh, p->camForward, &fwd, SHADER_UNIFORM_VEC3);
+    if (p->jitterUV >= 0) SetShaderValue(activeSh, p->jitterUV, jitterUV, SHADER_UNIFORM_VEC2);
+    if (p->prevJitterUV >= 0)
+        SetShaderValue(activeSh, p->prevJitterUV, &s_prevJitterUV, SHADER_UNIFORM_VEC2);
+    if (p->gfxDebugView >= 0) {
+        SetShaderValue(activeSh, p->gfxDebugView, &dv, SHADER_UNIFORM_INT);
     }
 
     rlDisableColorBlend();

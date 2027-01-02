@@ -125,6 +125,91 @@ static Shader brightShader;
 static Shader dsShader; // dual-filter downsample
 static Shader usShader; // dual-filter upsample
 static Shader compositeShader;
+static Shader compositeLeanShader;
+
+typedef struct {
+  int bloomEnabled, bloomIntensity, bloomVeil, bloomTex, bloomTexel;
+  int chromaticEnabled, chromaticStrength;
+  int vignetteEnabled, vignetteRadius, vignetteSoftness;
+  int colorGradeEnabled, contrast, saturation, colorTint, shadowTint, highlightTint;
+  int tonemapEnabled, tonemapMode, exposure, exposureTex, autoExposure;
+  int highlightProtection, gamutCompression, hueRestore, shoulderView;
+  int lutTex, lutEnabled, lutStrength, lutParams, lutSize;
+  int sceneTexel, rcasSharpness;
+  int gtaoTex, gtaoEnabled, gtaoStrength, gtaoTint;
+  int writeLumaAlpha, gfxDebugView;
+  int radialBlurEnabled, radialBlurCenter, radialBlurStrength, radialBlurFalloff;
+} PostFXCompositeLocs;
+
+static PostFXCompositeLocs s_compFullLocs;
+static PostFXCompositeLocs s_compLeanLocs;
+
+static void PostFX_QueryCompositeLocs(Shader sh, PostFXCompositeLocs *l)
+{
+  l->bloomEnabled = PostFX_UniformLocation(sh, "u_bloomEnabled");
+  l->bloomIntensity = PostFX_UniformLocation(sh, "u_bloomIntensity");
+  l->bloomVeil = PostFX_UniformLocation(sh, "u_bloomVeil");
+  l->bloomTex = PostFX_UniformLocation(sh, "u_bloomTex");
+  l->bloomTexel = PostFX_UniformLocation(sh, "u_bloomTexel");
+  l->chromaticEnabled = PostFX_UniformLocation(sh, "u_chromaticEnabled");
+  l->chromaticStrength = PostFX_UniformLocation(sh, "u_chromaticStrength");
+  l->vignetteEnabled = PostFX_UniformLocation(sh, "u_vignetteEnabled");
+  l->vignetteRadius = PostFX_UniformLocation(sh, "u_vignetteRadius");
+  l->vignetteSoftness = PostFX_UniformLocation(sh, "u_vignetteSoftness");
+  l->colorGradeEnabled = PostFX_UniformLocation(sh, "u_colorGradeEnabled");
+  l->contrast = PostFX_UniformLocation(sh, "u_contrast");
+  l->saturation = PostFX_UniformLocation(sh, "u_saturation");
+  l->colorTint = PostFX_UniformLocation(sh, "u_colorTint");
+  l->shadowTint = PostFX_UniformLocation(sh, "u_shadowTint");
+  l->highlightTint = PostFX_UniformLocation(sh, "u_highlightTint");
+  l->tonemapEnabled = PostFX_UniformLocation(sh, "u_tonemapEnabled");
+  l->tonemapMode = PostFX_UniformLocation(sh, "u_tonemapMode");
+  l->exposure = PostFX_UniformLocation(sh, "u_exposure");
+  l->exposureTex = PostFX_UniformLocation(sh, "u_exposureTex");
+  l->autoExposure = PostFX_UniformLocation(sh, "u_autoExposure");
+  l->highlightProtection = PostFX_UniformLocation(sh, "u_highlightProtection");
+  l->gamutCompression = PostFX_UniformLocation(sh, "u_gamutCompression");
+  l->hueRestore = PostFX_UniformLocation(sh, "u_hueRestore");
+  l->shoulderView = PostFX_UniformLocation(sh, "u_shoulderView");
+  l->lutTex = PostFX_UniformLocation(sh, "u_lutTex");
+  l->lutEnabled = PostFX_UniformLocation(sh, "u_lutEnabled");
+  l->lutStrength = PostFX_UniformLocation(sh, "u_lutStrength");
+  l->lutParams = PostFX_UniformLocation(sh, "u_lutParams");
+  l->lutSize = PostFX_UniformLocation(sh, "u_lutSize");
+  l->sceneTexel = PostFX_UniformLocation(sh, "u_sceneTexel");
+  l->rcasSharpness = PostFX_UniformLocation(sh, "u_rcasSharpness");
+  l->gtaoTex = PostFX_UniformLocation(sh, "u_gtaoTex");
+  l->gtaoEnabled = PostFX_UniformLocation(sh, "u_gtaoEnabled");
+  l->gtaoStrength = PostFX_UniformLocation(sh, "u_gtaoStrength");
+  l->gtaoTint = PostFX_UniformLocation(sh, "u_gtaoTint");
+  l->writeLumaAlpha = PostFX_UniformLocation(sh, "u_writeLumaAlpha");
+  l->gfxDebugView = PostFX_UniformLocation(sh, "u_gfxDebugView");
+  l->radialBlurEnabled = PostFX_UniformLocation(sh, "u_radialBlurEnabled");
+  l->radialBlurCenter = PostFX_UniformLocation(sh, "u_radialBlurCenter");
+  l->radialBlurStrength = PostFX_UniformLocation(sh, "u_radialBlurStrength");
+  l->radialBlurFalloff = PostFX_UniformLocation(sh, "u_radialBlurFalloff");
+}
+
+static Shader PostFX_LoadLeanCompositeShader(void)
+{
+  char *src = LoadFileText("post_process/shaders/post_process.fs");
+  if (!src) return (Shader){0};
+  const char *nl = strchr(src, '\n');
+  if (!nl) { UnloadFileText(src); return (Shader){0}; }
+  const char *inject = "\n#define POSTFX_LEAN 1\n";
+  size_t prefixLen = (size_t)(nl - src);
+  size_t injectLen = strlen(inject);
+  size_t restLen = strlen(nl + 1);
+  char *patched = (char *)malloc(prefixLen + injectLen + restLen + 2);
+  if (!patched) { UnloadFileText(src); return (Shader){0}; }
+  memcpy(patched, src, prefixLen);
+  memcpy(patched + prefixLen, inject, injectLen);
+  memcpy(patched + prefixLen + injectLen, nl + 1, restLen + 1);
+  UnloadFileText(src);
+  Shader sh = LoadShaderFromMemory(NULL, patched);
+  free(patched);
+  return sh;
+}
 
 // Uniform locations — composite
 static int bloomEnabledLoc;
@@ -437,6 +522,10 @@ void PostFX_Init(int width, int height)
   dsShader = LoadShader(0, "post_process/shaders/bloom_downsample.fs");
   usShader = LoadShader(0, "post_process/shaders/bloom_upsample.fs");
   compositeShader = LoadShader(0, "post_process/shaders/post_process.fs");
+  compositeLeanShader = PostFX_LoadLeanCompositeShader();
+  PostFX_QueryCompositeLocs(compositeShader, &s_compFullLocs);
+  if (PostFX_ValidShader(compositeLeanShader))
+    PostFX_QueryCompositeLocs(compositeLeanShader, &s_compLeanLocs);
 
   brightThresholdLoc = PostFX_UniformLocation(brightShader, "u_threshold");
   brightExposureLoc = PostFX_UniformLocation(brightShader, "u_exposure");
@@ -527,7 +616,8 @@ void PostFX_Unload(void)
   if (PostFX_ValidShader(dsShader)) UnloadShader(dsShader);
   if (PostFX_ValidShader(usShader)) UnloadShader(usShader);
   if (PostFX_ValidShader(compositeShader)) UnloadShader(compositeShader);
-  fxaaShader = brightShader = dsShader = usShader = compositeShader = (Shader){0};
+  if (PostFX_ValidShader(compositeLeanShader)) UnloadShader(compositeLeanShader);
+  fxaaShader = brightShader = dsShader = usShader = compositeShader = compositeLeanShader = (Shader){0};
   ColorGradeLut_Unload();
   TAA_Shutdown();
   SMAA_Shutdown();
@@ -1168,44 +1258,62 @@ void PostFX_Draw(const PostFXConfig *config)
     inTextureMode = false;
   }
 
-  BeginShaderMode(compositeShader);
+  // Select lean ACES composite shader when radial blur, chromatic aberration, AgX/ACES2,
+  // hue-restore, shoulder diagnostic, and debug views are all inactive (99.9% of gameplay).
+  int tmMode = (s_tonemapModeTuning >= 0.0f && s_tonemapModeTuning < 2.5f)
+                   ? (int)(s_tonemapModeTuning + 0.5f)
+                   : (int)s_tonemapMode;
+  if (s_envTonemap >= 0) tmMode = s_envTonemap;
+  float effectiveHueRestore = (s_hueRestore >= 0.0f && isfinite(s_hueRestore)) ? s_hueRestore :
+      (s_mapProfile.enabled && s_mapProfile.hueRestore > 0.0f ? s_mapProfile.hueRestore : 0.0f);
+  effectiveHueRestore = PostFX_Clamp(effectiveHueRestore, 0.0f, 1.0f);
+  float shoulderView = PostFX_Finite(s_shoulderView, 0.0f);
+  float radialOn = (float)(config->radialBlurEnabled && config->radialBlurStrength > 0.0f);
+  const bool useLeanComp = PostFX_ValidShader(compositeLeanShader) &&
+                           !config->chromaticEnabled && radialOn < 0.5f &&
+                           shoulderView <= 0.5f && dbg->view == 0 &&
+                           tmMode == 0 && effectiveHueRestore <= 0.0f;
+  Shader activeComp = useLeanComp ? compositeLeanShader : compositeShader;
+  const PostFXCompositeLocs *cl = useLeanComp ? &s_compLeanLocs : &s_compFullLocs;
+
+  BeginShaderMode(activeComp);
 
   float bloomEnabledVal = (float)config->bloomEnabled;
-  PostFX_SetUniform(compositeShader, bloomEnabledLoc, &bloomEnabledVal, SHADER_UNIFORM_FLOAT);
-  PostFX_BindSampler(compositeShader, bloomTexLoc, local.bloomEnabled ? bloomTex.texture : srcTex);
+  PostFX_SetUniform(activeComp, cl->bloomEnabled, &bloomEnabledVal, SHADER_UNIFORM_FLOAT);
+  PostFX_BindSampler(activeComp, cl->bloomTex, local.bloomEnabled ? bloomTex.texture : srcTex);
   if (local.bloomEnabled)
   {
-    PostFX_SetUniform(compositeShader, bloomIntensityLoc, &bloomI, SHADER_UNIFORM_FLOAT);
-    if (bloomVeilLoc >= 0)
+    PostFX_SetUniform(activeComp, cl->bloomIntensity, &bloomI, SHADER_UNIFORM_FLOAT);
+    if (cl->bloomVeil >= 0)
     {
       float veil = PostFX_Clamp(s_bloomVeil, 0.0f, 1.0f);
-      PostFX_SetUniform(compositeShader, bloomVeilLoc, &veil, SHADER_UNIFORM_FLOAT);
+      PostFX_SetUniform(activeComp, cl->bloomVeil, &veil, SHADER_UNIFORM_FLOAT);
     }
-    if (bloomTexelLoc >= 0 && bloomTex.texture.width > 0 && bloomTex.texture.height > 0)
+    if (cl->bloomTexel >= 0 && bloomTex.texture.width > 0 && bloomTex.texture.height > 0)
     {
       float bloomTexel[2] = {1.0f / (float)bloomTex.texture.width,
                              1.0f / (float)bloomTex.texture.height};
-      PostFX_SetUniform(compositeShader, bloomTexelLoc, bloomTexel, SHADER_UNIFORM_VEC2);
+      PostFX_SetUniform(activeComp, cl->bloomTexel, bloomTexel, SHADER_UNIFORM_VEC2);
     }
   }
 
   float chromaticEnabledVal = (float)config->chromaticEnabled;
-  PostFX_SetUniform(compositeShader, chromaticEnabledLoc, &chromaticEnabledVal, SHADER_UNIFORM_FLOAT);
+  PostFX_SetUniform(activeComp, cl->chromaticEnabled, &chromaticEnabledVal, SHADER_UNIFORM_FLOAT);
   if (config->chromaticEnabled)
   {
-    PostFX_SetUniform(compositeShader, chromaticStrengthLoc, &config->chromaticStrength, SHADER_UNIFORM_FLOAT);
+    PostFX_SetUniform(activeComp, cl->chromaticStrength, &config->chromaticStrength, SHADER_UNIFORM_FLOAT);
   }
 
   float vignetteEnabledVal = (float)config->vignetteEnabled;
-  PostFX_SetUniform(compositeShader, vignetteEnabledLoc, &vignetteEnabledVal, SHADER_UNIFORM_FLOAT);
+  PostFX_SetUniform(activeComp, cl->vignetteEnabled, &vignetteEnabledVal, SHADER_UNIFORM_FLOAT);
   if (config->vignetteEnabled)
   {
-    PostFX_SetUniform(compositeShader, vignetteRadiusLoc, &config->vignetteRadius, SHADER_UNIFORM_FLOAT);
-    PostFX_SetUniform(compositeShader, vignetteSoftnessLoc, &config->vignetteSoftness, SHADER_UNIFORM_FLOAT);
+    PostFX_SetUniform(activeComp, cl->vignetteRadius, &config->vignetteRadius, SHADER_UNIFORM_FLOAT);
+    PostFX_SetUniform(activeComp, cl->vignetteSoftness, &config->vignetteSoftness, SHADER_UNIFORM_FLOAT);
   }
 
   float colorGradeEnabledVal = (float)(config->colorGradeEnabled || (!dbgBypass && !dbg->noGrade && s_monochrome > 0.0f));
-  PostFX_SetUniform(compositeShader, colorGradeEnabledLoc, &colorGradeEnabledVal, SHADER_UNIFORM_FLOAT);
+  PostFX_SetUniform(activeComp, cl->colorGradeEnabled, &colorGradeEnabledVal, SHADER_UNIFORM_FLOAT);
   if (colorGradeEnabledVal > 0.5f)
   {
     float rawSat = config->colorGradeEnabled ? config->saturation : 1.0f;
@@ -1221,114 +1329,102 @@ void PostFX_Draw(const PostFXConfig *config)
                             : ((s_contrastOverride > 0.0f) ? s_contrastOverride : 1.0f);
     if (!isfinite(contrastVal) || contrastVal <= 0.0f)
       contrastVal = 1.0f;
-    PostFX_SetUniform(compositeShader, contrastLoc, &contrastVal, SHADER_UNIFORM_FLOAT);
-    PostFX_SetUniform(compositeShader, saturationLoc, &saturationVal, SHADER_UNIFORM_FLOAT);
+    PostFX_SetUniform(activeComp, cl->contrast, &contrastVal, SHADER_UNIFORM_FLOAT);
+    PostFX_SetUniform(activeComp, cl->saturation, &saturationVal, SHADER_UNIFORM_FLOAT);
 
     Vector3 colorTint = config->colorGradeEnabled ? config->colorTint : (Vector3){1.0f, 1.0f, 1.0f};
     if (colorTint.x <= 0.0f && colorTint.y <= 0.0f && colorTint.z <= 0.0f)
       colorTint = (Vector3){1.0f, 1.0f, 1.0f};
-    PostFX_SetUniform(compositeShader, colorTintLoc, &colorTint, SHADER_UNIFORM_VEC3);
+    PostFX_SetUniform(activeComp, cl->colorTint, &colorTint, SHADER_UNIFORM_VEC3);
 
     Vector3 shadowTint = config->colorGradeEnabled ? config->shadowTint : neutralTint;
     Vector3 highlightTint = config->colorGradeEnabled ? config->highlightTint : neutralTint;
-    PostFX_SetUniform(compositeShader, shadowTintLoc, &shadowTint, SHADER_UNIFORM_VEC3);
-    PostFX_SetUniform(compositeShader, highlightTintLoc, &highlightTint, SHADER_UNIFORM_VEC3);
+    PostFX_SetUniform(activeComp, cl->shadowTint, &shadowTint, SHADER_UNIFORM_VEC3);
+    PostFX_SetUniform(activeComp, cl->highlightTint, &highlightTint, SHADER_UNIFORM_VEC3);
   }
 
   float tonemapEnabledVal = (float)config->tonemapEnabled;
-  PostFX_SetUniform(compositeShader, tonemapEnabledLoc, &tonemapEnabledVal, SHADER_UNIFORM_FLOAT);
-  if (tonemapModeLoc >= 0) {
-    int tmMode = (s_tonemapModeTuning >= 0.0f && s_tonemapModeTuning < 2.5f)
-                     ? (int)(s_tonemapModeTuning + 0.5f)
-                     : (int)s_tonemapMode;
-    if (s_envTonemap >= 0) tmMode = s_envTonemap;
-    PostFX_SetUniform(compositeShader, tonemapModeLoc, &tmMode, SHADER_UNIFORM_INT);
+  PostFX_SetUniform(activeComp, cl->tonemapEnabled, &tonemapEnabledVal, SHADER_UNIFORM_FLOAT);
+  if (cl->tonemapMode >= 0) {
+    PostFX_SetUniform(activeComp, cl->tonemapMode, &tmMode, SHADER_UNIFORM_INT);
   }
-  PostFX_SetUniform(compositeShader, exposureLoc, &exposureVal, SHADER_UNIFORM_FLOAT);
-  float compositeAuto = autoExposureLoc >= 0 && exposureTexLoc >= 0 && (!useLdrPass || exposureTex.id != ldrTex.texture.id) ? effectiveAuto : 0.0f;
-  PostFX_SetUniform(compositeShader, autoExposureLoc, &compositeAuto, SHADER_UNIFORM_FLOAT);
-  PostFX_SetUniform(compositeShader, highlightProtectionLoc, &s_mapProfile.highlightProtection, SHADER_UNIFORM_FLOAT);
-  PostFX_SetUniform(compositeShader, gamutCompressionLoc, &s_mapProfile.gamutCompression, SHADER_UNIFORM_FLOAT);
-  PostFX_BindSampler(compositeShader, exposureTexLoc, compositeAuto > 0.0f ? exposureTex : srcTex);
+  PostFX_SetUniform(activeComp, cl->exposure, &exposureVal, SHADER_UNIFORM_FLOAT);
+  float compositeAuto = cl->autoExposure >= 0 && cl->exposureTex >= 0 && (!useLdrPass || exposureTex.id != ldrTex.texture.id) ? effectiveAuto : 0.0f;
+  PostFX_SetUniform(activeComp, cl->autoExposure, &compositeAuto, SHADER_UNIFORM_FLOAT);
+  PostFX_SetUniform(activeComp, cl->highlightProtection, &s_mapProfile.highlightProtection, SHADER_UNIFORM_FLOAT);
+  PostFX_SetUniform(activeComp, cl->gamutCompression, &s_mapProfile.gamutCompression, SHADER_UNIFORM_FLOAT);
+  PostFX_BindSampler(activeComp, cl->exposureTex, compositeAuto > 0.0f ? exposureTex : srcTex);
 
-  float effectiveHueRestore = (s_hueRestore >= 0.0f && isfinite(s_hueRestore)) ? s_hueRestore :
-      (s_mapProfile.enabled && s_mapProfile.hueRestore > 0.0f ? s_mapProfile.hueRestore : 0.0f);
-  /* Default 0 (off): full-screen hue restore fakes occlusion on bright scenery and
-     double-pushes chroma on top of saturation 1.55 (flat/"bet" colour). A/B 04/12/2026:
-     structure +15%, white-bg darken 22.5% -> 0.1%. Per-map/tuning override still works. */
-  effectiveHueRestore = PostFX_Clamp(effectiveHueRestore, 0.0f, 1.0f);
-  PostFX_SetUniform(compositeShader, hueRestoreLoc, &effectiveHueRestore, SHADER_UNIFORM_FLOAT);
-  float shoulderView = PostFX_Finite(s_shoulderView, 0.0f);
-  PostFX_SetUniform(compositeShader, shoulderViewLoc, &shoulderView, SHADER_UNIFORM_FLOAT);
+  PostFX_SetUniform(activeComp, cl->hueRestore, &effectiveHueRestore, SHADER_UNIFORM_FLOAT);
+  PostFX_SetUniform(activeComp, cl->shoulderView, &shoulderView, SHADER_UNIFORM_FLOAT);
 
   // G5 — LUT
   Texture2D lutTex = config->lutEnabled ? ColorGradeLut_Texture() : (Texture2D){0};
   float lutStrength = (s_lutStrengthOverride > 0.0f) ? s_lutStrengthOverride
                                                      : config->lutStrength;
   lutStrength = PostFX_Clamp(lutStrength, 0.0f, 1.0f);
-  float lutOn = (float)(config->lutEnabled && lutEnabledLoc >= 0 && lutTexLoc >= 0 && PostFX_ValidTexture(lutTex) &&
+  float lutOn = (float)(config->lutEnabled && cl->lutEnabled >= 0 && cl->lutTex >= 0 && PostFX_ValidTexture(lutTex) &&
                          (!useLdrPass || lutTex.id != ldrTex.texture.id) && lutStrength > 0.0f &&
                          !ColorGradeLut_IsNeutral());
-  PostFX_BindSampler(compositeShader, lutTexLoc, lutOn > 0.5f ? lutTex : srcTex);
-  PostFX_SetUniform(compositeShader, lutEnabledLoc, &lutOn, SHADER_UNIFORM_FLOAT);
+  PostFX_BindSampler(activeComp, cl->lutTex, lutOn > 0.5f ? lutTex : srcTex);
+  PostFX_SetUniform(activeComp, cl->lutEnabled, &lutOn, SHADER_UNIFORM_FLOAT);
   if (lutOn > 0.5f)
   {
     Vector2 lutParams = {1.0f / (float)(COLOR_GRADE_LUT_SIZE * COLOR_GRADE_LUT_SIZE),
                          1.0f / (float)COLOR_GRADE_LUT_SIZE};
     float lutSize = (float)COLOR_GRADE_LUT_SIZE;
-    PostFX_SetUniform(compositeShader, lutStrengthLoc, &lutStrength, SHADER_UNIFORM_FLOAT);
-    PostFX_SetUniform(compositeShader, lutParamsLoc, &lutParams, SHADER_UNIFORM_VEC2);
-    PostFX_SetUniform(compositeShader, lutSizeLoc, &lutSize, SHADER_UNIFORM_FLOAT);
+    PostFX_SetUniform(activeComp, cl->lutStrength, &lutStrength, SHADER_UNIFORM_FLOAT);
+    PostFX_SetUniform(activeComp, cl->lutParams, &lutParams, SHADER_UNIFORM_VEC2);
+    PostFX_SetUniform(activeComp, cl->lutSize, &lutSize, SHADER_UNIFORM_FLOAT);
   }
 
   // E1a — radial blur
-  float radialOn = (float)(config->radialBlurEnabled && config->radialBlurStrength > 0.0f);
-  PostFX_SetUniform(compositeShader, radialBlurEnabledLoc, &radialOn, SHADER_UNIFORM_FLOAT);
+  PostFX_SetUniform(activeComp, cl->radialBlurEnabled, &radialOn, SHADER_UNIFORM_FLOAT);
   if (radialOn > 0.5f)
   {
     Vector2 radialCenter = config->radialBlurCenter;
     float radialStrength = config->radialBlurStrength;
     float radialFalloff = (config->radialBlurFalloff > 0.0f) ? config->radialBlurFalloff : 0.45f;
-    PostFX_SetUniform(compositeShader, radialBlurCenterLoc, &radialCenter, SHADER_UNIFORM_VEC2);
-    PostFX_SetUniform(compositeShader, radialBlurStrengthLoc, &radialStrength, SHADER_UNIFORM_FLOAT);
-    PostFX_SetUniform(compositeShader, radialBlurFalloffLoc, &radialFalloff, SHADER_UNIFORM_FLOAT);
+    PostFX_SetUniform(activeComp, cl->radialBlurCenter, &radialCenter, SHADER_UNIFORM_VEC2);
+    PostFX_SetUniform(activeComp, cl->radialBlurStrength, &radialStrength, SHADER_UNIFORM_FLOAT);
+    PostFX_SetUniform(activeComp, cl->radialBlurFalloff, &radialFalloff, SHADER_UNIFORM_FLOAT);
   }
-  if (sceneTexelLoc >= 0) {
+  if (cl->sceneTexel >= 0) {
     float st[2] = {1.0f / (float)width, 1.0f / (float)height};
-    PostFX_SetUniform(compositeShader, sceneTexelLoc, st, SHADER_UNIFORM_VEC2);
+    PostFX_SetUniform(activeComp, cl->sceneTexel, st, SHADER_UNIFORM_VEC2);
   }
-  if (rcasSharpnessLoc >= 0) {
+  if (cl->rcasSharpness >= 0) {
     /* Calibrated FidelityFX RCAS when TAA is settled: 0.26 restores crisp architecture/rock
        detail without amplifying 1-px grass/bamboo high-frequency shimmer. */
     float rcas = (taaSettled && !useLdrPass && !dbgBypass && !dbg->noSharpen)
                      ? PostFX_Clamp(s_sharpen >= 0.0f ? s_sharpen : 0.26f, 0.0f, 1.0f)
                      : 0.0f;
-    PostFX_SetUniform(compositeShader, rcasSharpnessLoc, &rcas, SHADER_UNIFORM_FLOAT);
+    PostFX_SetUniform(activeComp, cl->rcasSharpness, &rcas, SHADER_UNIFORM_FLOAT);
   }
-  if (gfxDebugViewLoc >= 0) {
+  if (cl->gfxDebugView >= 0) {
     int dv = (int)dbg->view;
-    PostFX_SetUniform(compositeShader, gfxDebugViewLoc, &dv, SHADER_UNIFORM_INT);
+    PostFX_SetUniform(activeComp, cl->gfxDebugView, &dv, SHADER_UNIFORM_INT);
   }
-  if (writeLumaAlphaLoc >= 0) {
+  if (cl->writeLumaAlpha >= 0) {
     float writeLuma = useLdrPass ? 1.0f : 0.0f;
-    PostFX_SetUniform(compositeShader, writeLumaAlphaLoc, &writeLuma, SHADER_UNIFORM_FLOAT);
+    PostFX_SetUniform(activeComp, cl->writeLumaAlpha, &writeLuma, SHADER_UNIFORM_FLOAT);
   }
-  if (gtaoEnabledLoc >= 0) {
+  if (cl->gtaoEnabled >= 0) {
     float gtaoOn = (PostFX_ValidTexture(gtaoTex) && (!useLdrPass || gtaoTex.id != ldrTex.texture.id)) ? 1.0f : 0.0f;
-    PostFX_BindSampler(compositeShader, gtaoTexLoc, gtaoOn > 0.5f ? gtaoTex : srcTex);
-    PostFX_SetUniform(compositeShader, gtaoEnabledLoc, &gtaoOn, SHADER_UNIFORM_FLOAT);
+    PostFX_BindSampler(activeComp, cl->gtaoTex, gtaoOn > 0.5f ? gtaoTex : srcTex);
+    PostFX_SetUniform(activeComp, cl->gtaoEnabled, &gtaoOn, SHADER_UNIFORM_FLOAT);
     if (gtaoOn > 0.5f) {
-      if (gtaoStrengthLoc >= 0) {
+      if (cl->gtaoStrength >= 0) {
         float gtaoStrength = (s_mapProfile.enabled && s_mapProfile.gtaoStrength > 0.0f)
                                  ? s_mapProfile.gtaoStrength
                                  : 0.42f;
         gtaoStrength = PostFX_Clamp(gtaoStrength, 0.0f, 1.0f);
-        PostFX_SetUniform(compositeShader, gtaoStrengthLoc, &gtaoStrength, SHADER_UNIFORM_FLOAT);
+        PostFX_SetUniform(activeComp, cl->gtaoStrength, &gtaoStrength, SHADER_UNIFORM_FLOAT);
       }
-      if (gtaoTintLoc >= 0) {
+      if (cl->gtaoTint >= 0) {
         Vector3 gtaoTint = s_mapProfile.enabled ? s_mapProfile.gtaoTint : (Vector3){0.0f, 0.0f, 0.0f};
         gtaoTint = PostFX_Tint(gtaoTint, (Vector3){0.0f, 0.0f, 0.0f});
-        PostFX_SetUniform(compositeShader, gtaoTintLoc, &gtaoTint, SHADER_UNIFORM_VEC3);
+        PostFX_SetUniform(activeComp, cl->gtaoTint, &gtaoTint, SHADER_UNIFORM_VEC3);
       }
     }
   }

@@ -111,6 +111,7 @@ float acesFilmicScalar(float x) {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
 
+#ifndef POSTFX_LEAN
 // AAA Phase 7 — Troy Sobotka AgX Filmic Tone Mapper (preserves fire/jade/lightning hue!)
 vec3 AgX_DefaultContrastApprox(vec3 x) {
     vec3 x2 = x * x;
@@ -164,6 +165,7 @@ vec3 ACES2_Tonemap(vec3 x) {
     vec3 mapped = clamp(odtMat * (a / max(b, vec3(1e-5))), 0.0, 1.0);
     return pow(mapped, vec3(0.96));
 }
+#endif
 
 vec3 toneMapScene(vec3 x) {
     x = max(x, vec3(0.0));
@@ -181,6 +183,9 @@ vec3 toneMapScene(vec3 x) {
                   / (1.0 + toeInput * toeInput);
         x *= 1.0 + toe;
     }
+#ifdef POSTFX_LEAN
+    return acesFilmic(x);
+#else
     if (u_tonemapMode == 1) return AgX_Tonemap(x);
     if (u_tonemapMode == 2) return ACES2_Tonemap(x);
     vec3 perChannel = acesFilmic(x);
@@ -198,6 +203,7 @@ vec3 toneMapScene(vec3 x) {
     float w = mix(baseW, max(baseW, 0.58), hdrLift) * (1.0 - 0.65 * coreRoll);
     vec3 hueKept = mix(x / peak, vec3(1.0), smoothstep(2.8, 7.8, peak)) * acesFilmicScalar(peak);
     return mix(perChannel, hueKept, w);
+#endif
 }
 
 // Unit-slope join at the knee, asymptotically approaching one.
@@ -221,12 +227,14 @@ vec3 CompressGrade(vec3 color) {
 
 void main() {
     vec2 uv = fragTexCoord;
+#ifndef POSTFX_LEAN
     // Debug view: raw GTAO visibility buffer (mode 9) when GTAO is active
     if (u_gfxDebugView == 9 && u_gtaoEnabled > 0.5) {
         float aoDbg = clamp(SafeFloat(textureLod(u_gtaoTex, uv, 0.0).r, 1.0), 0.0, 1.0);
         finalColor = vec4(vec3(aoDbg), 1.0);
         return;
     }
+#endif
 
     vec2 screenCenter = uv - vec2(0.5);
     float screenDistSq = dot(screenCenter, screenCenter);
@@ -234,6 +242,10 @@ void main() {
 
     // 1. Scene fetch. Avoid sharpening pixels that will be smeared by blur.
     vec3 sceneCol = SceneSample(uv);
+#ifdef POSTFX_LEAN
+    const bool chromaOn = false;
+    const float smearPixels = 0.0;
+#else
     bool chromaOn = u_chromaticEnabled > 0.5 && abs(u_chromaticStrength) > 0.0001;
     vec2 smear = vec2(0.0);
     float blurWeight = 0.0;
@@ -249,6 +261,7 @@ void main() {
         smear *= min(1.0, 0.08 / max(len, 1e-6));
         smearPixels = length(smear / max(u_sceneTexel, vec2(1e-6)));
     }
+#endif
     if (u_rcasSharpness > 0.001 && !chromaOn && smearPixels < 1.0) {
         vec3 c = max(sceneCol, vec3(0.0));
         float lc = dot(c, LUMA_COEFF);
@@ -300,6 +313,7 @@ void main() {
             }
         }
     }
+#ifndef POSTFX_LEAN
     if (chromaOn) {
         vec2 offset = screenCenter * (u_chromaticStrength * screenDistSq * 0.05);
         sceneCol.r = SceneSample(uv - offset).r;
@@ -320,6 +334,7 @@ void main() {
         }
         sceneCol = mix(sceneCol, acc / float(taps + 1), blurWeight * smoothstep(0.25, 1.0, smearPixels));
     }
+#endif
     sceneCol = SafeHDR(sceneCol);
 
     // 1c. GTAO: ambient-biased multi-bounce occlusion. Keep grounded contact seams on walls,
@@ -431,6 +446,7 @@ void main() {
     // Full monochrome must also suppress tint introduced by split-toning/LUT.
     if (gradeOn && u_saturation <= 0.0) sceneCol = vec3(dot(sceneCol, LUMA_COEFF));
 
+#ifndef POSTFX_LEAN
     // Shoulder view diagnostic (intentionally overrides monochrome).
     if (shoulderOn) {
         float peak = exposedPeak;
@@ -439,6 +455,7 @@ void main() {
         else if (peak >= 1.0) sceneCol = vec3(1.0, 0.0, 0.8);
         else                  sceneCol = vec3(g);
     }
+#endif
 
     // Tính perceptual luma cho FXAA TRƯỚC khi cộng dither 8-bit để CAS sharpening
     // trong fxaa.fs không khuếch đại hạt nhiễu dither.

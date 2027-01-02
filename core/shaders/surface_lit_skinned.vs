@@ -58,19 +58,24 @@ void main() {
     float wSum = w.x + w.y + w.z + w.w;
     if (wSum > 0.0001) {
         w /= wSum;
-        ivec4 ids = ivec4(vertexBoneIds + 0.5);
-        vec3 sp = vec3(0.0);
-        vec3 sn = vec3(0.0);
-        vec3 st = vec3(0.0);
-        if (w.x > 0.0) { sp += SkinPosition(ids.x, pos) * w.x; sn += SkinNormal(ids.x, nrm) * w.x; st += SkinNormal(ids.x, tanDir) * w.x; }
-        if (w.y > 0.0) { sp += SkinPosition(ids.y, pos) * w.y; sn += SkinNormal(ids.y, nrm) * w.y; st += SkinNormal(ids.y, tanDir) * w.y; }
-        if (w.z > 0.0) { sp += SkinPosition(ids.z, pos) * w.z; sn += SkinNormal(ids.z, nrm) * w.z; st += SkinNormal(ids.z, tanDir) * w.z; }
-        if (w.w > 0.0) { sp += SkinPosition(ids.w, pos) * w.w; sn += SkinNormal(ids.w, nrm) * w.w; st += SkinNormal(ids.w, tanDir) * w.w; }
-        pos = sp;
-        float nLen = length(sn);
-        nrm = (nLen > 0.0001) ? (sn / nLen) : vertexNormal;
-        float tLen = length(st);
-        tanDir = (tLen > 0.0001) ? (st / tLen) : tanDir;
+        ivec4 ids = clamp(ivec4(vertexBoneIds + 0.5), ivec4(0), ivec4(63)) * 3;
+        // Blend the 3x4 affine skin matrix ONCE per vertex (3x fewer indexed UBO reads,
+        // 4x fewer dot products across position, normal, and tangent).
+        vec4 r0 = vec4(0.0);
+        vec4 r1 = vec4(0.0);
+        vec4 r2 = vec4(0.0);
+        if (w.x > 0.0) { r0 += u_boneRows[ids.x + 0] * w.x; r1 += u_boneRows[ids.x + 1] * w.x; r2 += u_boneRows[ids.x + 2] * w.x; }
+        if (w.y > 0.0) { r0 += u_boneRows[ids.y + 0] * w.y; r1 += u_boneRows[ids.y + 1] * w.y; r2 += u_boneRows[ids.y + 2] * w.y; }
+        if (w.z > 0.0) { r0 += u_boneRows[ids.z + 0] * w.z; r1 += u_boneRows[ids.z + 1] * w.z; r2 += u_boneRows[ids.z + 2] * w.z; }
+        if (w.w > 0.0) { r0 += u_boneRows[ids.w + 0] * w.w; r1 += u_boneRows[ids.w + 1] * w.w; r2 += u_boneRows[ids.w + 2] * w.w; }
+        vec4 p4 = vec4(pos, 1.0);
+        pos = vec3(dot(r0, p4), dot(r1, p4), dot(r2, p4));
+        vec3 sn = vec3(dot(r0.xyz, nrm), dot(r1.xyz, nrm), dot(r2.xyz, nrm));
+        vec3 st = vec3(dot(r0.xyz, tanDir), dot(r1.xyz, tanDir), dot(r2.xyz, tanDir));
+        float nLenSq = dot(sn, sn);
+        nrm = (nLenSq > 1e-8) ? (sn * inversesqrt(nLenSq)) : vertexNormal;
+        float tLenSq = dot(st, st);
+        tanDir = (tLenSq > 1e-8) ? (st * inversesqrt(tLenSq)) : tanDir;
     }
 
     fragTexCoord = vertexTexCoord;

@@ -28,13 +28,16 @@ void main() {
     float wSum = w.x + w.y + w.z + w.w;
     if (wSum > 0.0001) {
         w /= wSum;
-        ivec4 ids = ivec4(vertexBoneIds + 0.5);
-        vec3 sp = vec3(0.0);
-        if (w.x > 0.0) sp += SkinPosition(ids.x, pos) * w.x;
-        if (w.y > 0.0) sp += SkinPosition(ids.y, pos) * w.y;
-        if (w.z > 0.0) sp += SkinPosition(ids.z, pos) * w.z;
-        if (w.w > 0.0) sp += SkinPosition(ids.w, pos) * w.w;
-        pos = sp;
+        ivec4 ids = clamp(ivec4(vertexBoneIds + 0.5), ivec4(0), ivec4(63)) * 3;
+        vec4 r0 = vec4(0.0);
+        vec4 r1 = vec4(0.0);
+        vec4 r2 = vec4(0.0);
+        if (w.x > 0.0) { r0 += u_boneRows[ids.x + 0] * w.x; r1 += u_boneRows[ids.x + 1] * w.x; r2 += u_boneRows[ids.x + 2] * w.x; }
+        if (w.y > 0.0) { r0 += u_boneRows[ids.y + 0] * w.y; r1 += u_boneRows[ids.y + 1] * w.y; r2 += u_boneRows[ids.y + 2] * w.y; }
+        if (w.z > 0.0) { r0 += u_boneRows[ids.z + 0] * w.z; r1 += u_boneRows[ids.z + 1] * w.z; r2 += u_boneRows[ids.z + 2] * w.z; }
+        if (w.w > 0.0) { r0 += u_boneRows[ids.w + 0] * w.w; r1 += u_boneRows[ids.w + 1] * w.w; r2 += u_boneRows[ids.w + 2] * w.w; }
+        vec4 p4 = vec4(pos, 1.0);
+        pos = vec3(dot(r0, p4), dot(r1, p4), dot(r2, p4));
     }
 
     gl_Position = mvp * vec4(pos, 1.0);

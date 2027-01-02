@@ -2164,6 +2164,9 @@ void MapSurface_DrawModel(Model model, Color tint, Shader shader, Texture2D diff
 void MapSurface_DrawModelEx(Model model, Matrix worldTransform, Color tint, Shader shader, Shader depthCaster);
 Texture2D MapProp_BakeTerrainMaskTexture(const MapTerrainMaskBakeConfig *cfg);
 Texture2D MapProp_LoadTerrainGrainTexture(const char *grainImagePath);
+// Packed 512x512 RGBA8 terrain soil+gravel LUT: .r = earth luminance (matches TerrainGrain),
+// .g = periodic Voronoi pebble mineral contrast, .b = periodic pebble dome height.
+Texture2D MapProp_LoadTerrainEarthGravelTexture(const char *earthImagePath);
 Model MapProp_CreateRoadRibbon(const MapSurfacePathSegment *paths, int pathCount,
                                float (*sampleHeight)(float x, float z, void *ctx), void *ctx,
                                float stepMeters, float liftY, Color colorA, Color colorB,

@@ -16,6 +16,7 @@
 #include "raymath.h"
 #include "rlgl.h"
 #include <stddef.h> // NULL
+#include <string.h>
 
 static Shader s_shader;
 static bool   s_ready = false;
@@ -325,9 +326,17 @@ Shader SurfaceMaterial_GetShader(void) { return s_shader; }
 Shader SurfaceMaterial_GetSkinnedShader(void) { return s_skinnedReady ? s_skinnedShader : s_shader; }
 bool   SurfaceMaterial_HasSkinnedShader(void) { return s_skinnedReady; }
 
+static Vector4 s_lastBoneRows[64 * 3];
+static int     s_lastBoneCount = 0;
+
 void SurfaceMaterial_SetSkinnedBoneRows(const Vector4 *rows, int boneCount) {
     if (!s_skinnedReady || !rows || boneCount <= 0) return;
     if (boneCount > 64) boneCount = 64;
+    const size_t bytes = (size_t)(boneCount * 3) * sizeof(Vector4);
+    if (boneCount == s_lastBoneCount && memcmp(s_lastBoneRows, rows, bytes) == 0)
+        return;
+    memcpy(s_lastBoneRows, rows, bytes);
+    s_lastBoneCount = boneCount;
     SetShaderValueV(s_skinnedShader, s_locSkinnedBoneRows, rows, SHADER_UNIFORM_VEC4, boneCount * 3);
 }
 
@@ -346,6 +355,7 @@ void SurfaceMaterial_Apply(Model *model) {
 
 void SurfaceMaterial_UpdateFrame(Camera3D camera) {
     if (!s_ready) return;
+    s_lastBoneCount = 0;
 
     Matrix worldFromShaderSpace = MatrixInvert(rlGetMatrixTransform());
     if (s_locWorldFromShaderSpace >= 0)
