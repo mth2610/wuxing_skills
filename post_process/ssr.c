@@ -27,6 +27,19 @@ static bool s_allocFailed;
 static bool s_activeThisFrame = false;
 static bool s_historyValid = false;
 static int  s_userOverride = -1; // -1 = tier default (>= HIGH), 0 = OFF, 1 = ON
+#define SSR_MAX_WATER_BOXES 8
+static BoundingBox s_waterBoxes[SSR_MAX_WATER_BOXES];
+static int s_waterBoxCount = 0;
+
+void SSR_SetWaterBounds(const BoundingBox *boxes, int count) {
+    if (!boxes || count <= 0) {
+        s_waterBoxCount = 0;
+        return;
+    }
+    if (count > SSR_MAX_WATER_BOXES) count = SSR_MAX_WATER_BOXES;
+    for (int i = 0; i < count; ++i) s_waterBoxes[i] = boxes[i];
+    s_waterBoxCount = count;
+}
 
 void SSR_SetEnabled(bool enabled) {
     int next = enabled ? 1 : 0;
@@ -65,6 +78,10 @@ static int s_locProj = -1;
 static int s_locInvP = -1;
 static int s_locOut = -1;
 static int s_locPI = -1;
+static int s_locInvView = -1;
+static int s_locWaterBoxCount = -1;
+static int s_locWaterBoxMin = -1;
+static int s_locWaterBoxMax = -1;
 static int s_locColor = -1;
 static int s_locHit = -1;
 static int s_locHist = -1;
@@ -159,6 +176,10 @@ void SSR_Init(int width, int height)
     s_locInvP = rlGetLocationUniform(s_traceComp, "u_invProj");
     s_locOut = rlGetLocationUniform(s_traceComp, "u_outSize");
     s_locPI = rlGetLocationUniform(s_traceComp, "u_paramsI");
+    s_locInvView = rlGetLocationUniform(s_traceComp, "u_invView");
+    s_locWaterBoxCount = rlGetLocationUniform(s_traceComp, "u_waterBoxCount");
+    s_locWaterBoxMin = rlGetLocationUniform(s_traceComp, "u_waterBoxMin");
+    s_locWaterBoxMax = rlGetLocationUniform(s_traceComp, "u_waterBoxMax");
     s_locColor = rlGetLocationUniform(s_resolveComp, "u_sceneColorTex");
     s_locHit = rlGetLocationUniform(s_resolveComp, "u_hitTex");
     s_locHist = rlGetLocationUniform(s_resolveComp, "u_historyTex");
@@ -241,7 +262,26 @@ void SSR_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
     int maxSteps = (hasGbuf && GfxQuality_Get() >= GFX_ULTRA) ? 28 : 20;
     int paramsI[4] = { maxSteps, hizLevel, hasGbuf, (int)(s_frameCounter & 1023u) };
 
-    // Pass 1: Hi-Z VNDF Stochastic Raymarch -> s_hitTex (xy = hitUV, z = hitDist, w = confidence)
+    // Per-surface 3D world-space AABB mask for water-only SSR (no G-Buffer):
+    // avoids clippedNear full-screen fallback on wide rivers and rejects dry village
+    // ground/buildings/trees cleanly before normal reconstruction and 20-step raymarching.
+    Matrix invView = MatrixInvert(view);
+    int boxCount = (!hasGbuf && s_waterBoxCount > 0) ? s_waterBoxCount : 0;
+    if (boxCount > SSR_MAX_WATER_BOXES) boxCount = SSR_MAX_WATER_BOXES;
+    float boxMin[SSR_MAX_WATER_BOXES * 4] = {0};
+    float boxMax[SSR_MAX_WATER_BOXES * 4] = {0};
+    for (int b = 0; b < boxCount; ++b) {
+        boxMin[b * 4 + 0] = s_waterBoxes[b].min.x;
+        boxMin[b * 4 + 1] = s_waterBoxes[b].min.y;
+        boxMin[b * 4 + 2] = s_waterBoxes[b].min.z;
+        boxMin[b * 4 + 3] = 0.0f;
+        boxMax[b * 4 + 0] = s_waterBoxes[b].max.x;
+        boxMax[b * 4 + 1] = s_waterBoxes[b].max.y;
+        boxMax[b * 4 + 2] = s_waterBoxes[b].max.z;
+        boxMax[b * 4 + 3] = 0.0f;
+    }
+
+    // Pass 1: Hi-Z VNDF Stochastic Raymarch -> s_hitTex (xy = hitUV, z = hitDist/-1 reject, w = confidence)
     rlEnableShader(s_traceComp);
     if (s_locDepth >= 0) rlSetUniformSampler(s_locDepth, linearDepthTex.id);
     if (s_locHiz   >= 0) rlSetUniformSampler(s_locHiz,   hizTex.id);
@@ -249,8 +289,12 @@ void SSR_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
     if (s_locView  >= 0) rlSetUniformMatrix(s_locView, view);
     if (s_locProj  >= 0) rlSetUniformMatrix(s_locProj, proj);
     if (s_locInvP  >= 0) rlSetUniformMatrix(s_locInvP, invProj);
+    if (s_locInvView >= 0) rlSetUniformMatrix(s_locInvView, invView);
     if (s_locOut   >= 0) rlSetUniform(s_locOut, outSize, RL_SHADER_UNIFORM_IVEC2, 1);
     if (s_locPI    >= 0) rlSetUniform(s_locPI,  paramsI, RL_SHADER_UNIFORM_IVEC4, 1);
+    if (s_locWaterBoxCount >= 0) rlSetUniform(s_locWaterBoxCount, &boxCount, RL_SHADER_UNIFORM_INT, 1);
+    if (s_locWaterBoxMin >= 0) rlSetUniform(s_locWaterBoxMin, boxMin, RL_SHADER_UNIFORM_VEC4, SSR_MAX_WATER_BOXES);
+    if (s_locWaterBoxMax >= 0) rlSetUniform(s_locWaterBoxMax, boxMax, RL_SHADER_UNIFORM_VEC4, SSR_MAX_WATER_BOXES);
     rlvkBindComputeStorageImage(0, s_hitTex.id, 0, false);
     rlComputeShaderDispatch((unsigned int)((s_width + 7) / 8),
                             (unsigned int)((s_height + 7) / 8), 1);

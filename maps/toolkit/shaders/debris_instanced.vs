@@ -14,6 +14,10 @@ uniform float u_debrisDrawDistSq;
 uniform ivec4 u_debrisIds[64];
 uniform int u_contactType;
 uniform vec3 u_lightDir;
+uniform mat4 u_lightVP;
+uniform float u_shadowEnabled;
+uniform mat4 u_staticLightVP;
+uniform float u_staticShadowEnabled;
 
 out vec3 fragPosition;
 out vec3 fragNormal;
@@ -21,9 +25,13 @@ out vec3 fragColor;
 out vec2 fragUV;
 out float fragSeat;
 flat out int material;
+out vec4 v_lightSpace;
+out vec4 v_staticLightSpace;
 
 void main()
 {
+    v_lightSpace = vec4(0.0, 0.0, 0.0, -1.0);
+    v_staticLightSpace = vec4(0.0, 0.0, 0.0, -1.0);
     int id = u_debrisIds[gl_InstanceID >> 2][gl_InstanceID & 3];
     ivec2 address = ivec2((id & 255)*2, id >> 8);
     vec4 pose = texelFetch(u_debrisInstanceTex, address, 0);
@@ -76,5 +84,12 @@ void main()
     material = contact ? -1-u_contactType : int(vertexTexCoord.x);
     fragPosition = world;
     fragNormal = n;
+    if (!contact) {
+        vec4 world4 = vec4(world, 1.0);
+        if (u_shadowEnabled > 0.5)
+            v_lightSpace = u_lightVP * world4;
+        if (u_staticShadowEnabled > 0.5)
+            v_staticLightSpace = u_staticLightVP * world4;
+    }
     gl_Position = mvp * vec4(world,1.0);
 }

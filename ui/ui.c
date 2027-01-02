@@ -321,22 +321,8 @@ void UI_DrawPlayerVitals(int agentId, int healPotions, int manaPotions,
     WuxiaUI_DrawRadialSpotlight((Vector2){ startX + barW * 0.48f, startY + 6.0f * s },
                                 barW * 0.72f, 44.0f * s, ColorAlpha(WUXIA_INK_VOID, 0.62f));
 
-    // Element Crest on left of the bars (layered antique-bronze diamond seal)
-    Color elemCol = ElemColor(agent->currentElement);
-    Vector2 crestC = { startX - 24.0f * s, startY + 11.0f * s };
-    WuxiaUI_DrawDiamond(crestC, 14.5f * s, (Color){ 16, 14, 11, 224 },
-                        agent->taijiActive ? WUXIA_GOLD_BRIGHT : ColorAlpha(elemCol, 0.90f));
-    WuxiaUI_DrawDiamond(crestC, 9.8f * s, ColorAlpha(elemCol, 0.30f), elemCol);
-    WuxiaUI_DrawDiamond(crestC, 5.2f * s, elemCol, WUXIA_TEXT_PRIMARY);
-
-    // Numeric HP & Taiji tag above the bar
-    WuxiaUI_DrawTextMedium(TextFormat("Sinh Lực  %d / %d", (int)hp, (int)maxHp),
-                           startX, startY - 16.0f * s, 11.0f * s, WUXIA_PARCHMENT);
-    if (agent->taijiActive) {
-        WuxiaUI_DrawTextRight("THÁI CỰC", startX + barW, startY - 16.0f * s, 10.8f * s, WUXIA_GOLD_BRIGHT);
-    }
-
-    // Main HP bar — rich cinnabar-lacquer gradient with antique gold damage trail
+    // Main HP bar first so its atlas bar-ink halo merges with the spotlight draw call,
+    // followed by all untextured RL_QUADS (MP/Stam bars + 3 element diamonds) in 1 batch.
     Rectangle hpRec = { startX, startY, barW, 9.5f * s };
     WuxiaUI_DrawSleekBar(hpRec, hpRatio, s_hpTrailRatio,
                          (Color){ 148, 38, 32, 255 }, (Color){ 208, 84, 62, 255 }, true);
@@ -353,21 +339,40 @@ void UI_DrawPlayerVitals(int agentId, int healPotions, int manaPotions,
     Color stB = agent->staminaExhausted ? (Color){ 204, 118, 68, 255 } : (Color){ 122, 182, 156, 255 };
     WuxiaUI_DrawSleekBar(stRec, stamRatio, stamRatio, stA, stB, true);
 
+    // Element Crest on left of the bars (layered antique-bronze diamond seal)
+    Color elemCol = ElemColor(agent->currentElement);
+    Vector2 crestC = { startX - 24.0f * s, startY + 11.0f * s };
+    WuxiaUI_DrawDiamond(crestC, 14.5f * s, (Color){ 16, 14, 11, 224 },
+                        agent->taijiActive ? WUXIA_GOLD_BRIGHT : ColorAlpha(elemCol, 0.90f));
+    WuxiaUI_DrawDiamond(crestC, 9.8f * s, ColorAlpha(elemCol, 0.30f), elemCol);
+    WuxiaUI_DrawDiamond(crestC, 5.2f * s, elemCol, WUXIA_TEXT_PRIMARY);
+
+    // Numeric HP & Taiji tag above the bar (single font batch)
+    WuxiaUI_DrawTextMedium(TextFormat("Sinh Lực  %d / %d", (int)hp, (int)maxHp),
+                           startX, startY - 16.0f * s, 11.0f * s, WUXIA_PARCHMENT);
+    if (agent->taijiActive) {
+        WuxiaUI_DrawTextRight("THÁI CỰC", startX + barW, startY - 16.0f * s, 10.8f * s, WUXIA_GOLD_BRIGHT);
+    }
+
     // Quick Potion slots right of the vitals bar (if any)
     if (healPotions >= 0 && manaPotions >= 0) {
         float px = startX + barW + 14.0f * s;
         float py = startY + 10.0f * s;
         float pr = 15.0f * s;
-        if (WuxiaUI_DrawSkillNode((Vector2){ px + pr, py }, pr, WUXIA_ICON_POTION,
-                                  TextFormat("%d", healPotions), "R",
-                                  WUXIA_CRIMSON, healPotions > 0, false, 0.0f, 0.0f, false)) {
-            if (outUseHeal) *outUseHeal = true;
-        }
-        if (WuxiaUI_DrawSkillNode((Vector2){ px + pr * 3.3f, py }, pr, WUXIA_ICON_POTION,
-                                  TextFormat("%d", manaPotions), "F1",
-                                  WUXIA_AZURE, manaPotions > 0, false, 0.0f, 0.0f, false)) {
-            if (outUseMana) *outUseMana = true;
-        }
+        char healBuf[16], manaBuf[16];
+        snprintf(healBuf, sizeof(healBuf), "%d", healPotions);
+        snprintf(manaBuf, sizeof(manaBuf), "%d", manaPotions);
+        WuxiaSkillNodeSpec pots[2] = {
+            { .center = { px + pr, py }, .radius = pr, .icon = WUXIA_ICON_POTION,
+              .shortLabel = healBuf, .hotkey = "R", .elemColor = WUXIA_CRIMSON,
+              .ready = healPotions > 0 },
+            { .center = { px + pr * 3.3f, py }, .radius = pr, .icon = WUXIA_ICON_POTION,
+              .shortLabel = manaBuf, .hotkey = "F1", .elemColor = WUXIA_AZURE,
+              .ready = manaPotions > 0 },
+        };
+        int potClicked = WuxiaUI_DrawSkillNodeBatch(pots, 2);
+        if (potClicked == 0 && outUseHeal) *outUseHeal = true;
+        if (potClicked == 1 && outUseMana) *outUseMana = true;
     }
 }
 
@@ -463,27 +468,33 @@ void UI_DrawOverlay(int agentId) {
     int sw = GetScreenWidth();
     int sh = GetScreenHeight();
 
-    // --- PC Bottom-Right Martial Skill Cluster (same layout as Mobile, with keycaps) ---
+    // --- PC Bottom-Right Martial Skill Cluster (batched across all 11 non-overlapping nodes) ---
     if (self != NULL && !UI_IsTouchControlsEnabled()) {
         UITouchSkillSlot slots[7];
         BuildSlotsFromAgent(agentId, slots);
         TouchCombatLayout L = ComputeCombatClusterLayout(false);
 
-        WuxiaUI_DrawSkillNode(L.attackCenter, L.attackR, WUXIA_ICON_SWORD,
-                              "Đánh", "RMB", WUXIA_GOLD, true,
-                              IsMouseButtonDown(MOUSE_BUTTON_RIGHT), 0.0f, 0.0f, false);
-
-        WuxiaUI_DrawSkillNode(L.khinhCenter, L.khinhR, WUXIA_ICON_WIND_BOOT,
-                              "Nhảy", "Space", WUXIA_JADE, true,
-                              IsKeyDown(KEY_SPACE), 0.0f, 0.0f, false);
-
-        WuxiaUI_DrawSkillNode(L.dodgeCenter, L.dodgeR, WUXIA_ICON_WIND_BOOT,
-                              "Né", "Shift", WUXIA_GOLD, true,
-                              IsKeyDown(KEY_LEFT_SHIFT), 0.0f, 0.0f, false);
-
-        WuxiaUI_DrawSkillNode(L.meditateCenter, L.meditateR, WUXIA_ICON_LOTUS,
-                              "Thiền", "G", WUXIA_AZURE, true,
-                              self->isMeditating, 0.0f, 0.0f, false);
+        WuxiaSkillNodeSpec nodes[11] = {0};
+        nodes[0] = (WuxiaSkillNodeSpec){
+            .center = L.attackCenter, .radius = L.attackR, .icon = WUXIA_ICON_SWORD,
+            .shortLabel = "Đánh", .hotkey = "RMB", .elemColor = WUXIA_GOLD,
+            .ready = true, .active = IsMouseButtonDown(MOUSE_BUTTON_RIGHT),
+        };
+        nodes[1] = (WuxiaSkillNodeSpec){
+            .center = L.khinhCenter, .radius = L.khinhR, .icon = WUXIA_ICON_WIND_BOOT,
+            .shortLabel = "Nhảy", .hotkey = "Space", .elemColor = WUXIA_JADE,
+            .ready = true, .active = IsKeyDown(KEY_SPACE),
+        };
+        nodes[2] = (WuxiaSkillNodeSpec){
+            .center = L.dodgeCenter, .radius = L.dodgeR, .icon = WUXIA_ICON_WIND_BOOT,
+            .shortLabel = "Né", .hotkey = "Shift", .elemColor = WUXIA_GOLD,
+            .ready = true, .active = IsKeyDown(KEY_LEFT_SHIFT),
+        };
+        nodes[3] = (WuxiaSkillNodeSpec){
+            .center = L.meditateCenter, .radius = L.meditateR, .icon = WUXIA_ICON_LOTUS,
+            .shortLabel = "Thiền", .hotkey = "G", .elemColor = WUXIA_AZURE,
+            .ready = true, .active = self->isMeditating,
+        };
 
         static const char *kHotkeys[7] = { "1", "2", "3", "4", "5", "6", "7" };
         for (int k = 0; k < 7; k++) {
@@ -491,16 +502,18 @@ void UI_DrawOverlay(int agentId) {
             float r = isBuff ? L.buffR : L.skillR;
             bool hasSkill = (slots[k].skillIndex >= 0);
             Color col = isBuff ? WUXIA_JADE : (hasSkill ? slots[k].color : WUXIA_TEXT_MUTED);
-            if (isBuff && hasSkill) {
-                DrawRing(L.skillCenter[k], r + 2.0f, r + 3.5f, 0.0f, 360.0f, 28,
-                         ColorAlpha(WUXIA_JADE, slots[k].ready ? 0.45f : 0.14f));
-            }
-            WuxiaUI_DrawSkillNode(L.skillCenter[k], r, WUXIA_ICON_NONE,
-                                  hasSkill ? slots[k].shortLabel : "-", kHotkeys[k],
-                                  col, hasSkill && slots[k].ready,
-                                  IsKeyDown(KEY_ONE + k),
-                                  slots[k].cooldownRemain, slots[k].cooldownTotal, !isBuff);
+            nodes[4 + k] = (WuxiaSkillNodeSpec){
+                .center = L.skillCenter[k], .radius = r, .icon = WUXIA_ICON_NONE,
+                .shortLabel = hasSkill ? slots[k].shortLabel : "-", .hotkey = kHotkeys[k],
+                .elemColor = col, .ready = hasSkill && slots[k].ready,
+                .active = IsKeyDown(KEY_ONE + k),
+                .cooldownRemain = slots[k].cooldownRemain, .cooldownTotal = slots[k].cooldownTotal,
+                .isDiamond = !isBuff,
+                .drawBuffHalo = isBuff && hasSkill,
+                .buffHaloAlpha = slots[k].ready ? 0.45f : 0.14f,
+            };
         }
+        (void)WuxiaUI_DrawSkillNodeBatch(nodes, 11);
     }
 
     // --- Loadout panel (TAB in PvP) ---
@@ -570,13 +583,13 @@ void UI_DrawOverlay(int agentId) {
             Color c = WUXIA_GOLD_BRIGHT;
             for (int layer = 0; layer < 2; layer++) {
                 float r = (layer == 0 ? 13.5f : 7.5f) * pulse;
-                DrawLineEx((Vector2){ p.x, p.y - r }, (Vector2){ p.x + r, p.y }, layer == 0 ? 1.2f : 1.0f, ColorAlpha(c, layer == 0 ? 0.85f : 0.65f));
-                DrawLineEx((Vector2){ p.x + r, p.y }, (Vector2){ p.x, p.y + r }, layer == 0 ? 1.2f : 1.0f, ColorAlpha(c, layer == 0 ? 0.85f : 0.65f));
-                DrawLineEx((Vector2){ p.x, p.y + r }, (Vector2){ p.x - r, p.y }, layer == 0 ? 1.2f : 1.0f, ColorAlpha(c, layer == 0 ? 0.85f : 0.65f));
-                DrawLineEx((Vector2){ p.x - r, p.y }, (Vector2){ p.x, p.y - r }, layer == 0 ? 1.2f : 1.0f, ColorAlpha(c, layer == 0 ? 0.85f : 0.65f));
+                WuxiaUI_DrawLineQuad((Vector2){ p.x, p.y - r }, (Vector2){ p.x + r, p.y }, layer == 0 ? 1.2f : 1.0f, ColorAlpha(c, layer == 0 ? 0.85f : 0.65f));
+                WuxiaUI_DrawLineQuad((Vector2){ p.x + r, p.y }, (Vector2){ p.x, p.y + r }, layer == 0 ? 1.2f : 1.0f, ColorAlpha(c, layer == 0 ? 0.85f : 0.65f));
+                WuxiaUI_DrawLineQuad((Vector2){ p.x, p.y + r }, (Vector2){ p.x - r, p.y }, layer == 0 ? 1.2f : 1.0f, ColorAlpha(c, layer == 0 ? 0.85f : 0.65f));
+                WuxiaUI_DrawLineQuad((Vector2){ p.x - r, p.y }, (Vector2){ p.x, p.y - r }, layer == 0 ? 1.2f : 1.0f, ColorAlpha(c, layer == 0 ? 0.85f : 0.65f));
             }
-            DrawLineEx((Vector2){ p.x - 19.0f, p.y }, (Vector2){ p.x - 15.0f, p.y }, 1.2f, c);
-            DrawLineEx((Vector2){ p.x + 15.0f, p.y }, (Vector2){ p.x + 19.0f, p.y }, 1.2f, c);
+            WuxiaUI_DrawLineQuad((Vector2){ p.x - 19.0f, p.y }, (Vector2){ p.x - 15.0f, p.y }, 1.2f, c);
+            WuxiaUI_DrawLineQuad((Vector2){ p.x + 15.0f, p.y }, (Vector2){ p.x + 19.0f, p.y }, 1.2f, c);
             DrawCircleV(p, 2.0f, c);
         }
     }

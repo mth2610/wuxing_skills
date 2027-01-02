@@ -35,6 +35,7 @@ vec4 FogHash31x4(vec4 px, vec4 py, vec4 pz) {
     return fract((x + y) * z);
 }
 
+#ifndef VOL_FOG_LEAN
 float FogValueNoise3D(vec3 p) {
     vec3 i = floor(p);
     vec3 f = fract(p);
@@ -55,6 +56,7 @@ float FogFbm3D(vec3 p, float detailWeight) {
     }
     return n;
 }
+#endif
 
 // Exact Beer-Lambert segment factor (1 - exp(-tau)) / tau with Taylor limit near 0
 // so pure emissive media (sigma_t == 0) never produce 0/0 NaN.
@@ -101,6 +103,7 @@ float FogWindWisp3D(vec3 worldPos, float speed, float scale, float distToCam) {
     return smoothstep(0.25, 0.75, FogValueNoise2D(p * scale, 11.7));
 }
 
+#ifndef VOL_FOG_LEAN
 // P2.2 Dual-Phase Inverse Domain Warping — coherent temporal evolution without stretching or flicker.
 float FogAdvectModulation(vec3 worldPos, vec3 volCenter, vec3 volExtents, vec4 advParams, float volTime, float distToCam) {
     int mode = int(advParams.x + 0.5);
@@ -268,3 +271,4 @@ float FogApplyCarvers(vec3 pos, float baseDensity) {
     }
     return max(0.0, baseDensity * keepFactor + baseDensity * min(rimBoost, 2.2));
 }
+#endif

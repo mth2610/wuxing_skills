@@ -1087,30 +1087,39 @@ static Mesh Shrub_BuildArchetypeMesh(MapShrubArchetype arch, int lod)
     return m;
 }
 
-static Shader s_shrubShader = {0};
-static unsigned int s_shrubShaderId = 0;
-static int s_shrubLocInstTex = -1;
-static int s_shrubLocWorldOffset = -1;
+static Shader s_shrubShaders[2] = {0};
+static unsigned int s_shrubShaderIds[2] = {0, 0};
+static int s_shrubLocInstTex[2] = {-1, -1};
+static int s_shrubLocWorldOffset[2] = {-1, -1};
+
+static Shader Shrub_GetShaderEx(bool noVfx, int *outSlot)
+{
+    static uintptr_t locsKey[2] = {0};
+    const int slot = noVfx ? 1 : 0;
+    s_shrubShaders[slot] = ResourceManager_LoadShaderVariant(
+        "maps/toolkit/shaders/shrub_instanced.vs",
+        "maps/toolkit/shaders/shrub_foliage.fs",
+        noVfx ? "#define SHRUB_NO_VFX_LIGHTS 1\n" : NULL);
+    Shader sh = s_shrubShaders[slot];
+    if (sh.id != 0 && sh.id != rlGetShaderIdDefault() &&
+        sh.locs && (s_shrubShaderIds[slot] != sh.id ||
+        locsKey[slot] != (uintptr_t)sh.locs))
+    {
+        s_shrubLocInstTex[slot] = GetShaderLocation(sh, "u_shrubInstanceTex");
+        s_shrubLocWorldOffset[slot] = GetShaderLocation(sh, "u_worldOffset");
+        if (!noVfx) VFXLight_RegisterShader(sh);
+        MapShadow_ConfigureShader(sh);
+        (void)Nature_GetCachedLocs(sh);
+        s_shrubShaderIds[slot] = sh.id;
+        locsKey[slot] = (uintptr_t)sh.locs;
+    }
+    if (outSlot) *outSlot = slot;
+    return sh;
+}
 
 static Shader Shrub_GetShader(void)
 {
-    static uintptr_t locsKey = 0;
-    s_shrubShader = ResourceManager_LoadShader(
-        "maps/toolkit/shaders/shrub_instanced.vs",
-        "maps/toolkit/shaders/shrub_foliage.fs");
-    if (s_shrubShader.id != 0 && s_shrubShader.id != rlGetShaderIdDefault() &&
-        s_shrubShader.locs && (s_shrubShaderId != s_shrubShader.id ||
-        locsKey != (uintptr_t)s_shrubShader.locs))
-    {
-        s_shrubLocInstTex = GetShaderLocation(s_shrubShader, "u_shrubInstanceTex");
-        s_shrubLocWorldOffset = GetShaderLocation(s_shrubShader, "u_worldOffset");
-        VFXLight_RegisterShader(s_shrubShader);
-        MapShadow_ConfigureShader(s_shrubShader);
-        (void)Nature_GetCachedLocs(s_shrubShader);
-        s_shrubShaderId = s_shrubShader.id;
-        locsKey = (uintptr_t)s_shrubShader.locs;
-    }
-    return s_shrubShader;
+    return Shrub_GetShaderEx(false, NULL);
 }
 
 typedef struct
@@ -2091,23 +2100,24 @@ void MapProp_DrawShrubSystem(const MapShrubSystem *sys, Vector3 worldOffset,
     if (!anyVisible)
         return;
 
-    Shader sh = Shrub_GetShader();
+    int slot = 0;
+    Shader sh = Shrub_GetShaderEx(!VFXLight_HasActiveOrDebug(), &slot);
     if (!sh.id || !sh.locs || sh.id == rlGetShaderIdDefault())
         return;
 
     Nature_BeginInstanceReceiver(sh);
     Nature_UpdateShader(sh, time, windDirection, windStrength,
                         false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
-    if (s_shrubLocWorldOffset >= 0)
-        SetShaderValue(sh, s_shrubLocWorldOffset, &worldOffset, SHADER_UNIFORM_VEC3);
+    if (s_shrubLocWorldOffset[slot] >= 0)
+        SetShaderValue(sh, s_shrubLocWorldOffset[slot], &worldOffset, SHADER_UNIFORM_VEC3);
 
     const Matrix mvp = MatrixMultiply(MatrixMultiply(rlGetMatrixTransform(), rlGetMatrixModelview()), rlGetMatrixProjection());
     SetShaderValueMatrix(sh, sh.locs[SHADER_LOC_MATRIX_MVP], mvp);
 
-    if (s_shrubLocInstTex >= 0)
+    if (s_shrubLocInstTex[slot] >= 0)
     {
         int unit0 = 0;
-        SetShaderValue(sh, s_shrubLocInstTex, &unit0, SHADER_UNIFORM_INT);
+        SetShaderValue(sh, s_shrubLocInstTex[slot], &unit0, SHADER_UNIFORM_INT);
     }
 
     rlDisableBackfaceCulling();

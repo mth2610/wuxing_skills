@@ -311,7 +311,7 @@ void TAA_Init(int width, int height)
         TAA_InitProgram(&s_taaVars[TAA_VAR_MOVING], src,
                         "#define TAA_NO_DEBUG 1\n#define TAA_NATIVE_RES 1\n");
         TAA_InitProgram(&s_taaVars[TAA_VAR_STATIC_VEL], src,
-                        "#define TAA_NO_DEBUG 1\n#define TAA_STATIC_CAM 1\n#define TAA_NATIVE_RES 1\n");
+                        "#define TAA_NO_DEBUG 1\n#define TAA_STATIC_CAM 1\n#define TAA_NATIVE_RES 1\n#define TAA_VEL_ONLY_FLAGS 1\n");
         TAA_InitProgram(&s_taaVars[TAA_VAR_STATIC_NOVEL], src,
                         "#define TAA_NO_DEBUG 1\n#define TAA_STATIC_CAM 1\n#define TAA_NO_VELOCITY 1\n#define TAA_NATIVE_RES 1\n");
         UnloadFileText(src);
@@ -506,11 +506,12 @@ Texture2D TAA_Resolve(Texture2D currHdr)
         s_historySamples = 0;
     }
     const bool nativeRes = (ow == s_width && oh == s_height);
+    const bool prePassActive = SceneTargets_PrePassPopulatedThisFrame();
     int varIdx = TAA_VAR_FULL;
     if (debugOutput == 0 && nativeRes) {
         if (hasCamReproj < 0.5f && hasVel < 0.5f && s_taaVars[TAA_VAR_STATIC_NOVEL].shader.id)
             varIdx = TAA_VAR_STATIC_NOVEL;
-        else if (hasCamReproj < 0.5f && s_taaVars[TAA_VAR_STATIC_VEL].shader.id)
+        else if (hasCamReproj < 0.5f && !prePassActive && s_taaVars[TAA_VAR_STATIC_VEL].shader.id)
             varIdx = TAA_VAR_STATIC_VEL;
         else if (s_taaVars[TAA_VAR_MOVING].shader.id)
             varIdx = TAA_VAR_MOVING;

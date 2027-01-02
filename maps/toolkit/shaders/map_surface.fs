@@ -39,11 +39,13 @@ uniform float u_regionWaterY;
 #endif
 #if defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
 uniform vec4 u_lamp;
+#ifndef MAP_SURFACE_NO_STONE_WEATHER
 uniform float u_stoneWeather; // 0 off, <1 fired brick, 1 dressed stone; set per baked bucket / textured prim
+#endif
 #endif
 in vec3 surfaceWorld;
 in vec2 fragUV;
-#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TREE) || defined(MAP_SURFACE_APPROACH) || defined(MAP_CART_ROAD) || defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
+#if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_TREE) || defined(MAP_SURFACE_APPROACH) || defined(MAP_CART_ROAD) || defined(MAP_SURFACE_BATCH) || (defined(MAP_SURFACE_VILLAGE) && (!defined(VILLAGE_SURFACE_GRAIN_LUT) || !defined(MAP_SURFACE_NO_STONE_WEATHER)))
 #include "core/shaders/common/noise.glsl"
 #endif
 #ifdef MAP_SURFACE_TREE
@@ -74,9 +76,13 @@ out vec4 finalColor;
 #if defined(MAP_SURFACE_TERRAIN) || defined(MAP_SURFACE_REGION) || defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE) || defined(MAP_SURFACE_TREE) || defined(MAP_SURFACE_APPROACH) || defined(MAP_CART_ROAD)
 #include "maps/toolkit/shaders/terrain_relief.glsl"
 #endif
-#if defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)
+#if (defined(MAP_SURFACE_BATCH) || defined(MAP_SURFACE_VILLAGE)) && !defined(MAP_SURFACE_NO_STONE_WEATHER)
 // Same world-space weathering field as prop_lit rocks (no new sampler: see maps/docs/LANDMINES.md cloud-sampler trap).
 #include "maps/toolkit/shaders/rock_weathering.glsl"
+#endif
+
+#if defined(MAP_SURFACE_VILLAGE) && defined(VILLAGE_SURFACE_GRAIN_LUT)
+uniform sampler2D u_surfaceGrain;
 #endif
 
 #if defined(MAP_SURFACE_TERRAIN) && defined(TERRAIN_SURFACE_GRAIN_LUT)
@@ -917,8 +923,13 @@ void main()
     float damp = 0.0;
     if (vertical > 0.0) {
         // Wall patina, capillary dampness near the ground, and shade under the eaves.
+#if defined(MAP_SURFACE_VILLAGE) && defined(VILLAGE_SURFACE_GRAIN_LUT)
+        float wallMacro = texture(u_surfaceGrain, vec2(surfaceWorld.x * 0.42 + surfaceWorld.z * 0.37, surfaceWorld.y * 0.68) * (1.0 / 16.0)).g;
+        float wallStreak = texture(u_surfaceGrain, vec2((surfaceWorld.x + surfaceWorld.z) * 1.75, surfaceWorld.y * 0.42) * (1.0 / 14.0)).r;
+#else
         float wallMacro = fbm2(vec2(surfaceWorld.x * 0.42 + surfaceWorld.z * 0.37, surfaceWorld.y * 0.68));
         float wallStreak = vnoise(vec2((surfaceWorld.x + surfaceWorld.z) * 1.75, surfaceWorld.y * 0.42));
+#endif
         float dampReach = 1.18 + (wallStreak - 0.5) * 0.34;
         damp = vertical * (1.0 - smoothstep(0.36, dampReach, surfaceWorld.y));
         float eaveBand = vertical * smoothstep(2.05, 2.75, surfaceWorld.y) * (1.0 - smoothstep(2.95, 3.35, surfaceWorld.y));
@@ -929,11 +940,15 @@ void main()
         color.rgb *= mix(1.0, 0.84, eaveBand * 0.72);
     }
     float roof = smoothstep(2.4, 3.2, surfaceWorld.y) * max(up, 0.0);
-    // Roof weathering variation: only run 3-octave fbm2 on elevated roofs (y > 2.4m),
-    // saving 3 vnoise() calls on every vertical wall and ground courtyard apron pixel.
+    // Roof weathering variation: only run on elevated roofs (y > 2.4m),
+    // saving work on every vertical wall and ground courtyard apron pixel.
     float roofPatina = 0.4375;
     if (roof > 0.001) {
+#if defined(MAP_SURFACE_VILLAGE) && defined(VILLAGE_SURFACE_GRAIN_LUT)
+        roofPatina = texture(u_surfaceGrain, (surfaceWorld.xz * 0.55 + vec2(surfaceWorld.y * 0.35)) * (1.0 / 16.0)).g;
+#else
         roofPatina = fbm2(surfaceWorld.xz * 0.55 + vec2(surfaceWorld.y * 0.35));
+#endif
         color.rgb *= mix(1.0, 0.84 + 0.28 * roofPatina, roof * 0.68);
     }
     // Keep straw thatch matte (rough 0.86); reserve subtle ceramic sheen for darker fired clay tiles
@@ -944,14 +959,18 @@ void main()
         float spec = clamp(dot(litNormal, halfSum * inversesqrt(max(dot(halfSum, halfSum), 1e-8))), 0.0, 1.0);
         float a2Base = clamp(2.0 / (9.0 + 2.0) + specNormVar * 0.90, 0.0025, 1.0);
         float pBase = max(2.0 / a2Base - 2.0, 2.0);
-        float a2Tile = clamp(2.0 / (34.0 + 2.0) + specNormVar * 1.15, 0.0025, 1.0);
-        float pTile = max(2.0 / a2Tile - 2.0, 2.0);
         float safeSpec = max(spec, 1e-4);
         spec9 = pow(safeSpec, pBase) * SpecAA_EnergyRatio(9.0, pBase);
-        float s34 = pow(safeSpec, pTile) * SpecAA_EnergyRatio(34.0, pTile);
+        float s34 = 0.0;
+        if (isTileRoof > 0.001) {
+            float a2Tile = clamp(2.0 / (34.0 + 2.0) + specNormVar * 1.15, 0.0025, 1.0);
+            float pTile = max(2.0 / a2Tile - 2.0, 2.0);
+            s34 = pow(safeSpec, pTile) * SpecAA_EnergyRatio(34.0, pTile);
+        }
         float roughVar = 0.65 + 0.70 * roofPatina;
         lightMul += direct * shadow * (mix(0.018 * spec9, 0.012 * spec9, roof) * roughVar + 0.12 * s34 * isTileRoof);
     }
+#ifndef MAP_SURFACE_NO_STONE_WEATHER
     if (u_stoneWeather > 0.001) {
         // Dressed stone (paving, plinths, well, lantern) shares the rock system's
         // continuous world-space field at the same scale, so moss/mineral patches
@@ -976,6 +995,7 @@ void main()
         color.rgb = mix(color.rgb, weathered, u_stoneWeather);
         lightMul += direct * shadow * spec9 * 0.06 * u_stoneWeather * damp;
     }
+#endif
 #endif
     finalColor = vec4(color.rgb * lightMul, color.a);
 #ifndef MAP_SURFACE_NO_CLUSTERED

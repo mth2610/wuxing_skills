@@ -219,6 +219,9 @@ static unsigned int s_natureGrassStateVersion = 1;
 static const float kNatureMacroWorldSize = 64.0f;
 static const float kNatureMacroInterval = 1.0f / 10.0f;
 static bool s_hadVisibleWaterThisFrame = false;
+#define NATURE_MAX_VISIBLE_WATER_BOXES 8
+static BoundingBox s_visibleWaterBoxes[NATURE_MAX_VISIBLE_WATER_BOXES];
+static int s_visibleWaterBoxCount = 0;
 static Vector2 s_natureMacroTimeRange = {0};
 static WindMacroConfig s_natureMacroCachedConfig = {0};
 static Texture2D s_natureMacroTexture = {0};
@@ -826,6 +829,7 @@ void MapProp_ResetNatureRenderStats(void)
 {
     s_natureRenderStats = (MapNatureRenderStats){0};
     s_hadVisibleWaterThisFrame = false;
+    s_visibleWaterBoxCount = 0;
     s_natureRenderFrameId++;
     if (s_natureRenderFrameId == 0)
         s_natureRenderFrameId = 1;
@@ -834,6 +838,16 @@ void MapProp_ResetNatureRenderStats(void)
 bool MapProp_HadVisibleWaterThisFrame(void)
 {
     return s_hadVisibleWaterThisFrame;
+}
+
+int MapProp_GetVisibleWaterBoxes(BoundingBox *outBoxes, int maxBoxes)
+{
+    if (!outBoxes || maxBoxes <= 0 || s_visibleWaterBoxCount <= 0)
+        return 0;
+    const int n = s_visibleWaterBoxCount < maxBoxes ? s_visibleWaterBoxCount : maxBoxes;
+    for (int i = 0; i < n; ++i)
+        outBoxes[i] = s_visibleWaterBoxes[i];
+    return n;
 }
 
 MapNatureRenderStats MapProp_GetNatureRenderStats(void)

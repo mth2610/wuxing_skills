@@ -223,6 +223,16 @@ static Matrix VFXLight_ShaderSpaceMatrix(void)
     return m;
 }
 
+static float s_vfxLightDbgMode = 0.0f;
+static bool s_vfxLightDbgModeReg = false;
+
+bool VFXLight_HasActiveOrDebug(void)
+{
+    int active = 0;
+    VFXLight_GetStats(&active, NULL);
+    return active > 0 || s_vfxLightDbgMode > 0.5f;
+}
+
 void VFXLight_BindToShader(Shader shader, int maxLights)
 {
     VFXLightShaderSlot *slot = VFXLight_SlotFor(shader);
@@ -266,11 +276,9 @@ void VFXLight_BindToShader(Shader shader, int maxLights)
     if (slot->locGain >= 0)
         SetShaderValue(shader, slot->locGain, &s_gain, SHADER_UNIFORM_FLOAT);
 
-    static float s_dbgMode = 0.0f;
-    static bool s_dbgModeReg = false;
-    if (!s_dbgModeReg) { s_dbgModeReg = true; Tuning_RegisterFloat("vfx_light_debug_mode", &s_dbgMode, 0.0f); }
+    if (!s_vfxLightDbgModeReg) { s_vfxLightDbgModeReg = true; Tuning_RegisterFloat("vfx_light_debug_mode", &s_vfxLightDbgMode, 0.0f); }
     if (slot->locDebug >= 0)
-        SetShaderValue(shader, slot->locDebug, &s_dbgMode, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(shader, slot->locDebug, &s_vfxLightDbgMode, SHADER_UNIFORM_FLOAT);
 
     // The numbers as uploaded, once a second, while any debug view is on. Every
     // round of this bug was an argument about what the shader receives; one line
@@ -278,7 +286,7 @@ void VFXLight_BindToShader(Shader shader, int maxLights)
     // is post-conversion, so a wrong SPACE shows up as a coordinate that has no
     // business being there. Rate-limited, not edge-triggered: the values move
     // every frame, and "it changed" is not the question.
-    if (s_dbgMode > 0.5f)
+    if (s_vfxLightDbgMode > 0.5f)
     {
         static double s_lastLog = -1.0;
         double now = GetTime();
@@ -287,7 +295,7 @@ void VFXLight_BindToShader(Shader shader, int maxLights)
             s_lastLog = now;
             TraceLog(LOG_INFO, "VFXLIGHT: upload sh=%u count=%d gain=%.2f dbg=%.1f "
                                "L0 pos=(%.2f,%.2f,%.2f) r=%.2f col=(%.2f,%.2f,%.2f)",
-                     shader.id, count, (double)s_gain, (double)s_dbgMode,
+                     shader.id, count, (double)s_gain, (double)s_vfxLightDbgMode,
                      (double)pos[0], (double)pos[1], (double)pos[2], (double)pos[3],
                      (double)col[0], (double)col[1], (double)col[2]);
         }

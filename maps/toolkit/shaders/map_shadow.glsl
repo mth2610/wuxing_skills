@@ -314,9 +314,23 @@ float MapShadowFilteredVisibility(highp sampler2D mapTexture, vec2 uv,
                                   float compareDepth, float texelSize,
                                   float radiusScale, float thinFeatureBoost)
 {
+#ifdef MAP_SHADOW_FILTER_QUALITY
+    if (!(texelSize > 0.0 && texelSize <= 1.0))
+        return MapShadowCompare(mapTexture, uv, compareDepth);
+#if MAP_SHADOW_FILTER_QUALITY < 2
+    float resolution = 1.0 / max(texelSize, 0.0000001);
+    return MapShadowCompareBilinearTexel(mapTexture, uv * resolution - 0.5, compareDepth, texelSize);
+#elif MAP_SHADOW_FILTER_QUALITY >= 3
+    return MapShadowComparePCSS(mapTexture, uv, compareDepth, texelSize, radiusScale, thinFeatureBoost);
+#else
+    return MapShadowFilteredVisibilityTier(mapTexture, uv, compareDepth, texelSize,
+                                           radiusScale, thinFeatureBoost, 2.0);
+#endif
+#else
     return MapShadowFilteredVisibilityTier(mapTexture, uv, compareDepth, texelSize,
                                            radiusScale, thinFeatureBoost,
                                            MAP_SHADOW_QUALITY);
+#endif
 }
 
 float MapShadowCoverageFadeWidth(vec2 uv, float width)
@@ -392,6 +406,10 @@ float MapShadowStaticFilter(highp sampler2D mapTexture, vec2 uv,
     if (!(texelSize > 0.0 && texelSize <= 1.0))
         return MapShadowCompare(mapTexture, uv, compareDepth);
 #if MAP_STATIC_SHADOW_FILTER_CAP <= 1
+    return MapShadowCompareBilinear(mapTexture, uv, compareDepth, texelSize);
+#elif defined(MAP_SHADOW_FILTER_QUALITY) && MAP_SHADOW_FILTER_QUALITY >= 2
+    return MapShadowCompareBSpline3x3(mapTexture, uv, compareDepth, texelSize, 0.0);
+#elif defined(MAP_SHADOW_FILTER_QUALITY) && MAP_SHADOW_FILTER_QUALITY < 2
     return MapShadowCompareBilinear(mapTexture, uv, compareDepth, texelSize);
 #else
     if (MAP_SHADOW_QUALITY < 1.5)

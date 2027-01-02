@@ -19,6 +19,11 @@ void      SSR_Render(Texture2D sceneColorTex, Texture2D linearDepthTex,
                      Texture2D gbufferNormalTex, Texture2D velocityTex,
                      Camera3D camera);
 
+// Optional world-space bounding boxes of visible water surfaces when rendering
+// water-only SSR (no G-Buffer). Restricts raymarching/resolve to water pixels
+// without affecting reflections on water or G-Buffer specular surfaces.
+void      SSR_SetWaterBounds(const BoundingBox *boxes, int count);
+
 void      SSR_SetEnabled(bool enabled);
 bool      SSR_IsEnabled(void);
 Texture2D SSR_GetTexture(void);

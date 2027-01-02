@@ -3897,8 +3897,9 @@ static void VkSceneSortVisible(int *order, float *dist, int count)
     }
 }
 
-void VillageScene_DrawOpaque(VillageScene *scene, Vector3 eye, MapSurfaceShader staticShader,
-                             const MapSurfaceLightingState *surfaceState, int debugView, bool useBaked)
+void VillageScene_DrawOpaqueEx(VillageScene *scene, Vector3 eye, MapSurfaceShader staticShader,
+                               MapSurfaceShader noStoneShader, Texture2D surfaceGrain,
+                               const MapSurfaceLightingState *surfaceState, int debugView, bool useBaked)
 {
     if (!scene || !scene->groups || !surfaceState) return;
     scene->visCount = 0;
@@ -3923,30 +3924,54 @@ void VillageScene_DrawOpaque(VillageScene *scene, Vector3 eye, MapSurfaceShader 
     if (scene->visCount <= 0) return;
     VkSceneSortVisible(scene->visOrder, scene->visDist, scene->visCount);
     const bool useLamp = (surfaceState->night > 0.0f);
-    MapSurface_Begin(staticShader, surfaceState, debugView, false);
-    if (!useLamp) MapSurface_SetLamp(staticShader, (Vector4){0, 0, 0, 0});
-    MapSurface_SetStoneWeather(staticShader, 0.0f);
+    const bool splitNoStone = (noStoneShader.shader.id != 0 && noStoneShader.shader.id != staticShader.shader.id);
+    MapSurfaceShader primarySh = splitNoStone ? noStoneShader : staticShader;
+    MapSurface_Begin(primarySh, surfaceState, debugView, false);
+    if (!useLamp) MapSurface_SetLamp(primarySh, (Vector4){0, 0, 0, 0});
+    if (!splitNoStone) MapSurface_SetStoneWeather(primarySh, 0.0f);
+    bool stoneBegun = !splitNoStone;
+    bool activeIsStone = !splitNoStone;
+
     MaterialMap maps[12] = {0};
-    Material mat = {.shader = staticShader.shader, .maps = maps};
+    Material mat = {.shader = primarySh.shader, .maps = maps};
     maps[MATERIAL_MAP_DIFFUSE].color = WHITE;
     MapShadow_AttachMaterial(&mat);
     const Texture2D defaultTex = {rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
     const Texture2D cloudNoise = Environment_GetCloudShadowFrame().noiseTexture;
     maps[MATERIAL_MAP_METALNESS].texture = cloudNoise.id ? cloudNoise : defaultTex;
+    maps[MATERIAL_MAP_EMISSION].texture = surfaceGrain.id ? surfaceGrain : defaultTex;
     float prevStoneWeather = -1.0f;
     for (int v = 0; v < scene->visCount; ++v) {
         const int i = scene->visOrder[v];
         if (!scene->baked[i].opaqueReady) continue;
-        bool lampSet = false;
+        bool lampSetNoStone = false;
+        bool lampSetStone = false;
         const VillageBakedGroup *bg = &scene->baked[i];
         for (int b = 0; b < bg->bucketCount; ++b) {
             if (bg->buckets[b].alphaBlended || !MapProp_IsBoxVisible(bg->buckets[b].bounds)) continue;
             const float stoneWeather = bg->buckets[b].stoneWeather;
-            if (stoneWeather != prevStoneWeather || (useLamp && !lampSet)) {
-                rlEnableShader(staticShader.shader.id);
-                if (useLamp && !lampSet) { MapSurface_SetLamp(staticShader, scene->groups[i].lamp); lampSet = true; }
-                MapSurface_SetStoneWeather(staticShader, stoneWeather);
-                prevStoneWeather = stoneWeather;
+            const bool wantStone = !splitNoStone || (stoneWeather > 0.001f);
+            MapSurfaceShader curSh = wantStone ? staticShader : noStoneShader;
+            if (wantStone && !stoneBegun) {
+                MapSurface_Begin(staticShader, surfaceState, debugView, false);
+                if (!useLamp) MapSurface_SetLamp(staticShader, (Vector4){0, 0, 0, 0});
+                stoneBegun = true;
+                activeIsStone = true;
+                mat.shader = staticShader.shader;
+                prevStoneWeather = -1.0f;
+            } else if (wantStone != activeIsStone) {
+                rlEnableShader(curSh.shader.id);
+                activeIsStone = wantStone;
+                mat.shader = curSh.shader;
+            }
+            bool *lampSet = wantStone ? &lampSetStone : &lampSetNoStone;
+            if ((wantStone && stoneWeather != prevStoneWeather) || (useLamp && !(*lampSet))) {
+                rlEnableShader(curSh.shader.id);
+                if (useLamp && !(*lampSet)) { MapSurface_SetLamp(curSh, scene->groups[i].lamp); *lampSet = true; }
+                if (wantStone) {
+                    MapSurface_SetStoneWeather(curSh, stoneWeather);
+                    prevStoneWeather = stoneWeather;
+                }
             }
             maps[MATERIAL_MAP_DIFFUSE].texture = bg->buckets[b].texture.id ? bg->buckets[b].texture : defaultTex;
             DrawMesh(bg->buckets[b].mesh, mat, MatrixIdentity());
@@ -3955,10 +3980,17 @@ void VillageScene_DrawOpaque(VillageScene *scene, Vector3 eye, MapSurfaceShader 
     EndShaderMode();
 }
 
-void VillageScene_DrawOverlayAndDynamic(VillageScene *scene, MapSurfaceShader staticShader,
-                                        MapSurfaceShader batchShader,
-                                        const MapSurfaceLightingState *surfaceState,
-                                        int debugView, bool useBaked)
+void VillageScene_DrawOpaque(VillageScene *scene, Vector3 eye, MapSurfaceShader staticShader,
+                             const MapSurfaceLightingState *surfaceState, int debugView, bool useBaked)
+{
+    VillageScene_DrawOpaqueEx(scene, eye, staticShader, (MapSurfaceShader){0}, (Texture2D){0},
+                              surfaceState, debugView, useBaked);
+}
+
+void VillageScene_DrawOverlayAndDynamicEx(VillageScene *scene, MapSurfaceShader staticShader,
+                                          MapSurfaceShader batchShader, Texture2D surfaceGrain,
+                                          const MapSurfaceLightingState *surfaceState,
+                                          int debugView, bool useBaked)
 {
     if (!scene || !scene->groups || !surfaceState) return;
     if (useBaked && staticShader.shader.id != 0) {
@@ -3974,6 +4006,7 @@ void VillageScene_DrawOverlayAndDynamic(VillageScene *scene, MapSurfaceShader st
             const Texture2D defaultTex = {rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
             const Texture2D cloudNoise = Environment_GetCloudShadowFrame().noiseTexture;
             maps[MATERIAL_MAP_METALNESS].texture = cloudNoise.id ? cloudNoise : defaultTex;
+            maps[MATERIAL_MAP_EMISSION].texture = surfaceGrain.id ? surfaceGrain : defaultTex;
             for (int v = scene->visCount-1; v >= 0; --v) {
                 const int i = scene->visOrder[v];
                 if (!scene->baked[i].opaqueReady) continue;
@@ -4032,6 +4065,15 @@ void VillageScene_DrawOverlayAndDynamic(VillageScene *scene, MapSurfaceShader st
         VillageKit_SetStoneWeatherShader(NULL);
         if (batchShader.shader.id) EndShaderMode();
     }
+}
+
+void VillageScene_DrawOverlayAndDynamic(VillageScene *scene, MapSurfaceShader staticShader,
+                                        MapSurfaceShader batchShader,
+                                        const MapSurfaceLightingState *surfaceState,
+                                        int debugView, bool useBaked)
+{
+    VillageScene_DrawOverlayAndDynamicEx(scene, staticShader, batchShader, (Texture2D){0},
+                                         surfaceState, debugView, useBaked);
 }
 
 void VillageScene_DrawShadowCasters(VillageScene *scene, Shader depthShader,

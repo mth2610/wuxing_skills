@@ -6,7 +6,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SHADERS = ROOT / "maps/toolkit/shaders"
-VARIANTS = ("", "BATCH", "BATCH_LEAN", "VILLAGE", "VILLAGE_LEAN", "TERRAIN", "TERRAIN_EARTH", "TERRAIN_PACKED_LEAN", "REGION", "REGION_LEAN", "APPROACH", "CART_ROAD", "TREE")
+VARIANTS = ("", "BATCH", "BATCH_LEAN", "VILLAGE", "VILLAGE_LEAN", "VILLAGE_NO_STONE_LUT", "TERRAIN", "TERRAIN_EARTH", "TERRAIN_PACKED_LEAN", "REGION", "REGION_LEAN", "APPROACH", "CART_ROAD", "TREE")
 
 
 def expand(path):
@@ -27,11 +27,19 @@ def link_pair(vertex, fragment, variants=("",), defines=""):
                 elif variant == "TERRAIN_PACKED_LEAN":
                     header += ("#define MAP_SURFACE_TERRAIN 1\n#define TERRAIN_EARTH_TEXTURE 1\n"
                                "#define TERRAIN_PACKED_EARTH_GRAVEL 1\n#define TERRAIN_SURFACE_GRAIN_LUT 1\n"
+                               "#define MAP_SHADOW_FILTER_QUALITY 3\n"
                                "#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n")
                 elif variant == "REGION_LEAN":
-                    header += "#define MAP_SURFACE_REGION 1\n#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n"
+                    header += ("#define MAP_SURFACE_REGION 1\n#define MAP_SHADOW_FILTER_QUALITY 3\n"
+                               "#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n")
                 elif variant == "VILLAGE_LEAN":
-                    header += "#define MAP_SURFACE_VILLAGE 1\n#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n"
+                    header += ("#define MAP_SURFACE_VILLAGE 1\n#define VILLAGE_SURFACE_GRAIN_LUT 1\n"
+                               "#define MAP_SHADOW_FILTER_QUALITY 3\n"
+                               "#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n")
+                elif variant == "VILLAGE_NO_STONE_LUT":
+                    header += ("#define MAP_SURFACE_VILLAGE 1\n#define VILLAGE_SURFACE_GRAIN_LUT 1\n"
+                               "#define MAP_SURFACE_NO_STONE_WEATHER 1\n#define MAP_SHADOW_FILTER_QUALITY 3\n"
+                               "#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n")
                 elif variant == "BATCH_LEAN":
                     header += "#define MAP_SURFACE_BATCH 1\n#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n"
                 elif variant == "CART_ROAD":
@@ -73,6 +81,21 @@ def test_landscape_links():
                              ("water_surface", "water_surface"),
                              ("water_bed", "water_bed")):
         link_pair(vertex, fragment)
+    link_pair("nature_lit_parametric_gl", "nature_opaque",
+              defines="#define NATURE_NO_GRASS_STATE 1\n#define NATURE_NO_DEBUG 1\n#define NATURE_NO_VFX_LIGHTS 1\n")
+    link_pair("nature_shadow_parametric", "nature_shadow",
+              defines="#define NATURE_SHADOW_SOLID 1\n#define NATURE_NO_GRASS_STATE 1\n")
+    link_pair("debris_instanced", "debris",
+              defines="#define DEBRIS_NO_VFX_LIGHTS 1\n")
+    link_pair("flower_parametric", "flower_parametric",
+              defines="#define NATURE_NO_VFX_LIGHTS 1\n")
+    link_pair("flower_parametric_shadow", "nature_shadow",
+              defines="#define NATURE_SHADOW_SOLID 1\n")
+    link_pair("shrub_instanced", "shrub_foliage",
+              defines="#define SHRUB_NO_VFX_LIGHTS 1\n")
+    for tree_pass in ("TREE_PASS_BARK", "TREE_PASS_FOLIAGE", "TREE_PASS_CARD"):
+        link_pair("tree_instanced", "tree_foliage",
+                  defines=f"#define {tree_pass} 1\n#define TREE_NO_DYNAMIC_LIGHTS 1\n#define TREE_NO_DEBUG 1\n")
 
 
 def test_full_biome_links():

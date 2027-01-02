@@ -15,8 +15,12 @@ uniform sampler2D u_gbufNormalTex;
 uniform mat4  u_view;
 uniform mat4  u_proj;
 uniform mat4  u_invProj;
+uniform mat4  u_invView;
 uniform ivec2 u_outSize;
 uniform ivec4 u_paramsI; // x=maxSteps, y=Hi-Z texture level (-1 if unavailable), z=hasGbuf, w=frameIdx
+uniform int   u_waterBoxCount;
+uniform vec4  u_waterBoxMin[8];
+uniform vec4  u_waterBoxMax[8];
 
 float SSR_IGN(vec2 px, float frame) {
     vec2 p = px + vec2(5.588238, 5.588238) * mod(frame, 64.0);
@@ -81,14 +85,32 @@ void main() {
 
     vec2 invRes = 1.0 / vec2(u_outSize);
     vec2 uv = (vec2(coord) + 0.5) * invRes;
+    bool waterOnly = (u_paramsI.z == 0 && u_waterBoxCount > 0);
     float z = textureLod(u_linearDepthTex, uv, 0.0).r;
     if (!(z > 0.1 && z < 450.0)) {
-        imageStore(u_outHit, coord, vec4(0.0));
+        imageStore(u_outHit, coord, vec4(0.0, 0.0, waterOnly ? -1.0 : 0.0, 0.0));
         return;
     }
 
-    vec2 depthInvRes = 1.0 / max(vec2(textureSize(u_linearDepthTex, 0)), vec2(1.0));
     vec3 posV = SSR_ReconstructViewPos(uv, z);
+    if (waterOnly) {
+        vec3 wp = (u_invView * vec4(posV, 1.0)).xyz;
+        bool inWater = false;
+        int nBoxes = min(u_waterBoxCount, 8);
+        for (int b = 0; b < 8; ++b) {
+            if (b >= nBoxes) break;
+            if (all(greaterThanEqual(wp, u_waterBoxMin[b].xyz)) &&
+                all(lessThanEqual(wp, u_waterBoxMax[b].xyz))) {
+                inWater = true;
+                break;
+            }
+        }
+        if (!inWater) {
+            imageStore(u_outHit, coord, vec4(0.0, 0.0, -1.0, 0.0));
+            return;
+        }
+    }
+    vec2 depthInvRes = 1.0 / max(vec2(textureSize(u_linearDepthTex, 0)), vec2(1.0));
     vec3 V = normalize(-posV);
 
     vec3 Nv;

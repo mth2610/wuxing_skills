@@ -387,10 +387,17 @@ void VillageScene_Sync(VillageScene *scene, const MapLightingController *lightin
                        void (*beforeGroupBake)(bool shadowPass, void *ctx), void *bakeCtx);
 void VillageScene_DrawOpaque(VillageScene *scene, Vector3 eye, MapSurfaceShader staticShader,
                              const MapSurfaceLightingState *surfaceState, int debugView, bool useBaked);
+void VillageScene_DrawOpaqueEx(VillageScene *scene, Vector3 eye, MapSurfaceShader staticShader,
+                               MapSurfaceShader noStoneShader, Texture2D surfaceGrain,
+                               const MapSurfaceLightingState *surfaceState, int debugView, bool useBaked);
 void VillageScene_DrawOverlayAndDynamic(VillageScene *scene, MapSurfaceShader staticShader,
                                         MapSurfaceShader batchShader,
                                         const MapSurfaceLightingState *surfaceState,
                                         int debugView, bool useBaked);
+void VillageScene_DrawOverlayAndDynamicEx(VillageScene *scene, MapSurfaceShader staticShader,
+                                          MapSurfaceShader batchShader, Texture2D surfaceGrain,
+                                          const MapSurfaceLightingState *surfaceState,
+                                          int debugView, bool useBaked);
 void VillageScene_DrawShadowCasters(VillageScene *scene, Shader depthShader,
                                     bool staticPass, Matrix lightVP, bool useBaked);
 

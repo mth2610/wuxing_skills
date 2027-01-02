@@ -43,6 +43,7 @@ static bool            s_temporalEnabled = true;
 static bool            s_volHistoryValid = false;
 static unsigned int    s_temporalFrameIdx = 0;
 static Shader          s_raymarchShader;
+static Shader          s_raymarchLeanShader;
 static Shader          s_compositeShader;
 static Shader          s_heightFogCompositeShader;
 static Shader          s_heightFogShader;
@@ -89,51 +90,56 @@ static int s_locHfVolTime;
 static int s_locHfCarverCount;
 static int s_locHfCarvA, s_locHfCarvB, s_locHfCarvC, s_locHfCarvD;
 
-// Uniform locations — raymarch
-static int s_locShadowMap;
-static int s_locStaticShadowMap;
-static int s_locShadowEnabled;
-static int s_locStaticShadowEnabled;
-static int s_locInvViewProj;
-static int s_locOrthographic, s_locDepthFar;
-static int s_locLightVP;
-static int s_locStaticLightVP;
-static int s_locCamPos;
-static int s_locSunDir;
-static int s_locSunColor;
-static int s_locFogColor;
-static int s_locFogDensity;
-static int s_locFogStart;
-static int s_locFogFocus;
-static int s_locFogForward;
-static int s_locViewForward;
-static int s_locFogSpan;
-static int s_locDistantCoverage;
-static int s_locHeightFalloff;
-static int s_locBaseAltitude;
-static int s_locSigmoidEnabled;
-static int s_locSigmoidParams;
-static int s_locMieAnisotropy;
-static int s_locGodRayIntensity;
-static int s_locMaxDist;
-static int s_locStepCount;
-static int s_locScreenRes;
-static int s_locJitterTex;
-static int s_locJitterTexel;
-static int s_locVolumeCount;
-static int s_locVolPosShape;
-static int s_locVolExtentsDense;
-static int s_locVolColorSoft;
-static int s_locVolAdvect;
-static int s_locWindTravel;
-static int s_locLayerVariation;
-static int s_locVolEmit;
-static int s_locVolOptics;
-static int s_locVolYBounds;
-static int s_locVolTime;
-static int s_locCarverCount;
-static int s_locCarvA, s_locCarvB, s_locCarvC, s_locCarvD;
-static int s_locTemporalEnabled, s_locTemporalPhase, s_locPrevViewProj, s_locPrevVolTex, s_locPrevDepthTex;
+// Uniform locations — raymarch (shared struct for full & VOL_FOG_LEAN variants)
+typedef struct {
+    int shadowMap;
+    int staticShadowMap;
+    int shadowEnabled;
+    int staticShadowEnabled;
+    int invViewProj;
+    int orthographic, depthFar;
+    int lightVP;
+    int staticLightVP;
+    int camPos;
+    int sunDir;
+    int sunColor;
+    int fogColor;
+    int fogDensity;
+    int fogStart;
+    int fogFocus;
+    int fogForward;
+    int viewForward;
+    int fogSpan;
+    int distantCoverage;
+    int heightFalloff;
+    int baseAltitude;
+    int sigmoidEnabled;
+    int sigmoidParams;
+    int mieAnisotropy;
+    int godRayIntensity;
+    int maxDist;
+    int stepCount;
+    int screenRes;
+    int jitterTex;
+    int jitterTexel;
+    int volumeCount;
+    int volPosShape;
+    int volExtentsDense;
+    int volColorSoft;
+    int volAdvect;
+    int windTravel;
+    int layerVariation;
+    int volEmit;
+    int volOptics;
+    int volYBounds;
+    int volTime;
+    int carverCount;
+    int carvA, carvB, carvC, carvD;
+    int temporalEnabled, temporalPhase, prevViewProj, prevVolTex, prevDepthTex;
+} FogRaymarchLocs;
+
+static FogRaymarchLocs s_rayLocs;
+static FogRaymarchLocs s_rayLeanLocs;
 
 // Uniform locations — composite
 static int s_locCompFullDepth;
@@ -160,13 +166,74 @@ static int FogShaderArrayLoc(Shader shader, const char *base) {
     return FogShaderLocation(shader, buf);
 }
 
-static Shader FogLoadPreprocessedShader(const char *fsPath) {
+static Shader FogLoadPreprocessedShaderWithDefines(const char *fsPath, const char *defines) {
     if (!fsPath) return (Shader){0};
-    char *src = ShaderPreprocessor_Load(fsPath);
-    if (!src) return LoadShader(NULL, fsPath);
+    char *src = (defines && defines[0])
+                    ? ShaderPreprocessor_LoadWithDefines(fsPath, defines)
+                    : ShaderPreprocessor_Load(fsPath);
+    if (!src) return (defines && defines[0]) ? (Shader){0} : LoadShader(NULL, fsPath);
     Shader sh = LoadShaderFromMemory(NULL, src);
     RL_FREE(src);
     return sh;
+}
+
+static Shader FogLoadPreprocessedShader(const char *fsPath) {
+    return FogLoadPreprocessedShaderWithDefines(fsPath, NULL);
+}
+
+static void FogPopulateRaymarchLocs(Shader sh, FogRaymarchLocs *L) {
+    L->depthFar            = FogShaderLocation(sh, "u_depthFar");
+    L->shadowMap           = FogShaderLocation(sh, "u_shadowMap");
+    L->staticShadowMap     = FogShaderLocation(sh, "u_staticShadowMap");
+    L->shadowEnabled       = FogShaderLocation(sh, "u_shadowEnabled");
+    L->staticShadowEnabled = FogShaderLocation(sh, "u_staticShadowEnabled");
+    L->invViewProj         = FogShaderLocation(sh, "u_invViewProj");
+    L->orthographic        = FogShaderLocation(sh, "u_orthographic");
+    L->lightVP             = FogShaderLocation(sh, "u_lightVP");
+    L->staticLightVP       = FogShaderLocation(sh, "u_staticLightVP");
+    L->camPos              = FogShaderLocation(sh, "u_camPos");
+    L->sunDir              = FogShaderLocation(sh, "u_sunDir");
+    L->sunColor            = FogShaderLocation(sh, "u_sunColor");
+    L->fogColor            = FogShaderLocation(sh, "u_fogColor");
+    L->fogDensity          = FogShaderLocation(sh, "u_fogDensity");
+    L->fogStart            = FogShaderLocation(sh, "u_fogStart");
+    L->fogFocus            = FogShaderLocation(sh, "u_fogFocus");
+    L->viewForward         = FogShaderLocation(sh, "u_viewForward");
+    L->fogForward          = FogShaderLocation(sh, "u_fogForward");
+    L->fogSpan             = FogShaderLocation(sh, "u_fogSpan");
+    L->distantCoverage     = FogShaderLocation(sh, "u_distantCoverage");
+    L->heightFalloff       = FogShaderLocation(sh, "u_heightFalloff");
+    L->baseAltitude        = FogShaderLocation(sh, "u_baseAltitude");
+    L->sigmoidEnabled      = FogShaderLocation(sh, "u_sigmoidEnabled");
+    L->sigmoidParams       = FogShaderLocation(sh, "u_sigmoidParams");
+    L->mieAnisotropy       = FogShaderLocation(sh, "u_mieAnisotropy");
+    L->godRayIntensity     = FogShaderLocation(sh, "u_godRayIntensity");
+    L->maxDist             = FogShaderLocation(sh, "u_maxDist");
+    L->stepCount           = FogShaderLocation(sh, "u_stepCount");
+    L->screenRes           = FogShaderLocation(sh, "u_screenResolution");
+    L->jitterTex           = FogShaderLocation(sh, "u_jitterTex");
+    L->jitterTexel         = FogShaderLocation(sh, "u_jitterTexel");
+    L->volumeCount         = FogShaderLocation(sh, "u_volumeCount");
+    L->volPosShape         = FogShaderArrayLoc(sh, "u_volPosShape");
+    L->volExtentsDense     = FogShaderArrayLoc(sh, "u_volExtentsDense");
+    L->volColorSoft        = FogShaderArrayLoc(sh, "u_volColorSoft");
+    L->volAdvect           = FogShaderArrayLoc(sh, "u_volAdvect");
+    L->windTravel          = FogShaderLocation(sh, "u_fogWindTravel");
+    L->layerVariation      = FogShaderLocation(sh, "u_layerVariation");
+    L->volEmit             = FogShaderArrayLoc(sh, "u_volEmit");
+    L->volOptics           = FogShaderArrayLoc(sh, "u_volOptics");
+    L->volYBounds          = FogShaderLocation(sh, "u_volYBounds");
+    L->volTime             = FogShaderLocation(sh, "u_volTime");
+    L->carverCount         = FogShaderLocation(sh, "u_carverCount");
+    L->carvA               = FogShaderArrayLoc(sh, "u_carvA");
+    L->carvB               = FogShaderArrayLoc(sh, "u_carvB");
+    L->carvC               = FogShaderArrayLoc(sh, "u_carvC");
+    L->carvD               = FogShaderArrayLoc(sh, "u_carvD");
+    L->temporalEnabled     = FogShaderLocation(sh, "u_temporalEnabled");
+    L->temporalPhase       = FogShaderLocation(sh, "u_temporalPhase");
+    L->prevViewProj        = FogShaderLocation(sh, "u_prevViewProj");
+    L->prevVolTex          = FogShaderLocation(sh, "u_prevVolTex");
+    L->prevDepthTex        = FogShaderLocation(sh, "u_prevDepthTex");
 }
 
 static void FogReleaseTarget(void) {
@@ -277,60 +344,9 @@ void VolumetricFog_Init(int width, int height) {
             ? "environment/volumetric/shaders/volumetric_fog.fs" : "core/volumetric/shaders/volumetric_fog.fs";
 #endif
     s_raymarchShader = FogLoadPreprocessedShader(raymarchFs);
-    s_locDepthFar=FogShaderLocation(s_raymarchShader,"u_depthFar");
-    s_locShadowMap         = FogShaderLocation(s_raymarchShader, "u_shadowMap");
-    s_locStaticShadowMap   = FogShaderLocation(s_raymarchShader, "u_staticShadowMap");
-    s_locShadowEnabled     = FogShaderLocation(s_raymarchShader, "u_shadowEnabled");
-    s_locStaticShadowEnabled = FogShaderLocation(s_raymarchShader, "u_staticShadowEnabled");
-    s_locInvViewProj       = FogShaderLocation(s_raymarchShader, "u_invViewProj");
-    s_locOrthographic     = FogShaderLocation(s_raymarchShader,"u_orthographic");
-    s_locLightVP           = FogShaderLocation(s_raymarchShader, "u_lightVP");
-    s_locStaticLightVP     = FogShaderLocation(s_raymarchShader, "u_staticLightVP");
-    s_locCamPos            = FogShaderLocation(s_raymarchShader, "u_camPos");
-    s_locSunDir            = FogShaderLocation(s_raymarchShader, "u_sunDir");
-    s_locSunColor          = FogShaderLocation(s_raymarchShader, "u_sunColor");
-    s_locFogColor          = FogShaderLocation(s_raymarchShader, "u_fogColor");
-    s_locFogDensity        = FogShaderLocation(s_raymarchShader, "u_fogDensity");
-    s_locFogStart          = FogShaderLocation(s_raymarchShader, "u_fogStart");
-    s_locFogFocus = FogShaderLocation(s_raymarchShader, "u_fogFocus");
-    s_locViewForward = FogShaderLocation(s_raymarchShader, "u_viewForward");
-    s_locFogForward = FogShaderLocation(s_raymarchShader, "u_fogForward");
-    s_locFogSpan = FogShaderLocation(s_raymarchShader, "u_fogSpan");
-    s_locDistantCoverage = FogShaderLocation(s_raymarchShader, "u_distantCoverage");
-    s_locHeightFalloff     = FogShaderLocation(s_raymarchShader, "u_heightFalloff");
-    s_locBaseAltitude      = FogShaderLocation(s_raymarchShader, "u_baseAltitude");
-    s_locSigmoidEnabled    = FogShaderLocation(s_raymarchShader, "u_sigmoidEnabled");
-    s_locSigmoidParams     = FogShaderLocation(s_raymarchShader, "u_sigmoidParams");
-    s_locMieAnisotropy     = FogShaderLocation(s_raymarchShader, "u_mieAnisotropy");
-    s_locGodRayIntensity   = FogShaderLocation(s_raymarchShader, "u_godRayIntensity");
-    s_locMaxDist           = FogShaderLocation(s_raymarchShader, "u_maxDist");
-    s_locStepCount         = FogShaderLocation(s_raymarchShader, "u_stepCount");
-    s_locScreenRes         = FogShaderLocation(s_raymarchShader, "u_screenResolution");
-    s_locJitterTex         = FogShaderLocation(s_raymarchShader, "u_jitterTex");
-    s_locJitterTexel       = FogShaderLocation(s_raymarchShader, "u_jitterTexel");
-    s_locVolumeCount       = FogShaderLocation(s_raymarchShader, "u_volumeCount");
-    s_locVolPosShape       = FogShaderLocation(s_raymarchShader, "u_volPosShape");
-    if (s_locVolPosShape < 0) s_locVolPosShape = FogShaderLocation(s_raymarchShader, "u_volPosShape[0]");
-    s_locVolExtentsDense   = FogShaderLocation(s_raymarchShader, "u_volExtentsDense");
-    if (s_locVolExtentsDense < 0) s_locVolExtentsDense = FogShaderLocation(s_raymarchShader, "u_volExtentsDense[0]");
-    s_locVolColorSoft      = FogShaderArrayLoc(s_raymarchShader, "u_volColorSoft");
-    s_locVolAdvect         = FogShaderArrayLoc(s_raymarchShader, "u_volAdvect");
-    s_locWindTravel        = FogShaderLocation(s_raymarchShader, "u_fogWindTravel");
-    s_locLayerVariation    = FogShaderLocation(s_raymarchShader, "u_layerVariation");
-    s_locVolEmit           = FogShaderArrayLoc(s_raymarchShader, "u_volEmit");
-    s_locVolOptics         = FogShaderArrayLoc(s_raymarchShader, "u_volOptics");
-    s_locVolYBounds        = FogShaderLocation(s_raymarchShader, "u_volYBounds");
-    s_locVolTime           = FogShaderLocation(s_raymarchShader, "u_volTime");
-    s_locCarverCount       = FogShaderLocation(s_raymarchShader, "u_carverCount");
-    s_locCarvA             = FogShaderArrayLoc(s_raymarchShader, "u_carvA");
-    s_locCarvB             = FogShaderArrayLoc(s_raymarchShader, "u_carvB");
-    s_locCarvC             = FogShaderArrayLoc(s_raymarchShader, "u_carvC");
-    s_locCarvD             = FogShaderArrayLoc(s_raymarchShader, "u_carvD");
-    s_locTemporalEnabled   = FogShaderLocation(s_raymarchShader, "u_temporalEnabled");
-    s_locTemporalPhase     = FogShaderLocation(s_raymarchShader, "u_temporalPhase");
-    s_locPrevViewProj      = FogShaderLocation(s_raymarchShader, "u_prevViewProj");
-    s_locPrevVolTex        = FogShaderLocation(s_raymarchShader, "u_prevVolTex");
-    s_locPrevDepthTex      = FogShaderLocation(s_raymarchShader, "u_prevDepthTex");
+    FogPopulateRaymarchLocs(s_raymarchShader, &s_rayLocs);
+    s_raymarchLeanShader = FogLoadPreprocessedShaderWithDefines(raymarchFs, "#define VOL_FOG_LEAN 1\n");
+    FogPopulateRaymarchLocs(s_raymarchLeanShader, &s_rayLeanLocs);
 
     const char *compositeFs =
 #ifdef __ANDROID__
@@ -428,10 +444,11 @@ void VolumetricFog_Unload(void) {
     if (!s_ready) return;
     FogReleaseTarget();
     if (FogShaderValid(s_raymarchShader)) UnloadShader(s_raymarchShader);
+    if (FogShaderValid(s_raymarchLeanShader)) UnloadShader(s_raymarchLeanShader);
     if (FogShaderValid(s_compositeShader)) UnloadShader(s_compositeShader);
     if (FogShaderValid(s_heightFogCompositeShader)) UnloadShader(s_heightFogCompositeShader);
     if (FogShaderValid(s_heightFogShader)) UnloadShader(s_heightFogShader);
-    s_raymarchShader=(Shader){0}; s_compositeShader=(Shader){0}; s_heightFogCompositeShader=(Shader){0}; s_heightFogShader=(Shader){0};
+    s_raymarchShader=(Shader){0}; s_raymarchLeanShader=(Shader){0}; s_compositeShader=(Shader){0}; s_heightFogCompositeShader=(Shader){0}; s_heightFogShader=(Shader){0};
     if (s_jitterTex.id != 0) UnloadTexture(s_jitterTex);
     s_jitterTex = (Texture2D){0};
     s_ready = false;
@@ -718,6 +735,8 @@ void VolumetricFog_RenderWithPreComposite(Camera3D camera, void (*preCompositeFn
     Vector4 volEmit[8] = {0};
     Vector4 volOptics[8] = {0};
     int volCount = 0;
+    bool anyVolEmit = false;
+    bool anyComplexAdvect = false;
     int totalActive = FogVolume_GetActiveCount();
 
     typedef struct { int index; int priority; float distSq; } FogRank;
@@ -761,6 +780,7 @@ void VolumetricFog_RenderWithPreComposite(Camera3D camera, void (*preCompositeFn
         FogVolumeAdvection adv = {0};
         if (FogVolume_GetAdvection(v->id, &adv) && adv.mode != FOG_ADVECT_NONE) {
             if (adv.mode == FOG_ADVECT_WIND) windMist = true;
+            else anyComplexAdvect = true;
             volAdvect[volCount] = (Vector4){ (float)adv.mode, adv.speed, adv.noiseScale, adv.strength };
         }
         if (hasOpt) {
@@ -780,6 +800,8 @@ void VolumetricFog_RenderWithPreComposite(Camera3D camera, void (*preCompositeFn
                 0.0f
             };
         }
+        if (volEmit[volCount].x > 1e-5f || volEmit[volCount].y > 1e-5f || volEmit[volCount].z > 1e-5f)
+            anyVolEmit = true;
         unsigned int flags = FogVolume_GetFlags(v->id);
         volOptics[volCount] = (Vector4){
             hasOpt ? opt.scatteringAlbedo : 1.0f,
@@ -943,11 +965,15 @@ void VolumetricFog_RenderWithPreComposite(Camera3D camera, void (*preCompositeFn
     }
 
     // --- PASS 1: Volumetric Raymarch (with optional P2.4 temporal ping-pong) ---
+    const bool useLeanRaymarch = FogShaderValid(s_raymarchLeanShader) &&
+                                 carverCount == 0 && !anyVolEmit && !anyComplexAdvect;
+    Shader raySh = useLeanRaymarch ? s_raymarchLeanShader : s_raymarchShader;
+    const FogRaymarchLocs *rl = useLeanRaymarch ? &s_rayLeanLocs : &s_rayLocs;
     Texture2D prevDepthTex = {0};
     SceneDepthCamera prevDepthCam = {0};
     bool useTemporal = s_temporalEnabled && historyWasValid && s_volHistoryValid &&
                        s_volumetricTarget[1].id != 0 &&
-                       s_locTemporalEnabled >= 0 && s_locPrevVolTex >= 0 && s_locPrevDepthTex >= 0;
+                       rl->temporalEnabled >= 0 && rl->prevVolTex >= 0 && rl->prevDepthTex >= 0;
     if (useTemporal) {
         prevDepthTex = SceneTargets_GetPreviousDepthTexture();
         if (!prevDepthTex.id || !SceneTargets_GetPreviousDepthCamera(&prevDepthCam) ||
@@ -970,79 +996,79 @@ void VolumetricFog_RenderWithPreComposite(Camera3D camera, void (*preCompositeFn
     // depth attachment. Flush before restoring blending so the batch cannot
     // accidentally use scene compositing state.
     rlDisableColorBlend();
-    BeginShaderMode(s_raymarchShader);
+    BeginShaderMode(raySh);
     Vector2 jitterTexel = {0};
     if (s_jitterTex.id != 0) {
         jitterTexel = (Vector2){1.0f / s_jitterTex.width, 1.0f / s_jitterTex.height};
-        if (s_locJitterTex >= 0)
-            SetShaderValueTexture(s_raymarchShader, s_locJitterTex, s_jitterTex);
+        if (rl->jitterTex >= 0)
+            SetShaderValueTexture(raySh, rl->jitterTex, s_jitterTex);
     }
-    if (s_locJitterTexel >= 0)
-        SetShaderValue(s_raymarchShader, s_locJitterTexel, &jitterTexel, SHADER_UNIFORM_VEC2);
-    SetShaderValueMatrix(s_raymarchShader, s_locInvViewProj, invViewProj);
-    SetShaderValue(s_raymarchShader,s_locOrthographic,&orthographic,SHADER_UNIFORM_FLOAT);
-    SetShaderValue(s_raymarchShader,s_locDepthFar,&depthFar,SHADER_UNIFORM_FLOAT);
-    SetShaderValueMatrix(s_raymarchShader, s_locLightVP, lightVP);
-    SetShaderValueMatrix(s_raymarchShader, s_locStaticLightVP, staticLightVP);
-    SetShaderValue(s_raymarchShader, s_locShadowEnabled, &shadowEnabled, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(s_raymarchShader, s_locStaticShadowEnabled, &staticShadowEnabled, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(s_raymarchShader, s_locCamPos, &camera.position, SHADER_UNIFORM_VEC3);
-    SetShaderValue(s_raymarchShader, s_locSunDir, &sunDir, SHADER_UNIFORM_VEC3);
-    SetShaderValue(s_raymarchShader, s_locSunColor, &sunColor, SHADER_UNIFORM_VEC3);
-    SetShaderValue(s_raymarchShader, s_locFogColor, &fogColor, SHADER_UNIFORM_VEC3);
-    SetShaderValue(s_raymarchShader, s_locFogDensity, &density, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(s_raymarchShader, s_locFogStart, &fogStart, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(s_raymarchShader, s_locFogFocus, &camera.target, SHADER_UNIFORM_VEC3);
-    SetShaderValue(s_raymarchShader, s_locFogForward, &fogForward, SHADER_UNIFORM_VEC3);
-    SetShaderValue(s_raymarchShader, s_locViewForward, &viewForward, SHADER_UNIFORM_VEC3);
-    SetShaderValue(s_raymarchShader, s_locFogSpan, &fogSpan, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(s_raymarchShader, s_locDistantCoverage, &s_distantCoverage, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(s_raymarchShader, s_locHeightFalloff, &heightFalloff, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(s_raymarchShader, s_locBaseAltitude, &baseAltitude, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(s_raymarchShader, s_locSigmoidEnabled, &sigmoidEnabled, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(s_raymarchShader, s_locSigmoidParams, &sigmoidParams, SHADER_UNIFORM_VEC3);
-    SetShaderValue(s_raymarchShader, s_locMieAnisotropy, &mieAniso, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(s_raymarchShader, s_locGodRayIntensity, &godRay, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(s_raymarchShader, s_locMaxDist, &maxDist, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(s_raymarchShader, s_locStepCount, &stepCount, SHADER_UNIFORM_INT);
-    SetShaderValue(s_raymarchShader, s_locScreenRes, &screenRes, SHADER_UNIFORM_VEC2);
-    if (s_locVolumeCount >= 0) SetShaderValue(s_raymarchShader, s_locVolumeCount, &volCount, SHADER_UNIFORM_INT);
-    if (volCount > 0 && s_locVolPosShape >= 0) SetShaderValueV(s_raymarchShader, s_locVolPosShape, volPosShape, SHADER_UNIFORM_VEC4, volCount);
-    if (volCount > 0 && s_locVolExtentsDense >= 0) SetShaderValueV(s_raymarchShader, s_locVolExtentsDense, volExtentsDense, SHADER_UNIFORM_VEC4, volCount);
-    if (volCount > 0 && s_locVolColorSoft >= 0) SetShaderValueV(s_raymarchShader, s_locVolColorSoft, volColorSoft, SHADER_UNIFORM_VEC4, volCount);
-    if (volCount > 0 && s_locVolAdvect >= 0) SetShaderValueV(s_raymarchShader, s_locVolAdvect, volAdvect, SHADER_UNIFORM_VEC4, volCount);
-    if (s_locLayerVariation >= 0) SetShaderValue(s_raymarchShader, s_locLayerVariation, &layerVariation, SHADER_UNIFORM_FLOAT);
-    if (windMist && s_locWindTravel >= 0) SetShaderValue(s_raymarchShader, s_locWindTravel, &windTravel, SHADER_UNIFORM_VEC2);
-    if (volCount > 0 && s_locVolEmit >= 0) SetShaderValueV(s_raymarchShader, s_locVolEmit, volEmit, SHADER_UNIFORM_VEC4, volCount);
-    if (volCount > 0 && s_locVolOptics >= 0) SetShaderValueV(s_raymarchShader, s_locVolOptics, volOptics, SHADER_UNIFORM_VEC4, volCount);
-    if (s_locVolYBounds >= 0) SetShaderValue(s_raymarchShader, s_locVolYBounds, &volYBounds, SHADER_UNIFORM_VEC2);
-    if (s_locVolTime >= 0) SetShaderValue(s_raymarchShader, s_locVolTime, &volTime, SHADER_UNIFORM_FLOAT);
-    if (s_locCarverCount >= 0) SetShaderValue(s_raymarchShader, s_locCarverCount, &carverCount, SHADER_UNIFORM_INT);
+    if (rl->jitterTexel >= 0)
+        SetShaderValue(raySh, rl->jitterTexel, &jitterTexel, SHADER_UNIFORM_VEC2);
+    SetShaderValueMatrix(raySh, rl->invViewProj, invViewProj);
+    SetShaderValue(raySh, rl->orthographic, &orthographic, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(raySh, rl->depthFar, &depthFar, SHADER_UNIFORM_FLOAT);
+    SetShaderValueMatrix(raySh, rl->lightVP, lightVP);
+    SetShaderValueMatrix(raySh, rl->staticLightVP, staticLightVP);
+    SetShaderValue(raySh, rl->shadowEnabled, &shadowEnabled, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(raySh, rl->staticShadowEnabled, &staticShadowEnabled, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(raySh, rl->camPos, &camera.position, SHADER_UNIFORM_VEC3);
+    SetShaderValue(raySh, rl->sunDir, &sunDir, SHADER_UNIFORM_VEC3);
+    SetShaderValue(raySh, rl->sunColor, &sunColor, SHADER_UNIFORM_VEC3);
+    SetShaderValue(raySh, rl->fogColor, &fogColor, SHADER_UNIFORM_VEC3);
+    SetShaderValue(raySh, rl->fogDensity, &density, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(raySh, rl->fogStart, &fogStart, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(raySh, rl->fogFocus, &camera.target, SHADER_UNIFORM_VEC3);
+    SetShaderValue(raySh, rl->fogForward, &fogForward, SHADER_UNIFORM_VEC3);
+    SetShaderValue(raySh, rl->viewForward, &viewForward, SHADER_UNIFORM_VEC3);
+    SetShaderValue(raySh, rl->fogSpan, &fogSpan, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(raySh, rl->distantCoverage, &s_distantCoverage, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(raySh, rl->heightFalloff, &heightFalloff, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(raySh, rl->baseAltitude, &baseAltitude, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(raySh, rl->sigmoidEnabled, &sigmoidEnabled, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(raySh, rl->sigmoidParams, &sigmoidParams, SHADER_UNIFORM_VEC3);
+    SetShaderValue(raySh, rl->mieAnisotropy, &mieAniso, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(raySh, rl->godRayIntensity, &godRay, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(raySh, rl->maxDist, &maxDist, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(raySh, rl->stepCount, &stepCount, SHADER_UNIFORM_INT);
+    SetShaderValue(raySh, rl->screenRes, &screenRes, SHADER_UNIFORM_VEC2);
+    if (rl->volumeCount >= 0) SetShaderValue(raySh, rl->volumeCount, &volCount, SHADER_UNIFORM_INT);
+    if (volCount > 0 && rl->volPosShape >= 0) SetShaderValueV(raySh, rl->volPosShape, volPosShape, SHADER_UNIFORM_VEC4, volCount);
+    if (volCount > 0 && rl->volExtentsDense >= 0) SetShaderValueV(raySh, rl->volExtentsDense, volExtentsDense, SHADER_UNIFORM_VEC4, volCount);
+    if (volCount > 0 && rl->volColorSoft >= 0) SetShaderValueV(raySh, rl->volColorSoft, volColorSoft, SHADER_UNIFORM_VEC4, volCount);
+    if (volCount > 0 && rl->volAdvect >= 0) SetShaderValueV(raySh, rl->volAdvect, volAdvect, SHADER_UNIFORM_VEC4, volCount);
+    if (rl->layerVariation >= 0) SetShaderValue(raySh, rl->layerVariation, &layerVariation, SHADER_UNIFORM_FLOAT);
+    if (windMist && rl->windTravel >= 0) SetShaderValue(raySh, rl->windTravel, &windTravel, SHADER_UNIFORM_VEC2);
+    if (volCount > 0 && rl->volEmit >= 0) SetShaderValueV(raySh, rl->volEmit, volEmit, SHADER_UNIFORM_VEC4, volCount);
+    if (volCount > 0 && rl->volOptics >= 0) SetShaderValueV(raySh, rl->volOptics, volOptics, SHADER_UNIFORM_VEC4, volCount);
+    if (rl->volYBounds >= 0) SetShaderValue(raySh, rl->volYBounds, &volYBounds, SHADER_UNIFORM_VEC2);
+    if (rl->volTime >= 0) SetShaderValue(raySh, rl->volTime, &volTime, SHADER_UNIFORM_FLOAT);
+    if (rl->carverCount >= 0) SetShaderValue(raySh, rl->carverCount, &carverCount, SHADER_UNIFORM_INT);
     if (carverCount > 0) {
-        if (s_locCarvA >= 0) SetShaderValueV(s_raymarchShader, s_locCarvA, carvA, SHADER_UNIFORM_VEC4, carverCount);
-        if (s_locCarvB >= 0) SetShaderValueV(s_raymarchShader, s_locCarvB, carvB, SHADER_UNIFORM_VEC4, carverCount);
-        if (s_locCarvC >= 0) SetShaderValueV(s_raymarchShader, s_locCarvC, carvC, SHADER_UNIFORM_VEC4, carverCount);
-        if (s_locCarvD >= 0) SetShaderValueV(s_raymarchShader, s_locCarvD, carvD, SHADER_UNIFORM_VEC4, carverCount);
+        if (rl->carvA >= 0) SetShaderValueV(raySh, rl->carvA, carvA, SHADER_UNIFORM_VEC4, carverCount);
+        if (rl->carvB >= 0) SetShaderValueV(raySh, rl->carvB, carvB, SHADER_UNIFORM_VEC4, carverCount);
+        if (rl->carvC >= 0) SetShaderValueV(raySh, rl->carvC, carvC, SHADER_UNIFORM_VEC4, carverCount);
+        if (rl->carvD >= 0) SetShaderValueV(raySh, rl->carvD, carvD, SHADER_UNIFORM_VEC4, carverCount);
     }
-    if (s_locTemporalEnabled >= 0) {
+    if (rl->temporalEnabled >= 0) {
         float tOn = useTemporal ? 1.0f : 0.0f;
         float tPhase = (float)fmod((double)(++s_temporalFrameIdx) * 0.6180339887498949, 1.0);
-        SetShaderValue(s_raymarchShader, s_locTemporalEnabled, &tOn, SHADER_UNIFORM_FLOAT);
-        if (s_locTemporalPhase >= 0) SetShaderValue(s_raymarchShader, s_locTemporalPhase, &tPhase, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(raySh, rl->temporalEnabled, &tOn, SHADER_UNIFORM_FLOAT);
+        if (rl->temporalPhase >= 0) SetShaderValue(raySh, rl->temporalPhase, &tPhase, SHADER_UNIFORM_FLOAT);
         if (useTemporal) {
             Matrix prevVP = prevDepthCam.hasViewProjection
                                 ? prevDepthCam.viewProjection
                                 : MatrixInvert(prevDepthCam.inverseViewProjection);
-            if (s_locPrevViewProj >= 0) SetShaderValueMatrix(s_raymarchShader, s_locPrevViewProj, prevVP);
-            SetShaderValueTexture(s_raymarchShader, s_locPrevVolTex, s_volumetricTarget[readSlot].texture);
-            SetShaderValueTexture(s_raymarchShader, s_locPrevDepthTex, prevDepthTex);
+            if (rl->prevViewProj >= 0) SetShaderValueMatrix(raySh, rl->prevViewProj, prevVP);
+            SetShaderValueTexture(raySh, rl->prevVolTex, s_volumetricTarget[readSlot].texture);
+            SetShaderValueTexture(raySh, rl->prevDepthTex, prevDepthTex);
         }
     }
 
     if (shadowEnabled > 0.5f)
-        SetShaderValueTexture(s_raymarchShader, s_locShadowMap, shadowMap);
+        SetShaderValueTexture(raySh, rl->shadowMap, shadowMap);
     if (staticShadowEnabled > 0.5f)
-        SetShaderValueTexture(s_raymarchShader, s_locStaticShadowMap, staticShadowMap);
+        SetShaderValueTexture(raySh, rl->staticShadowMap, staticShadowMap);
 
     Rectangle srcRect = { 0.0f, 0.0f, (float)sceneDepth.width, -(float)sceneDepth.height };
     Rectangle dstRect = { 0.0f, 0.0f, (float)s_lowWidth, (float)s_lowHeight };

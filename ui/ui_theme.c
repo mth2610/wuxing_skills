@@ -2,10 +2,52 @@
 // "Where Winds Meet" UI Theme: warm sumi-ink wash, Xuan silk grain, huiwen filigree & calligraphic icons.
 #include "ui/ui_theme.h"
 #include "core/resource_manager.h"
+#include "rlgl.h"
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+
+// Emit filled 2D triangles/diamonds/lines inside RL_QUADS so shapes stay in the same
+// rlgl batch as DrawRectangle instead of triggering RL_TRIANGLES flushes (raylib's
+// DrawLineEx switches to RL_TRIANGLES on every single segment!).
+static void DrawQuad4(Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3, Color col) {
+    rlSetTexture(0);
+    rlBegin(RL_QUADS);
+    rlColor4ub(col.r, col.g, col.b, col.a);
+    rlTexCoord2f(0.0f, 0.0f); rlVertex2f(p0.x, p0.y);
+    rlTexCoord2f(0.0f, 0.0f); rlVertex2f(p1.x, p1.y);
+    rlTexCoord2f(0.0f, 0.0f); rlVertex2f(p2.x, p2.y);
+    rlTexCoord2f(0.0f, 0.0f); rlVertex2f(p3.x, p3.y);
+    rlEnd();
+}
+
+static void DrawTriAsQuad(Vector2 p0, Vector2 p1, Vector2 p2, Color col) {
+    DrawQuad4(p0, p1, p2, p2, col);
+}
+
+void WuxiaUI_DrawLineQuad(Vector2 a, Vector2 b, float thick, Color col) {
+    float dx = b.x - a.x, dy = b.y - a.y;
+    float lenSq = dx * dx + dy * dy;
+    if (lenSq < 1e-6f || thick <= 0.0f) return;
+    float halfT = 0.5f * thick / sqrtf(lenSq);
+    float nx = -dy * halfT, ny = dx * halfT;
+    DrawQuad4((Vector2){ a.x - nx, a.y - ny },
+              (Vector2){ a.x + nx, a.y + ny },
+              (Vector2){ b.x + nx, b.y + ny },
+              (Vector2){ b.x - nx, b.y - ny }, col);
+}
+
+static void DrawKeycapBoxOnly(float x, float y, float w, float h, bool highlighted) {
+    Rectangle r = { x, y, w, h };
+    Color bg = highlighted ? (Color){ 58, 45, 26, 232 } : (Color){ 16, 14, 12, 208 };
+    Color bd = highlighted ? WUXIA_GOLD_BRIGHT : ColorAlpha(WUXIA_GOLD_DIM, 0.62f);
+    DrawRectangleRec(r, bg);
+    WuxiaUI_DrawLineQuad((Vector2){ r.x + 2.0f, r.y }, (Vector2){ r.x + r.width - 2.0f, r.y }, 1.0f, bd);
+    WuxiaUI_DrawLineQuad((Vector2){ r.x + 2.0f, r.y + r.height }, (Vector2){ r.x + r.width - 2.0f, r.y + r.height }, 1.0f, ColorAlpha(bd, 0.72f));
+    WuxiaUI_DrawLineQuad((Vector2){ r.x, r.y + 2.0f }, (Vector2){ r.x, r.y + r.height - 2.0f }, 1.0f, ColorAlpha(bd, 0.48f));
+    WuxiaUI_DrawLineQuad((Vector2){ r.x + r.width, r.y + 2.0f }, (Vector2){ r.x + r.width, r.y + r.height - 2.0f }, 1.0f, ColorAlpha(bd, 0.48f));
+}
 
 #ifndef PI
 #define PI 3.14159265358979323846f
@@ -387,10 +429,10 @@ void WuxiaUI_DrawKeycap(float x, float y, const char *keyText, bool highlighted)
     Color bd = highlighted ? WUXIA_GOLD_BRIGHT : ColorAlpha(WUXIA_GOLD_DIM, 0.62f);
     DrawRectangleRec(r, bg);
     // Top and bottom notched bronze rules (lighter than full box)
-    DrawLineEx((Vector2){ r.x + 2.0f, r.y }, (Vector2){ r.x + r.width - 2.0f, r.y }, 1.0f, bd);
-    DrawLineEx((Vector2){ r.x + 2.0f, r.y + r.height }, (Vector2){ r.x + r.width - 2.0f, r.y + r.height }, 1.0f, ColorAlpha(bd, 0.72f));
-    DrawLineEx((Vector2){ r.x, r.y + 2.0f }, (Vector2){ r.x, r.y + r.height - 2.0f }, 1.0f, ColorAlpha(bd, 0.48f));
-    DrawLineEx((Vector2){ r.x + r.width, r.y + 2.0f }, (Vector2){ r.x + r.width, r.y + r.height - 2.0f }, 1.0f, ColorAlpha(bd, 0.48f));
+    WuxiaUI_DrawLineQuad((Vector2){ r.x + 2.0f, r.y }, (Vector2){ r.x + r.width - 2.0f, r.y }, 1.0f, bd);
+    WuxiaUI_DrawLineQuad((Vector2){ r.x + 2.0f, r.y + r.height }, (Vector2){ r.x + r.width - 2.0f, r.y + r.height }, 1.0f, ColorAlpha(bd, 0.72f));
+    WuxiaUI_DrawLineQuad((Vector2){ r.x, r.y + 2.0f }, (Vector2){ r.x, r.y + r.height - 2.0f }, 1.0f, ColorAlpha(bd, 0.48f));
+    WuxiaUI_DrawLineQuad((Vector2){ r.x + r.width, r.y + 2.0f }, (Vector2){ r.x + r.width, r.y + r.height - 2.0f }, 1.0f, ColorAlpha(bd, 0.48f));
     WuxiaUI_DrawTextCentered(keyText, r, fontSize, highlighted ? WUXIA_GOLD_BRIGHT : WUXIA_PARCHMENT);
 }
 
@@ -464,14 +506,14 @@ static void DrawCornerFiligree(Rectangle r, Color c, float size) {
         return;
     }
     float arm = 10.0f;
-    DrawLineEx((Vector2){ r.x, r.y }, (Vector2){ r.x + arm, r.y }, 1.6f, c);
-    DrawLineEx((Vector2){ r.x, r.y }, (Vector2){ r.x, r.y + arm }, 1.6f, c);
-    DrawLineEx((Vector2){ r.x + r.width - arm, r.y }, (Vector2){ r.x + r.width, r.y }, 1.6f, c);
-    DrawLineEx((Vector2){ r.x + r.width, r.y }, (Vector2){ r.x + r.width, r.y + arm }, 1.6f, c);
-    DrawLineEx((Vector2){ r.x, r.y + r.height - arm }, (Vector2){ r.x, r.y + r.height }, 1.6f, c);
-    DrawLineEx((Vector2){ r.x, r.y + r.height }, (Vector2){ r.x + arm, r.y + r.height }, 1.6f, c);
-    DrawLineEx((Vector2){ r.x + r.width - arm, r.y + r.height }, (Vector2){ r.x + r.width, r.y + r.height }, 1.6f, c);
-    DrawLineEx((Vector2){ r.x + r.width, r.y + r.height - arm }, (Vector2){ r.x + r.width, r.y + r.height }, 1.6f, c);
+    WuxiaUI_DrawLineQuad((Vector2){ r.x, r.y }, (Vector2){ r.x + arm, r.y }, 1.6f, c);
+    WuxiaUI_DrawLineQuad((Vector2){ r.x, r.y }, (Vector2){ r.x, r.y + arm }, 1.6f, c);
+    WuxiaUI_DrawLineQuad((Vector2){ r.x + r.width - arm, r.y }, (Vector2){ r.x + r.width, r.y }, 1.6f, c);
+    WuxiaUI_DrawLineQuad((Vector2){ r.x + r.width, r.y }, (Vector2){ r.x + r.width, r.y + arm }, 1.6f, c);
+    WuxiaUI_DrawLineQuad((Vector2){ r.x, r.y + r.height - arm }, (Vector2){ r.x, r.y + r.height }, 1.6f, c);
+    WuxiaUI_DrawLineQuad((Vector2){ r.x, r.y + r.height }, (Vector2){ r.x + arm, r.y + r.height }, 1.6f, c);
+    WuxiaUI_DrawLineQuad((Vector2){ r.x + r.width - arm, r.y + r.height }, (Vector2){ r.x + r.width, r.y + r.height }, 1.6f, c);
+    WuxiaUI_DrawLineQuad((Vector2){ r.x + r.width, r.y + r.height - arm }, (Vector2){ r.x + r.width, r.y + r.height }, 1.6f, c);
 }
 
 void WuxiaUI_DrawPanelAlpha(Rectangle r, Color accent, bool withCorners, float bgAlpha) {
@@ -516,25 +558,25 @@ bool WuxiaUI_DrawButton(Rectangle r, const char *label, Color accent, bool activ
         DrawRectangleGradientV((int)dr.x, (int)dr.y, (int)dr.width, (int)dr.height, top, bot);
         WuxiaUI_DrawPaperOverlay(dr, 0.045f);
         WuxiaUI_DrawBrushHighlight(dr, ColorAlpha(accent, hov ? 0.30f : 0.18f));
-        DrawLineEx((Vector2){ dr.x, dr.y }, (Vector2){ dr.x + dr.width, dr.y }, 1.2f, ColorAlpha(accent, 0.85f));
-        DrawLineEx((Vector2){ dr.x, dr.y + dr.height }, (Vector2){ dr.x + dr.width, dr.y + dr.height }, 1.2f, ColorAlpha(accent, 0.72f));
+        WuxiaUI_DrawLineQuad((Vector2){ dr.x, dr.y }, (Vector2){ dr.x + dr.width, dr.y }, 1.2f, ColorAlpha(accent, 0.85f));
+        WuxiaUI_DrawLineQuad((Vector2){ dr.x, dr.y + dr.height }, (Vector2){ dr.x + dr.width, dr.y + dr.height }, 1.2f, ColorAlpha(accent, 0.72f));
         // Tiny side bevel accents instead of heavy box walls
         float endH = fminf(6.0f, dr.height * 0.28f);
-        DrawLineEx((Vector2){ dr.x, dr.y }, (Vector2){ dr.x, dr.y + endH }, 1.2f, ColorAlpha(accent, 0.85f));
-        DrawLineEx((Vector2){ dr.x + dr.width, dr.y }, (Vector2){ dr.x + dr.width, dr.y + endH }, 1.2f, ColorAlpha(accent, 0.85f));
-        DrawLineEx((Vector2){ dr.x, dr.y + dr.height - endH }, (Vector2){ dr.x, dr.y + dr.height }, 1.2f, ColorAlpha(accent, 0.72f));
-        DrawLineEx((Vector2){ dr.x + dr.width, dr.y + dr.height - endH }, (Vector2){ dr.x + dr.width, dr.y + dr.height }, 1.2f, ColorAlpha(accent, 0.72f));
+        WuxiaUI_DrawLineQuad((Vector2){ dr.x, dr.y }, (Vector2){ dr.x, dr.y + endH }, 1.2f, ColorAlpha(accent, 0.85f));
+        WuxiaUI_DrawLineQuad((Vector2){ dr.x + dr.width, dr.y }, (Vector2){ dr.x + dr.width, dr.y + endH }, 1.2f, ColorAlpha(accent, 0.85f));
+        WuxiaUI_DrawLineQuad((Vector2){ dr.x, dr.y + dr.height - endH }, (Vector2){ dr.x, dr.y + dr.height }, 1.2f, ColorAlpha(accent, 0.72f));
+        WuxiaUI_DrawLineQuad((Vector2){ dr.x + dr.width, dr.y + dr.height - endH }, (Vector2){ dr.x + dr.width, dr.y + dr.height }, 1.2f, ColorAlpha(accent, 0.72f));
     } else if (hov) {
         DrawRectangleGradientV((int)dr.x, (int)dr.y, (int)dr.width, (int)dr.height,
                                (Color){ 48, 40, 30, 215 }, (Color){ 28, 23, 18, 215 });
         WuxiaUI_DrawBrushHighlight(dr, ColorAlpha(accent, 0.20f));
-        DrawLineEx((Vector2){ dr.x, dr.y }, (Vector2){ dr.x + dr.width, dr.y }, 1.0f, ColorAlpha(accent, 0.75f));
-        DrawLineEx((Vector2){ dr.x, dr.y + dr.height }, (Vector2){ dr.x + dr.width, dr.y + dr.height }, 1.0f, ColorAlpha(accent, 0.65f));
+        WuxiaUI_DrawLineQuad((Vector2){ dr.x, dr.y }, (Vector2){ dr.x + dr.width, dr.y }, 1.0f, ColorAlpha(accent, 0.75f));
+        WuxiaUI_DrawLineQuad((Vector2){ dr.x, dr.y + dr.height }, (Vector2){ dr.x + dr.width, dr.y + dr.height }, 1.0f, ColorAlpha(accent, 0.65f));
     } else {
         DrawRectangleGradientV((int)dr.x, (int)dr.y, (int)dr.width, (int)dr.height,
                                ColorAlpha(WUXIA_BG_PANEL_TOP, 0.72f), ColorAlpha(WUXIA_BG_PANEL, 0.76f));
-        DrawLineEx((Vector2){ dr.x + 6.0f, dr.y }, (Vector2){ dr.x + dr.width - 6.0f, dr.y }, 1.0f, ColorAlpha(accent, 0.30f));
-        DrawLineEx((Vector2){ dr.x + 6.0f, dr.y + dr.height }, (Vector2){ dr.x + dr.width - 6.0f, dr.y + dr.height }, 1.0f, ColorAlpha(WUXIA_BORDER_SUBTLE, 0.45f));
+        WuxiaUI_DrawLineQuad((Vector2){ dr.x + 6.0f, dr.y }, (Vector2){ dr.x + dr.width - 6.0f, dr.y }, 1.0f, ColorAlpha(accent, 0.30f));
+        WuxiaUI_DrawLineQuad((Vector2){ dr.x + 6.0f, dr.y + dr.height }, (Vector2){ dr.x + dr.width - 6.0f, dr.y + dr.height }, 1.0f, ColorAlpha(WUXIA_BORDER_SUBTLE, 0.45f));
     }
 
     Color txtCol = (hov || active) ? WUXIA_GOLD_BRIGHT : WUXIA_TEXT_PRIMARY;
@@ -564,8 +606,8 @@ bool WuxiaUI_DrawUnderlineTab(Rectangle r, const char *label, Color accent, bool
                            (Rectangle){ r.x + 6.0f, r.y + r.height - 7.0f, r.width - 12.0f, 10.0f },
                            (Vector2){ 0, 0 }, 0.0f, accent);
         } else {
-            DrawLineEx((Vector2){ r.x + 8.0f, r.y + r.height - 2.0f },
-                       (Vector2){ r.x + r.width - 8.0f, r.y + r.height - 2.0f }, 2.0f, accent);
+            WuxiaUI_DrawLineQuad((Vector2){ r.x + 8.0f, r.y + r.height - 2.0f },
+                                 (Vector2){ r.x + r.width - 8.0f, r.y + r.height - 2.0f }, 2.0f, accent);
         }
         WuxiaUI_DrawDiamond((Vector2){ r.x + r.width * 0.5f, r.y + r.height - 2.0f },
                             3.0f, WUXIA_GOLD_BRIGHT, accent);
@@ -654,8 +696,8 @@ bool WuxiaUI_DrawFeatureTile(Rectangle r, WuxiaIconId icon, const char *title,
 
     Color borderCol = locked ? ColorAlpha(WUXIA_BORDER_SUBTLE, 0.35f)
                     : (hov ? WUXIA_GOLD_BRIGHT : (featured ? ColorAlpha(accent, 0.72f) : ColorAlpha(WUXIA_BORDER_SUBTLE, 0.55f)));
-    DrawLineEx((Vector2){ r.x, r.y }, (Vector2){ r.x + r.width, r.y }, 1.15f, borderCol);
-    DrawLineEx((Vector2){ r.x, r.y + r.height }, (Vector2){ r.x + r.width, r.y + r.height }, 1.15f, borderCol);
+    WuxiaUI_DrawLineQuad((Vector2){ r.x, r.y }, (Vector2){ r.x + r.width, r.y }, 1.15f, borderCol);
+    WuxiaUI_DrawLineQuad((Vector2){ r.x, r.y + r.height }, (Vector2){ r.x + r.width, r.y + r.height }, 1.15f, borderCol);
     if (featured && !locked) {
         DrawCornerFiligree(r, ColorAlpha(accent, hov ? 0.95f : 0.68f), 22.0f);
     }
@@ -708,15 +750,15 @@ bool WuxiaUI_DrawIconPill(Rectangle r, WuxiaIconId icon, const char *label,
     if (active) {
         DrawRectangleGradientV((int)r.x, (int)r.y, (int)r.width, (int)r.height,
                                ColorAlpha(accent, 0.24f), ColorAlpha(accent, 0.08f));
-        DrawLineEx((Vector2){ r.x, r.y + r.height }, (Vector2){ r.x + r.width, r.y + r.height }, 1.6f, accent);
+        WuxiaUI_DrawLineQuad((Vector2){ r.x, r.y + r.height }, (Vector2){ r.x + r.width, r.y + r.height }, 1.6f, accent);
     } else if (hov) {
         DrawRectangleGradientV((int)r.x, (int)r.y, (int)r.width, (int)r.height,
                                ColorAlpha(WUXIA_GOLD, 0.14f), ColorAlpha(WUXIA_GOLD, 0.04f));
-        DrawLineEx((Vector2){ r.x, r.y + r.height }, (Vector2){ r.x + r.width, r.y + r.height }, 1.1f, ColorAlpha(accent, 0.72f));
+        WuxiaUI_DrawLineQuad((Vector2){ r.x, r.y + r.height }, (Vector2){ r.x + r.width, r.y + r.height }, 1.1f, ColorAlpha(accent, 0.72f));
     } else {
         DrawRectangleRec(r, ColorAlpha(WUXIA_BG_PANEL, 0.62f));
-        DrawLineEx((Vector2){ r.x + 4.0f, r.y + r.height }, (Vector2){ r.x + r.width - 4.0f, r.y + r.height },
-                   1.0f, ColorAlpha(WUXIA_BORDER_SUBTLE, 0.45f));
+        WuxiaUI_DrawLineQuad((Vector2){ r.x + 4.0f, r.y + r.height }, (Vector2){ r.x + r.width - 4.0f, r.y + r.height },
+                             1.0f, ColorAlpha(WUXIA_BORDER_SUBTLE, 0.45f));
     }
 
     float iconR = r.height * 0.30f;
@@ -780,8 +822,8 @@ bool WuxiaUI_DrawMedallionButton(Vector2 center, float radius, WuxiaIconId icon,
         if (kw < 14.0f) kw = 14.0f;
         Rectangle kr = { center.x + radius - kw * 0.72f, center.y - radius - 2.0f, kw, 12.5f };
         DrawRectangleRec(kr, (hov || active) ? (Color){ 58, 45, 26, 238 } : (Color){ 15, 13, 11, 224 });
-        DrawLineEx((Vector2){ kr.x, kr.y + kr.height }, (Vector2){ kr.x + kr.width, kr.y + kr.height },
-                   1.0f, (hov || active) ? WUXIA_GOLD_BRIGHT : WUXIA_GOLD_DIM);
+        WuxiaUI_DrawLineQuad((Vector2){ kr.x, kr.y + kr.height }, (Vector2){ kr.x + kr.width, kr.y + kr.height },
+                             1.0f, (hov || active) ? WUXIA_GOLD_BRIGHT : WUXIA_GOLD_DIM);
         WuxiaUI_DrawTextCentered(hotkey, kr, kfs, (hov || active) ? WUXIA_GOLD_BRIGHT : WUXIA_TEXT_MUTED);
     }
 
@@ -789,6 +831,92 @@ bool WuxiaUI_DrawMedallionButton(Vector2 center, float radius, WuxiaIconId icon,
         WuxiaUI_ConsumePointer();
     }
     return hov && ctx->pointerReleased;
+}
+
+int WuxiaUI_DrawMedallionBatch(const WuxiaMedallionSpec *items, int count) {
+    if (!items || count <= 0) return -1;
+    if (count > 16) count = 16;
+    const WuxiaUIContext *ctx = WuxiaUI_GetContext();
+    Vector2 m = ctx->pointerPos;
+    bool hov[16];
+    Color inner[16], rim[16];
+    int clicked = -1;
+    for (int i = 0; i < count; i++) {
+        float dx = m.x - items[i].center.x, dy = m.y - items[i].center.y;
+        float hr = items[i].radius + 6.0f;
+        hov[i] = (dx * dx + dy * dy <= hr * hr);
+        inner[i] = items[i].active ? ColorAlpha(items[i].accent, 0.30f)
+                 : (hov[i] ? (Color){ 42, 34, 24, 224 } : (Color){ 15, 13, 11, 186 });
+        rim[i] = (hov[i] || items[i].active) ? WUXIA_GOLD_BRIGHT : ColorAlpha(items[i].accent, 0.72f);
+        if (hov[i] && (ctx->pointerPressed || ctx->pointerDown || ctx->pointerReleased)) {
+            WuxiaUI_ConsumePointer();
+        }
+        if (hov[i] && ctx->pointerReleased && clicked < 0) clicked = i;
+    }
+
+    // Pass 1: RL_TRIANGLES circle fills (all medallions in 1 draw call)
+    for (int i = 0; i < count; i++) {
+        DrawCircleV(items[i].center, items[i].radius + 2.0f, ColorAlpha(WUXIA_INK_VOID, 0.45f));
+        DrawCircleGradient(items[i].center, items[i].radius, inner[i], ColorAlpha(WUXIA_BG_PANEL, 0.90f));
+        if (s_atlasTex.id == 0) {
+            DrawRing(items[i].center, items[i].radius - 1.3f, items[i].radius, 0.0f, 360.0f, 32, rim[i]);
+        }
+    }
+
+    // Pass 2: s_atlasTex bezels + icons (all medallions in 1 draw call)
+    if (s_atlasTex.id != 0) {
+        for (int i = 0; i < count; i++) {
+            float d = items[i].radius * 2.16f;
+            DrawTexturePro(s_atlasTex, kRectMedRing,
+                           (Rectangle){ items[i].center.x - d * 0.5f, items[i].center.y - d * 0.5f, d, d },
+                           (Vector2){ 0, 0 }, 0.0f, rim[i]);
+            WuxiaUI_DrawIcon(items[i].icon, items[i].center, items[i].radius * 0.44f,
+                             (hov[i] || items[i].active) ? WUXIA_GOLD_BRIGHT : WUXIA_TEXT_PRIMARY);
+        }
+    } else {
+        for (int i = 0; i < count; i++) {
+            WuxiaUI_DrawIcon(items[i].icon, items[i].center, items[i].radius * 0.44f,
+                             (hov[i] || items[i].active) ? WUXIA_GOLD_BRIGHT : WUXIA_TEXT_PRIMARY);
+        }
+    }
+
+    // Pass 3: RL_QUADS untextured hotkey pills (all medallions in 1 draw call)
+    Rectangle hkRect[16] = {0};
+    bool hasHk[16] = {0};
+    if (!ctx->isTouchMode) {
+        const float kfs = 8.8f;
+        for (int i = 0; i < count; i++) {
+            if (items[i].hotkey && items[i].hotkey[0]) {
+                float kw = WuxiaUI_MeasureText(items[i].hotkey, kfs) + 6.0f;
+                if (kw < 14.0f) kw = 14.0f;
+                Rectangle kr = { items[i].center.x + items[i].radius - kw * 0.72f,
+                                 items[i].center.y - items[i].radius - 2.0f, kw, 12.5f };
+                hkRect[i] = kr;
+                hasHk[i] = true;
+                bool hi = hov[i] || items[i].active;
+                DrawRectangleRec(kr, hi ? (Color){ 58, 45, 26, 238 } : (Color){ 15, 13, 11, 224 });
+                WuxiaUI_DrawLineQuad((Vector2){ kr.x, kr.y + kr.height }, (Vector2){ kr.x + kr.width, kr.y + kr.height },
+                                     1.0f, hi ? WUXIA_GOLD_BRIGHT : WUXIA_GOLD_DIM);
+            }
+        }
+    }
+
+    // Pass 4: s_fontBodySm labels + hotkeys (all medallions in 1 draw call)
+    float lfs = fmaxf(9.5f, 10.2f * ctx->scale);
+    for (int i = 0; i < count; i++) {
+        bool hi = hov[i] || items[i].active;
+        if (items[i].label && items[i].label[0]) {
+            float lw = WuxiaUI_MeasureText(items[i].label, lfs);
+            WuxiaUI_DrawTextMedium(items[i].label, items[i].center.x - lw * 0.5f,
+                                   items[i].center.y + items[i].radius + 3.0f,
+                                   lfs, hi ? WUXIA_GOLD_BRIGHT : WUXIA_PARCHMENT);
+        }
+        if (hasHk[i]) {
+            WuxiaUI_DrawTextCentered(items[i].hotkey, hkRect[i], 8.8f,
+                                     hi ? WUXIA_GOLD_BRIGHT : WUXIA_TEXT_MUTED);
+        }
+    }
+    return clicked;
 }
 
 bool WuxiaUI_DrawTagChip(Rectangle r, const char *text, Color accent, bool active) {
@@ -801,10 +929,10 @@ bool WuxiaUI_DrawTagChip(Rectangle r, const char *text, Color accent, bool activ
     } else if (hov) {
         DrawRectangleRec(r, ColorAlpha(WUXIA_GOLD, 0.14f));
     }
-    DrawLineEx((Vector2){ r.x, r.y }, (Vector2){ r.x + r.width, r.y }, 1.0f,
-               ColorAlpha(accent, (hov || active) ? 0.90f : 0.45f));
-    DrawLineEx((Vector2){ r.x, r.y + r.height }, (Vector2){ r.x + r.width, r.y + r.height }, 1.0f,
-               ColorAlpha(accent, (hov || active) ? 0.78f : 0.32f));
+    WuxiaUI_DrawLineQuad((Vector2){ r.x, r.y }, (Vector2){ r.x + r.width, r.y }, 1.0f,
+                         ColorAlpha(accent, (hov || active) ? 0.90f : 0.45f));
+    WuxiaUI_DrawLineQuad((Vector2){ r.x, r.y + r.height }, (Vector2){ r.x + r.width, r.y + r.height }, 1.0f,
+                         ColorAlpha(accent, (hov || active) ? 0.78f : 0.32f));
     if (text && text[0]) {
         float fs = fmaxf(10.0f, fminf(12.5f, r.height * 0.54f));
         WuxiaUI_DrawTextCentered(text, r, fs, (hov || active) ? WUXIA_GOLD_BRIGHT : accent);
@@ -840,15 +968,14 @@ bool WuxiaUI_DrawSkillNode(Vector2 center, float radius, WuxiaIconId icon,
             { center.x, center.y + radius * 0.94f },
             { center.x - radius * 0.94f, center.y }
         };
-        DrawTriangle(pts[0], pts[3], pts[2], inner);
-        DrawTriangle(pts[0], pts[2], pts[1], inner);
+        DrawQuad4(pts[0], pts[3], pts[2], pts[1], inner);
         if (s_atlasTex.id != 0) {
             float d = radius * 2.26f;
             DrawTexturePro(s_atlasTex, kRectSkillDiam,
                            (Rectangle){ center.x - d * 0.5f, center.y - d * 0.5f, d, d },
                            (Vector2){ 0, 0 }, 0.0f, rim);
         } else {
-            for (int i = 0; i < 4; i++) DrawLineEx(pts[i], pts[(i + 1) % 4], active ? 2.0f : 1.4f, rim);
+            for (int i = 0; i < 4; i++) WuxiaUI_DrawLineQuad(pts[i], pts[(i + 1) % 4], active ? 2.0f : 1.4f, rim);
         }
     } else {
         DrawCircleV(center, radius + 2.5f, ColorAlpha(WUXIA_INK_VOID, 0.42f));
@@ -918,6 +1045,150 @@ bool WuxiaUI_DrawSkillNode(Vector2 center, float radius, WuxiaIconId icon,
     return hov && ctx->pointerReleased;
 }
 
+int WuxiaUI_DrawSkillNodeBatch(const WuxiaSkillNodeSpec *items, int count) {
+    if (!items || count <= 0) return -1;
+    if (count > 16) count = 16;
+    const WuxiaUIContext *ctx = WuxiaUI_GetContext();
+    Vector2 m = ctx->pointerPos;
+    Color outer = ColorAlpha(WUXIA_INK_VOID, 0.90f);
+    bool hov[16];
+    Color inner[16], rim[16];
+    int clicked = -1;
+
+    for (int i = 0; i < count; i++) {
+        float dx = m.x - items[i].center.x, dy = m.y - items[i].center.y;
+        float hr = items[i].radius * 1.15f;
+        hov[i] = (dx * dx + dy * dy <= hr * hr);
+        Color ec = items[i].elemColor;
+        inner[i] = items[i].active
+            ? (Color){ (unsigned char)fminf(255, ec.r * 0.38f + 42),
+                       (unsigned char)fminf(255, ec.g * 0.34f + 34),
+                       (unsigned char)fminf(255, ec.b * 0.30f + 22), 232 }
+            : (items[i].ready ? (hov[i] ? (Color){ 40, 34, 26, 226 } : (Color){ 16, 14, 12, 208 })
+                              : (Color){ 10, 9, 8, 196 });
+        rim[i] = items[i].active ? WUXIA_GOLD_BRIGHT
+               : (items[i].ready ? (hov[i] ? WUXIA_GOLD_BRIGHT : ec) : (Color){ 88, 82, 74, 155 });
+        if (hov[i] && (ctx->pointerPressed || ctx->pointerDown || ctx->pointerReleased)) {
+            WuxiaUI_ConsumePointer();
+        }
+        if (hov[i] && ctx->pointerReleased && clicked < 0) clicked = i;
+    }
+
+    // Pass 1: RL_TRIANGLES circular fills, buff halos, and cooldown arcs (1 draw call)
+    for (int i = 0; i < count; i++) {
+        const WuxiaSkillNodeSpec *it = &items[i];
+        if (it->drawBuffHalo) {
+            DrawRing(it->center, it->radius + 2.0f, it->radius + 3.5f, 0.0f, 360.0f, 28,
+                     ColorAlpha(WUXIA_JADE, it->buffHaloAlpha));
+        }
+        if (!it->isDiamond) {
+            DrawCircleV(it->center, it->radius + 2.5f, ColorAlpha(WUXIA_INK_VOID, 0.42f));
+            DrawCircleGradient(it->center, it->radius * 0.94f, inner[i], outer);
+            if (s_atlasTex.id == 0) {
+                DrawRing(it->center, it->radius - 2.0f, it->radius, 0.0f, 360.0f, 36, rim[i]);
+            }
+            if (!it->ready && it->cooldownRemain > 0.05f) {
+                float frac = (it->cooldownTotal > 0.05f) ? (it->cooldownRemain / it->cooldownTotal) : 0.5f;
+                if (frac > 1.0f) frac = 1.0f;
+                DrawRing(it->center, it->radius - 3.5f, it->radius, -90.0f,
+                         -90.0f + 360.0f * (1.0f - frac), 24, ColorAlpha(WUXIA_GOLD_BRIGHT, 0.55f));
+            }
+        }
+    }
+
+    // Pass 2: RL_QUADS diamond fills (under bezels)
+    for (int i = 0; i < count; i++) {
+        const WuxiaSkillNodeSpec *it = &items[i];
+        if (it->isDiamond) {
+            Vector2 pts[4] = {
+                { it->center.x, it->center.y - it->radius * 0.94f },
+                { it->center.x + it->radius * 0.94f, it->center.y },
+                { it->center.x, it->center.y + it->radius * 0.94f },
+                { it->center.x - it->radius * 0.94f, it->center.y }
+            };
+            DrawQuad4(pts[0], pts[3], pts[2], pts[1], inner[i]);
+            if (s_atlasTex.id == 0) {
+                for (int e = 0; e < 4; e++) WuxiaUI_DrawLineQuad(pts[e], pts[(e + 1) % 4], it->active ? 2.0f : 1.4f, rim[i]);
+            }
+        }
+    }
+
+    // Pass 3: s_atlasTex rings/diamonds + martial icons (1 draw call)
+    for (int i = 0; i < count; i++) {
+        const WuxiaSkillNodeSpec *it = &items[i];
+        if (s_atlasTex.id != 0) {
+            float d = it->radius * 2.26f;
+            DrawTexturePro(s_atlasTex, it->isDiamond ? kRectSkillDiam : kRectSkillRing,
+                           (Rectangle){ it->center.x - d * 0.5f, it->center.y - d * 0.5f, d, d },
+                           (Vector2){ 0, 0 }, 0.0f, rim[i]);
+        }
+        bool onCd = (!it->ready && it->cooldownRemain > 0.05f);
+        if (!onCd && it->icon != WUXIA_ICON_NONE) {
+            Vector2 ic = (it->shortLabel && it->shortLabel[0])
+                ? (Vector2){ it->center.x, it->center.y - it->radius * 0.22f }
+                : it->center;
+            WuxiaUI_DrawIcon(it->icon, ic, it->radius * 0.34f, it->ready ? WUXIA_TEXT_PRIMARY : WUXIA_TEXT_MUTED);
+        }
+    }
+
+    // Pass 4: RL_QUADS keycap boxes on top of bezels (1 draw call)
+    Rectangle kcRect[16] = {0};
+    bool hasKc[16] = {0};
+    if (!ctx->isTouchMode) {
+        for (int i = 0; i < count; i++) {
+            const WuxiaSkillNodeSpec *it = &items[i];
+            if (it->hotkey && it->hotkey[0]) {
+                float kw = WuxiaUI_MeasureText(it->hotkey, 9.5f) + 10.0f;
+                if (kw < 17.0f) kw = 17.0f;
+                float ky = it->isDiamond ? (it->center.y + it->radius - 2.0f) : (it->center.y + it->radius + 1.0f);
+                kcRect[i] = (Rectangle){ it->center.x - kw * 0.5f, ky, kw, 15.0f };
+                hasKc[i] = true;
+                DrawKeycapBoxOnly(kcRect[i].x, kcRect[i].y, kcRect[i].width, kcRect[i].height,
+                                  it->active || hov[i]);
+            }
+        }
+    }
+
+    // Pass 5: s_fontBodySm labels, cooldown readouts & hotkeys (1 draw call)
+    for (int i = 0; i < count; i++) {
+        const WuxiaSkillNodeSpec *it = &items[i];
+        bool onCd = (!it->ready && it->cooldownRemain > 0.05f);
+        if (onCd) {
+            const char *cdTxt = TextFormat("%.1f", it->cooldownRemain);
+            float cdSize = fmaxf(11.0f, it->radius * 0.56f);
+            WuxiaUI_DrawTextCentered(cdTxt, (Rectangle){ it->center.x - it->radius, it->center.y - it->radius * 0.5f,
+                                                         it->radius * 2.0f, it->radius },
+                                     cdSize, WUXIA_GOLD_BRIGHT);
+        } else if (it->shortLabel && it->shortLabel[0]) {
+            float fs = (it->radius >= 34.0f) ? 12.2f : 10.2f;
+            float maxW = it->isDiamond ? (it->radius * 1.16f) : (it->radius * 1.60f);
+            Color txtCol = it->ready ? WUXIA_TEXT_PRIMARY : WUXIA_TEXT_MUTED;
+            const char *sp = it->isDiamond ? strchr(it->shortLabel, ' ') : NULL;
+            if (it->isDiamond && sp && WuxiaUI_MeasureText(it->shortLabel, fs) > maxW) {
+                int len1 = (int)(sp - it->shortLabel);
+                char line1[24], line2[24];
+                snprintf(line1, sizeof(line1), "%.*s", len1, it->shortLabel);
+                snprintf(line2, sizeof(line2), "%s", sp + 1);
+                float fs2 = 10.2f;
+                while ((WuxiaUI_MeasureText(line1, fs2) > maxW || WuxiaUI_MeasureText(line2, fs2) > maxW) && fs2 > 8.0f) fs2 -= 0.5f;
+                WuxiaUI_DrawText(line1, it->center.x - WuxiaUI_MeasureText(line1, fs2) * 0.5f, it->center.y - fs2 * 1.02f, fs2, txtCol);
+                WuxiaUI_DrawText(line2, it->center.x - WuxiaUI_MeasureText(line2, fs2) * 0.5f, it->center.y + fs2 * 0.05f, fs2, txtCol);
+            } else {
+                float lw = WuxiaUI_MeasureText(it->shortLabel, fs);
+                float minFs = it->isDiamond ? 8.0f : 8.5f;
+                while (lw > maxW && fs > minFs) { fs -= 0.5f; lw = WuxiaUI_MeasureText(it->shortLabel, fs); }
+                float ty = (it->icon != WUXIA_ICON_NONE) ? (it->center.y + it->radius * 0.16f) : (it->center.y - fs * 0.52f);
+                WuxiaUI_DrawText(it->shortLabel, it->center.x - lw * 0.5f, ty, fs, txtCol);
+            }
+        }
+        if (hasKc[i]) {
+            WuxiaUI_DrawTextCentered(it->hotkey, kcRect[i], 9.5f,
+                                     (it->active || hov[i]) ? WUXIA_GOLD_BRIGHT : WUXIA_PARCHMENT);
+        }
+    }
+    return clicked;
+}
+
 void WuxiaUI_DrawRibbon(Rectangle r, Color accent) {
     if (s_atlasTex.id != 0) {
         Rectangle washDst = { r.x - r.width * 0.08f, r.y - r.height * 0.14f, r.width * 1.16f, r.height * 1.28f };
@@ -968,10 +1239,10 @@ void WuxiaUI_DrawSleekBar(Rectangle r, float ratio, float trailRatio,
     }
     DrawRectangleRec(r, (Color){ 12, 11, 9, 215 });
     if (slanted && tip > 0.5f) {
-        DrawTriangle((Vector2){ r.x + r.width, r.y },
-                     (Vector2){ r.x + r.width, r.y + r.height },
-                     (Vector2){ r.x + r.width + tip, r.y },
-                     (Color){ 12, 11, 9, 215 });
+        DrawTriAsQuad((Vector2){ r.x + r.width, r.y },
+                      (Vector2){ r.x + r.width, r.y + r.height },
+                      (Vector2){ r.x + r.width + tip, r.y },
+                      (Color){ 12, 11, 9, 215 });
     }
     int tw = (int)(r.width * trailRatio);
     if (tw > 0) {
@@ -981,19 +1252,19 @@ void WuxiaUI_DrawSleekBar(Rectangle r, float ratio, float trailRatio,
     if (fw > 0) {
         DrawRectangleGradientH((int)r.x, (int)r.y, fw, (int)r.height, fillStart, fillEnd);
         if (slanted && tip > 0.5f && ratio > 0.02f) {
-            DrawTriangle((Vector2){ r.x + (float)fw, r.y },
-                         (Vector2){ r.x + (float)fw, r.y + r.height },
-                         (Vector2){ r.x + (float)fw + tip * ratio, r.y },
-                         fillEnd);
+            DrawTriAsQuad((Vector2){ r.x + (float)fw, r.y },
+                          (Vector2){ r.x + (float)fw, r.y + r.height },
+                          (Vector2){ r.x + (float)fw + tip * ratio, r.y },
+                          fillEnd);
         }
         DrawRectangle((int)r.x, (int)r.y, fw, 1, ColorAlpha(WUXIA_TEXT_PRIMARY, 0.36f));
     }
     Color bd = ColorAlpha(WUXIA_GOLD_DIM, 0.65f);
     if (slanted && tip > 0.5f) {
-        DrawLineEx((Vector2){ r.x, r.y }, (Vector2){ r.x + r.width + tip, r.y }, 1.0f, bd);
-        DrawLineEx((Vector2){ r.x + r.width + tip, r.y }, (Vector2){ r.x + r.width, r.y + r.height }, 1.0f, bd);
-        DrawLineEx((Vector2){ r.x, r.y + r.height }, (Vector2){ r.x + r.width, r.y + r.height }, 1.0f, ColorAlpha(bd, 0.72f));
-        DrawLineEx((Vector2){ r.x, r.y }, (Vector2){ r.x, r.y + r.height }, 1.0f, bd);
+        WuxiaUI_DrawLineQuad((Vector2){ r.x, r.y }, (Vector2){ r.x + r.width + tip, r.y }, 1.0f, bd);
+        WuxiaUI_DrawLineQuad((Vector2){ r.x + r.width + tip, r.y }, (Vector2){ r.x + r.width, r.y + r.height }, 1.0f, bd);
+        WuxiaUI_DrawLineQuad((Vector2){ r.x, r.y + r.height }, (Vector2){ r.x + r.width, r.y + r.height }, 1.0f, ColorAlpha(bd, 0.72f));
+        WuxiaUI_DrawLineQuad((Vector2){ r.x, r.y }, (Vector2){ r.x, r.y + r.height }, 1.0f, bd);
     } else {
         DrawRectangleLinesEx(r, 1.0f, bd);
     }
@@ -1020,9 +1291,8 @@ void WuxiaUI_DrawDiamond(Vector2 center, float radius, Color fill, Color border)
         { center.x, center.y + radius },
         { center.x - radius, center.y }
     };
-    DrawTriangle(pts[0], pts[3], pts[2], fill);
-    DrawTriangle(pts[0], pts[2], pts[1], fill);
-    for (int i = 0; i < 4; i++) DrawLineEx(pts[i], pts[(i + 1) % 4], 1.2f, border);
+    DrawQuad4(pts[0], pts[3], pts[2], pts[1], fill);
+    for (int i = 0; i < 4; i++) WuxiaUI_DrawLineQuad(pts[i], pts[(i + 1) % 4], 1.2f, border);
 }
 
 static int WuxiaUtf8CodepointLen(int cp) {
@@ -1096,8 +1366,8 @@ bool WuxiaUI_DrawTextInputUtf8(Rectangle r, char *buf, int bufCap, int maxChars,
                            (Color){ 15, 13, 11, 165 });
     WuxiaUI_DrawPaperOverlay(r, 0.03f);
     DrawRectangle((int)r.x, (int)r.y + 4, 3, (int)r.height - 8, focused ? WUXIA_GOLD_BRIGHT : WUXIA_GOLD_DIM);
-    DrawLineEx((Vector2){ r.x, r.y + r.height }, (Vector2){ r.x + r.width, r.y + r.height },
-               focused ? 1.5f : 1.0f, focused ? WUXIA_GOLD_BRIGHT : ColorAlpha(WUXIA_GOLD_DIM, 0.55f));
+    WuxiaUI_DrawLineQuad((Vector2){ r.x, r.y + r.height }, (Vector2){ r.x + r.width, r.y + r.height },
+                         focused ? 1.5f : 1.0f, focused ? WUXIA_GOLD_BRIGHT : ColorAlpha(WUXIA_GOLD_DIM, 0.55f));
 
     float fs = fmaxf(14.0f, fminf(18.0f, r.height * 0.44f));
     float ty = r.y + (r.height - fs) * 0.5f - 1.0f;

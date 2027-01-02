@@ -39,7 +39,9 @@ uniform vec3  u_emissiveColor; // glowing runes/eyes/weapon energy (default 0)
 // Đợt E / E2 — VFX point lights + AAA Phase 3 Stylized-Realism Wuxia PBR & Clustered Forward+.
 #include "core/shaders/common/vfx_lights.glsl"
 #include "core/shaders/common/pbr_wuxia.glsl"
+#ifndef SURFACE_LIT_LEAN
 #include "core/shaders/common/clustered_lights.glsl"
+#endif
 
 // AAA Phase 3 — Wuxia PBR, Dynamic Sky IBL & Ambient-Only GTAO uniforms
 uniform float       u_pbrRoughness;
@@ -65,12 +67,14 @@ uniform float       u_ssrEnabled;
 uniform sampler2D   u_ssgiTex;
 uniform float       u_ssgiEnabled;
 
+#ifndef SURFACE_LIT_LEAN
 // Matcap / lit-sphere material (P3c) — jade/metal/energy props. Per-material,
 // set via SurfaceMaterial_SetMatcapActive/ClearMatcap right around a draw
 // call (default u_hasMatcap = 0, zero cost when unused).
 uniform sampler2D matcapTex;
 uniform float     u_hasMatcap;
 uniform float     u_matcapAmount;
+#endif
 
 // HIGH-tier upgrades (P5) — each independently flag-gated, default off/0 so
 // they're free when a material doesn't opt in.
@@ -84,6 +88,7 @@ uniform vec3      u_sssColor;       // Messiah SSS tint (warm flesh or jade gree
 uniform float     u_sssDistortion;  // Normal refraction weight (default ~0.35)
 uniform float     u_alphaCutoff;    // >0 enables alpha-cutout discard (hair cards / eyelashes)
 
+#ifndef SURFACE_LIT_LEAN
 // Distance & Physical Height Fog (Ghost of Tsushima style)
 uniform vec3  u_fogColor;
 uniform float u_fogStart;
@@ -96,6 +101,7 @@ uniform vec3  u_fogSigmoidParams;   // x: layerAltitude, y: layerThickness (k_s)
 uniform vec3  u_rayleighLMS;        // Rayleigh LMS scattering coefficients
 uniform float u_mieAnisotropy;      // g (forward scattering)
 uniform float u_multipleScattAmp;   // Multiple scattering boost (~2.16)
+#endif
 
 // Real shadow map — directional PCF shadow at every lit quality tier from
 // EnvShadow. Multiplies diffuse/spec only (not ambient), so shadowed areas
@@ -110,7 +116,9 @@ uniform sampler2D staticShadowMap;
 uniform mat4      u_staticLightVP;
 uniform float     u_staticShadowEnabled;
 uniform float     u_staticShadowTexel;
+#ifndef SURFACE_LIT_LEAN
 uniform int       u_gfxDebugView;
+#endif
 
 out vec4 finalColor;
 
@@ -237,7 +245,9 @@ void main() {
     float alpha = tex.a * colDiffuse.a;
     if (u_alphaCutoff > 0.0 && alpha < u_alphaCutoff) discard;
 
+#ifndef SURFACE_LIT_LEAN
     if (u_qualityTier == 0) { finalColor = vec4(albedo, alpha); return; } // UNLIT: cheap passthrough
+#endif
 
     vec3 N = normalize(fragNormal);
     if (!gl_FrontFacing) N = -N; // Double-sided alpha hair-cards & cloth backfaces
@@ -252,7 +262,9 @@ void main() {
     float normalVar = clamp(max(dot(dNdx, dNdx), dot(dNdy, dNdy)), 0.0, 1.0);
     vec3 L = normalize(u_sunToLight);
     vec3 V = normalize(u_viewPos - fragWorldPos);
+#ifndef SURFACE_LIT_LEAN
     vec3 H = normalize(L + V);
+#endif
     float ndl = dot(N, L);
 
     // Low keeps real occlusion with one bilinear PCF group; High uses four.
@@ -265,12 +277,18 @@ void main() {
         shadow *= texture(u_contactShadowTex, csUv).r;
     }
 
+#ifndef SURFACE_LIT_LEAN
     if (u_gfxDebugView == 17) albedo = vec3(0.5);
+#endif
 
     vec3 color;
 
     // --- AAA Phase 3: Unified Stylized-Realism Wuxia PBR + Dynamic Sky IBL + Clustered Forward+ ---
+#ifdef SURFACE_LIT_LEAN
+    {
+#else
     if (u_qualityTier >= 2 && u_iblEnabled > 0.5) {
+#endif
         WuxiaMaterial mat = WuxiaPBR_DefaultMaterial(albedo, N);
         float rough = clamp(u_pbrRoughness, 0.04, 1.0);
         float metal = clamp(u_pbrMetallic, 0.0, 1.0);
@@ -347,6 +365,13 @@ void main() {
                                          gtaoVis, ssrCol, ssrConf, ssgiCol);
 
         // 3. Clustered Forward+ (up to 256 point/spot/capsule lights), fallback to VFXLights
+#ifdef SURFACE_LIT_LEAN
+        vec3 localLit = (u_vfxLightCount > 0 || u_vfxLightDebug > 0.5)
+                            ? VFXLights_Accumulate(fragWorldPos, N, albedo)
+                            : vec3(0.0);
+        color = indirect + directSun + localLit;
+    }
+#else
         float linearViewZ = length(u_viewPos - fragWorldPos);
         vec3 localLit = (u_clusteredEnabled > 0.5)
                             ? ClusteredLights_AccumulatePBR(fragWorldPos, linearViewZ, gl_FragCoord.xy, mat, V, brdfDFG)
@@ -498,6 +523,7 @@ void main() {
         else if (u_gfxDebugView == 7) color = vec3(shadow);
         else if (u_gfxDebugView == 9) color = vec3(1.0);
     }
+#endif
 
     finalColor = vec4(color, alpha);
 }

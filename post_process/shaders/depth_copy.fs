@@ -20,5 +20,5 @@ void main() {
     // without a subtract of two ~far-sized numbers near the far plane.
     float denom = (1.0 - z) + z * (n / f);
     float linear = z >= 1.0 ? f : clamp(n / max(denom, 1e-30), n, f);
-    finalColor = vec4(linear, 0.0, 0.0, 1.0);
+    finalColor = vec4(min(linear, 65504.0), 0.0, 0.0, 1.0);
 }

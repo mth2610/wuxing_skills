@@ -292,7 +292,19 @@ static int s_probeFrame = 0;
 
 static RenderTexture2D LoadLinearDepthTarget(int width, int height)
 {
-  RenderTexture2D target = LoadColorOnlyTarget(width, height, RL_PIXELFORMAT_UNCOMPRESSED_R32);
+  int fmt = RL_PIXELFORMAT_UNCOMPRESSED_R32;
+#if defined(GRAPHICS_API_VULKAN)
+  // R16F (VK_FORMAT_R16_SFLOAT, spec-mandatory in Vulkan 1.1) halves linear-depth
+  // DRAM traffic across depth_snap, TAA (x2), GTAO, VolumetricFog, ContactShadows & SSR
+  // while preserving 1:1 full-resolution silhouettes (exact up to 65504 m).
+  if (!rlvkFormatSupportsColorAttachment ||
+      rlvkFormatSupportsColorAttachment(RL_PIXELFORMAT_UNCOMPRESSED_R16)) {
+    fmt = RL_PIXELFORMAT_UNCOMPRESSED_R16;
+  }
+#endif
+  RenderTexture2D target = LoadColorOnlyTarget(width, height, fmt);
+  if (!TargetValid(target) && fmt != RL_PIXELFORMAT_UNCOMPRESSED_R32)
+    target = LoadColorOnlyTarget(width, height, RL_PIXELFORMAT_UNCOMPRESSED_R32);
   ConfigureTarget(target, TEXTURE_FILTER_POINT);
   return target;
 }
@@ -692,11 +704,12 @@ static bool SceneTargets_EnsureGBuffer(bool velocityOnly)
   int w = s_targetWidth, h = s_targetHeight;
   int normFmt = s_hdrActive ? RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16 : RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
 #if defined(GRAPHICS_API_VULKAN)
-  int velFmt = 100; // RLVK_PIXELFORMAT_R16G16F
+  int velFmt = 100;  // RLVK_PIXELFORMAT_R16G16F
+  int flagFmt = 103; // RLVK_PIXELFORMAT_R8G8_UNORM (2B/px vs 4B/px; only .r/.g used)
 #else
   int velFmt = s_hdrActive ? RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16 : RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
-#endif
   int flagFmt = RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
+#endif
 
   unsigned int fbo = rlLoadFramebuffer();
   if (!fbo) { *allocationFailed = true; return false; }

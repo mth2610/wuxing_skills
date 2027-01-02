@@ -196,7 +196,7 @@ static Shader PostFX_LoadLeanCompositeShader(void)
   if (!src) return (Shader){0};
   const char *nl = strchr(src, '\n');
   if (!nl) { UnloadFileText(src); return (Shader){0}; }
-  const char *inject = "\n#define POSTFX_LEAN 1\n";
+  const char *inject = "\n#define POSTFX_LEAN 1\n#define POSTFX_NO_LUT 1\n#define POSTFX_NO_GAMUT 1\n";
   size_t prefixLen = (size_t)(nl - src);
   size_t injectLen = strlen(inject);
   size_t restLen = strlen(nl + 1);
@@ -1259,7 +1259,8 @@ void PostFX_Draw(const PostFXConfig *config)
   }
 
   // Select lean ACES composite shader when radial blur, chromatic aberration, AgX/ACES2,
-  // hue-restore, shoulder diagnostic, and debug views are all inactive (99.9% of gameplay).
+  // LUT, gamut compression, shoulder diagnostic, and debug views are all inactive.
+  // Supports u_hueRestore so maps like Bai Dau (hueRestore=0.16..0.30) hit the lean path!
   int tmMode = (s_tonemapModeTuning >= 0.0f && s_tonemapModeTuning < 2.5f)
                    ? (int)(s_tonemapModeTuning + 0.5f)
                    : (int)s_tonemapMode;
@@ -1269,10 +1270,18 @@ void PostFX_Draw(const PostFXConfig *config)
   effectiveHueRestore = PostFX_Clamp(effectiveHueRestore, 0.0f, 1.0f);
   float shoulderView = PostFX_Finite(s_shoulderView, 0.0f);
   float radialOn = (float)(config->radialBlurEnabled && config->radialBlurStrength > 0.0f);
+  Texture2D lutTex = config->lutEnabled ? ColorGradeLut_Texture() : (Texture2D){0};
+  float lutStrength = (s_lutStrengthOverride > 0.0f) ? s_lutStrengthOverride
+                                                     : config->lutStrength;
+  lutStrength = PostFX_Clamp(lutStrength, 0.0f, 1.0f);
+  float lutOn = (float)(config->lutEnabled && lutEnabledLoc >= 0 && lutTexLoc >= 0 && PostFX_ValidTexture(lutTex) &&
+                         (!useLdrPass || lutTex.id != ldrTex.texture.id) && lutStrength > 0.0f &&
+                         !ColorGradeLut_IsNeutral());
   const bool useLeanComp = PostFX_ValidShader(compositeLeanShader) &&
                            !config->chromaticEnabled && radialOn < 0.5f &&
                            shoulderView <= 0.5f && dbg->view == 0 &&
-                           tmMode == 0 && effectiveHueRestore <= 0.0f;
+                           tmMode == 0 && lutOn < 0.5f &&
+                           s_mapProfile.gamutCompression <= 0.0f;
   Shader activeComp = useLeanComp ? compositeLeanShader : compositeShader;
   const PostFXCompositeLocs *cl = useLeanComp ? &s_compLeanLocs : &s_compFullLocs;
 
@@ -1358,24 +1367,20 @@ void PostFX_Draw(const PostFXConfig *config)
   PostFX_SetUniform(activeComp, cl->hueRestore, &effectiveHueRestore, SHADER_UNIFORM_FLOAT);
   PostFX_SetUniform(activeComp, cl->shoulderView, &shoulderView, SHADER_UNIFORM_FLOAT);
 
-  // G5 — LUT
-  Texture2D lutTex = config->lutEnabled ? ColorGradeLut_Texture() : (Texture2D){0};
-  float lutStrength = (s_lutStrengthOverride > 0.0f) ? s_lutStrengthOverride
-                                                     : config->lutStrength;
-  lutStrength = PostFX_Clamp(lutStrength, 0.0f, 1.0f);
-  float lutOn = (float)(config->lutEnabled && cl->lutEnabled >= 0 && cl->lutTex >= 0 && PostFX_ValidTexture(lutTex) &&
-                         (!useLdrPass || lutTex.id != ldrTex.texture.id) && lutStrength > 0.0f &&
-                         !ColorGradeLut_IsNeutral());
-  PostFX_BindSampler(activeComp, cl->lutTex, lutOn > 0.5f ? lutTex : srcTex);
-  PostFX_SetUniform(activeComp, cl->lutEnabled, &lutOn, SHADER_UNIFORM_FLOAT);
-  if (lutOn > 0.5f)
+  // G5 — LUT (only bound when full composite shader is active; stripped in POSTFX_NO_LUT)
+  if (cl->lutEnabled >= 0 && cl->lutTex >= 0)
   {
-    Vector2 lutParams = {1.0f / (float)(COLOR_GRADE_LUT_SIZE * COLOR_GRADE_LUT_SIZE),
-                         1.0f / (float)COLOR_GRADE_LUT_SIZE};
-    float lutSize = (float)COLOR_GRADE_LUT_SIZE;
-    PostFX_SetUniform(activeComp, cl->lutStrength, &lutStrength, SHADER_UNIFORM_FLOAT);
-    PostFX_SetUniform(activeComp, cl->lutParams, &lutParams, SHADER_UNIFORM_VEC2);
-    PostFX_SetUniform(activeComp, cl->lutSize, &lutSize, SHADER_UNIFORM_FLOAT);
+    PostFX_BindSampler(activeComp, cl->lutTex, lutOn > 0.5f ? lutTex : srcTex);
+    PostFX_SetUniform(activeComp, cl->lutEnabled, &lutOn, SHADER_UNIFORM_FLOAT);
+    if (lutOn > 0.5f)
+    {
+      Vector2 lutParams = {1.0f / (float)(COLOR_GRADE_LUT_SIZE * COLOR_GRADE_LUT_SIZE),
+                           1.0f / (float)COLOR_GRADE_LUT_SIZE};
+      float lutSize = (float)COLOR_GRADE_LUT_SIZE;
+      PostFX_SetUniform(activeComp, cl->lutStrength, &lutStrength, SHADER_UNIFORM_FLOAT);
+      PostFX_SetUniform(activeComp, cl->lutParams, &lutParams, SHADER_UNIFORM_VEC2);
+      PostFX_SetUniform(activeComp, cl->lutSize, &lutSize, SHADER_UNIFORM_FLOAT);
+    }
   }
 
   // E1a — radial blur

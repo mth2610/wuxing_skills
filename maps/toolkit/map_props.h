@@ -753,6 +753,8 @@ MapNatureRenderStats MapProp_GetNatureRenderStats(void);
 // True if any MapWaterSurface overlay passed frustum culling and rendered this frame.
 // Used by the SSR pass to avoid full-screen mirror raymarching when no water or G-Buffer exists.
 bool MapProp_HadVisibleWaterThisFrame(void);
+// Copies world-space bounding boxes of visible water overlays rendered this frame (up to maxBoxes).
+int MapProp_GetVisibleWaterBoxes(BoundingBox *outBoxes, int maxBoxes);
 void MapProp_PrepareMeadow(MapMeadowSurface *meadow, Vector3 worldOffset);
 void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float time,
                         Vector2 windDirection, float windStrength);
@@ -1431,6 +1433,7 @@ typedef struct
     Vector3 waveGridCenter;
     float waveGridRadius;
     Vector3 boundsCenter;
+    Vector3 boundsHalfExtents;
     float boundsRadius;
     bool ready;
     unsigned char *waveUploadedPixels;

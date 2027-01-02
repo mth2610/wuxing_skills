@@ -177,22 +177,36 @@ void main()
 #endif
 #ifdef TAA_NO_VELOCITY
     const float reactiveMask = 0.0;
+    const bool needDilation = false;
+    vec2 prevUV = fragTexCoord;
+    vec2 histTexel = (u_historyTexelSize.x > 0.0) ? u_historyTexelSize : u_texelSize;
+#elif defined(TAA_VEL_ONLY_FLAGS)
+    // Velocity-only pass (no G-buffer pre-pass): u_flagsTex is only written on swaying
+    // vegetation fragments that also write u_velocityTex. Reading velocity first skips
+    // the 3.7 MB u_flagsTex fetch on ~80% of screen pixels (sky, terrain, buildings).
+    vec2 prevUV = fragTexCoord;
+    vec2 histTexel = (u_historyTexelSize.x > 0.0) ? u_historyTexelSize : u_texelSize;
+    vec2 centerVel = vec2(0.0);
+    bool needDilation = false;
+    float reactiveMask = 0.0;
+    if (u_hasVelocity > 0.5) {
+        centerVel = textureLod(u_velocityTex, srcUV, 0.0).rg;
+        float velSum = centerVel.x + centerVel.y;
+        if (velSum >= -1e30 && velSum <= 1e30 && dot(centerVel, centerVel) > 1e-10) {
+            reactiveMask = clamp(textureLod(u_flagsTex, srcUV, 0.0).g, 0.0, 1.0);
+            if (!debugReject && reactiveMask >= 0.999) return;
+            vec2 cVelPx = centerVel / max(histTexel, vec2(1e-6));
+            needDilation = dot(cVelPx, cVelPx) > 0.0625;
+        }
+    }
 #else
     // Masks are attached to the current G-buffer, not the unjittered display.
     float reactiveMask = (u_hasVelocity > 0.5 && !debugVelocity)
         ? clamp(textureLod(u_flagsTex, srcUV, 0.0).g, 0.0, 1.0) : 0.0;
     if (!debugReject && reactiveMask >= 0.999) return;
-#endif
 
-    // 1. Reproject from velocity or camera motion. A stationary pixel needs
-    // no depth until the disocclusion check after the history fast path.
-    float farPlane = (u_depthFar > 0.01) ? u_depthFar : 1000.0;
-    float farValidLimit = farPlane * 0.992;
     vec2 prevUV = fragTexCoord;
     vec2 histTexel = (u_historyTexelSize.x > 0.0) ? u_historyTexelSize : u_texelSize;
-#ifdef TAA_NO_VELOCITY
-    const bool needDilation = false;
-#else
     // Lazy velocity dilation: sample the center velocity first and only gather the
     // 4 depth neighbors when motion exceeds 0.25 px (sub-quarter-pixel grass sway
     // stays within the current pixel silhouette, while centerVel still drives exact reprojection).
@@ -200,12 +214,18 @@ void main()
     bool needDilation = false;
     if (u_hasVelocity > 0.5) {
         centerVel = textureLod(u_velocityTex, srcUV, 0.0).rg;
-        if (!any(isnan(centerVel)) && !any(isinf(centerVel))) {
+        float velSum = centerVel.x + centerVel.y;
+        if (velSum >= -1e30 && velSum <= 1e30) {
             vec2 cVelPx = centerVel / max(histTexel, vec2(1e-6));
             needDilation = dot(cVelPx, cVelPx) > 0.0625;
         }
     }
 #endif
+
+    // 1. Reproject from velocity or camera motion. A stationary pixel needs
+    // no depth until the disocclusion check after the history fast path.
+    float farPlane = (u_depthFar > 0.01) ? u_depthFar : 1000.0;
+    float farValidLimit = farPlane * 0.992;
 #ifdef TAA_STATIC_CAM
     bool earlyDepth = needDilation;
 #else
@@ -289,7 +309,10 @@ void main()
 #endif
         return;
     }
-    vec3 rawHist = (motionMag > 0.35)
+    // Pure smooth sky has zero high-frequency detail; 1-tap bilinear reprojection matches
+    // 5-tap Catmull-Rom visually while saving 4 RGBA16F fetches per sky pixel during pans.
+    bool currIsSky = (u_depthValid > 0.5 && earlyDepth && !(dCurr > 0.01 && dCurr < farValidLimit));
+    vec3 rawHist = (motionMag > 0.35 && !(currIsSky && !usedVelocity))
                        ? SampleHistoryCatmullRom(u_historyTex, prevUV, histTexel)
                        : textureLod(u_historyTex, prevUV, 0.0).rgb;
 #endif
@@ -395,7 +418,7 @@ void main()
         vec3 crossHi = n.hi;
         vec3 crossSpan = crossHi - crossLo;
         bool skipDiagonals = (u_fastTaps > 0.5) ||
-                             (isSmoothSky && motionMag < 0.02 && reactiveMask <= 0.001) ||
+                             (isSmoothSky && reactiveMask <= 0.001) ||
                              (all(greaterThanEqual(histYCoCg, crossLo)) &&
                               all(lessThanEqual(histYCoCg, crossHi)) &&
                               max(crossSpan.x, max(crossSpan.y, crossSpan.z)) < 0.26 &&

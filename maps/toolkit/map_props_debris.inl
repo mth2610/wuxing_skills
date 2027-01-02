@@ -266,35 +266,47 @@ void MapProp_EnableDebrisInteraction(MapDebrisSystem *debris)
 #endif
 }
 
-static int s_debrisContactLoc = -1;
-static int s_debrisStyleLoc = -1;
-static Shader s_debrisInstancedShader = {0};
-static int s_debrisIdsLoc = -1;
-static int s_debrisInstTexLoc = -1;
-static int s_debrisDrawDistSqLoc = -1;
-static bool s_debrisInstShaderLoaded = false;
-
-static Shader Debris_GetInstancedShader(void)
+typedef struct
 {
-    if (!s_debrisInstShaderLoaded)
+    int contact;
+    int style;
+    int ids;
+    int instTex;
+    int drawDistSq;
+} DebrisShaderLocs;
+
+static Shader s_debrisInstancedShaders[2] = {0};
+static DebrisShaderLocs s_debrisLocs[2] = {
+    {-1, -1, -1, -1, -1},
+    {-1, -1, -1, -1, -1},
+};
+static bool s_debrisInstShaderLoaded[2] = {false, false};
+
+static Shader Debris_GetInstancedShader(bool noVfx, const DebrisShaderLocs **outLocs)
+{
+    const int slot = noVfx ? 1 : 0;
+    if (!s_debrisInstShaderLoaded[slot])
     {
-        s_debrisInstShaderLoaded = true;
-        s_debrisInstancedShader = ResourceManager_LoadShader(
+        s_debrisInstShaderLoaded[slot] = true;
+        Shader sh = ResourceManager_LoadShaderVariant(
             "maps/toolkit/shaders/debris_instanced.vs",
-            "maps/toolkit/shaders/debris.fs");
-        if (s_debrisInstancedShader.id != 0 && s_debrisInstancedShader.id != rlGetShaderIdDefault() && s_debrisInstancedShader.locs)
+            "maps/toolkit/shaders/debris.fs",
+            noVfx ? "#define DEBRIS_NO_VFX_LIGHTS 1\n" : NULL);
+        s_debrisInstancedShaders[slot] = sh;
+        if (sh.id != 0 && sh.id != rlGetShaderIdDefault() && sh.locs)
         {
-            s_debrisInstancedShader.locs[SHADER_LOC_COLOR_DIFFUSE] = GetShaderLocation(s_debrisInstancedShader, "colDiffuse");
-            s_debrisContactLoc = GetShaderLocation(s_debrisInstancedShader, "u_contactType");
-            s_debrisStyleLoc = GetShaderLocation(s_debrisInstancedShader, "u_debrisStyle");
-            s_debrisIdsLoc = GetShaderLocation(s_debrisInstancedShader, "u_debrisIds");
-            s_debrisInstTexLoc = GetShaderLocation(s_debrisInstancedShader, "u_debrisInstanceTex");
-            s_debrisDrawDistSqLoc = GetShaderLocation(s_debrisInstancedShader, "u_debrisDrawDistSq");
-            VFXLight_RegisterShader(s_debrisInstancedShader);
-            MapShadow_ConfigureShader(s_debrisInstancedShader);
+            sh.locs[SHADER_LOC_COLOR_DIFFUSE] = GetShaderLocation(sh, "colDiffuse");
+            s_debrisLocs[slot].contact = GetShaderLocation(sh, "u_contactType");
+            s_debrisLocs[slot].style = GetShaderLocation(sh, "u_debrisStyle");
+            s_debrisLocs[slot].ids = GetShaderLocation(sh, "u_debrisIds");
+            s_debrisLocs[slot].instTex = GetShaderLocation(sh, "u_debrisInstanceTex");
+            s_debrisLocs[slot].drawDistSq = GetShaderLocation(sh, "u_debrisDrawDistSq");
+            if (!noVfx) VFXLight_RegisterShader(sh);
+            MapShadow_ConfigureShader(sh);
         }
     }
-    return s_debrisInstancedShader;
+    if (outLocs) *outLocs = &s_debrisLocs[slot];
+    return s_debrisInstancedShaders[slot];
 }
 
 // Preserve texture indices (including Debris_Wake holes) and alpha draw order.
@@ -321,7 +333,8 @@ static int Debris_GatherIds(const MapDebrisPlacement *items, int count, int *cur
     return n;
 }
 
-static void Debris_DrawVisible(const MapDebrisSystem *debris, int type, int vertices,
+static void Debris_DrawVisible(Shader instShader, int idsLoc,
+                               const MapDebrisSystem *debris, int type, int vertices,
                                Vector3 eye, float distanceSq, const MapPropViewFrustum *frustum,
                                float seismic)
 {
@@ -331,7 +344,7 @@ static void Debris_DrawVisible(const MapDebrisSystem *debris, int type, int vert
     int cursor = 0, n;
     while ((n = Debris_GatherIds(items, debris->instanceCounts[type], &cursor, eye,
                                  distanceSq, frustum, seismic, ids)) > 0) {
-        SetShaderValueV(s_debrisInstancedShader, s_debrisIdsLoc, ids, SHADER_UNIFORM_IVEC4, (n + 3) / 4);
+        SetShaderValueV(instShader, idsLoc, ids, SHADER_UNIFORM_IVEC4, (n + 3) / 4);
         rlDrawVertexArrayInstanced(0, vertices, n);
     }
 }
@@ -342,10 +355,11 @@ void MapProp_DrawDebrisSystem(const MapDebrisSystem *debris, Vector3 cameraPosit
         return;
 
     bool drawn[MAP_DEBRIS_TYPE_COUNT] = {0};
-    Shader instShader = Debris_GetInstancedShader();
+    const DebrisShaderLocs *dLocs = NULL;
+    Shader instShader = Debris_GetInstancedShader(!VFXLight_HasActiveOrDebug(), &dLocs);
     if (instShader.id != 0 && instShader.id != rlGetShaderIdDefault() &&
         instShader.locs && instShader.locs[SHADER_LOC_MATRIX_MVP] >= 0 &&
-        s_debrisInstTexLoc >= 0 && s_debrisIdsLoc >= 0 && s_debrisDrawDistSqLoc >= 0)
+        dLocs && dLocs->instTex >= 0 && dLocs->ids >= 0 && dLocs->drawDistSq >= 0)
     {
         MapPropViewFrustum view;
         const MapPropViewFrustum *frustum = MapProp_BuildViewFrustum(&view) ? &view : NULL;
@@ -362,16 +376,17 @@ void MapProp_DrawDebrisSystem(const MapDebrisSystem *debris, Vector3 cameraPosit
         if (locs->viewPos >= 0)
             SetShaderValue(instShader, locs->viewPos, &cameraPosition, SHADER_UNIFORM_VEC3);
         float maxDistSq = debris->drawDistance * debris->drawDistance;
-        if (s_debrisDrawDistSqLoc >= 0)
-            SetShaderValue(instShader, s_debrisDrawDistSqLoc, &maxDistSq, SHADER_UNIFORM_FLOAT);
-        if (s_debrisInstTexLoc >= 0)
+        if (dLocs->drawDistSq >= 0)
+            SetShaderValue(instShader, dLocs->drawDistSq, &maxDistSq, SHADER_UNIFORM_FLOAT);
+        if (dLocs->instTex >= 0)
         {
             int unit0 = 0;
-            SetShaderValue(instShader, s_debrisInstTexLoc, &unit0, SHADER_UNIFORM_INT);
+            SetShaderValue(instShader, dLocs->instTex, &unit0, SHADER_UNIFORM_INT);
         }
 
         const int style = debris->style;
-        SetShaderValue(instShader,s_debrisStyleLoc,&style,SHADER_UNIFORM_INT);
+        if (dLocs->style >= 0)
+            SetShaderValue(instShader, dLocs->style, &style, SHADER_UNIFORM_INT);
         // Direct VAO draws also bypass DrawMesh's shadow texture attachments.
         const int shadowLocs[] = {instShader.locs[SHADER_LOC_MAP_OCCLUSION],instShader.locs[SHADER_LOC_MAP_HEIGHT]};
         const unsigned int shadowIds[] = {EnvShadow_GetShadowMap().id,EnvShadow_GetStaticShadowMap().id};
@@ -398,26 +413,26 @@ void MapProp_DrawDebrisSystem(const MapDebrisSystem *debris, Vector3 cameraPosit
             rlActiveTextureSlot(0);
             rlEnableTexture(debris->instanceTextures[t].id);
             if (!rlEnableVertexArray(mesh->vaoId)) continue;
-            Debris_DrawVisible(debris, t, mesh->vertexCount, cameraPosition, maxDistSq, frustum, seismic);
+            Debris_DrawVisible(instShader, dLocs->ids, debris, t, mesh->vertexCount, cameraPosition, maxDistSq, frustum, seismic);
             rlDisableVertexArray();
             drawn[t] = true;
         }
         // Sub-texel pieces need local contact even outside the sun cascade.
         // Draw after opaque surfaces, retaining the terrain depth for GTAO.
-        if (debris->contactQuad.vaoId && s_debrisContactLoc >= 0) {
+        if (debris->contactQuad.vaoId && dLocs->contact >= 0) {
             // fragSeat in debris_instanced.vs fades to 0 by 22 m (484 m^2).
             float contactDistSq = fminf(maxDistSq, 484.0f);
-            SetShaderValue(instShader, s_debrisDrawDistSqLoc, &contactDistSq, SHADER_UNIFORM_FLOAT);
+            SetShaderValue(instShader, dLocs->drawDistSq, &contactDistSq, SHADER_UNIFORM_FLOAT);
             rlDisableBackfaceCulling();
             rlDisableDepthMask();
             BeginBlendMode(BLEND_MULTIPLIED);
             for (int t = 0; t < MAP_DEBRIS_TYPE_COUNT; ++t) {
                 if (!drawn[t]) continue;
-                SetShaderValue(instShader,s_debrisContactLoc,&t,SHADER_UNIFORM_INT);
+                SetShaderValue(instShader, dLocs->contact, &t, SHADER_UNIFORM_INT);
                 rlActiveTextureSlot(0);
                 rlEnableTexture(debris->instanceTextures[t].id);
                 if (!rlEnableVertexArray(debris->contactQuad.vaoId)) continue;
-                Debris_DrawVisible(debris, t, 6, cameraPosition, contactDistSq, frustum, seismic);
+                Debris_DrawVisible(instShader, dLocs->ids, debris, t, 6, cameraPosition, contactDistSq, frustum, seismic);
                 rlDisableVertexArray();
             }
             EndBlendMode();

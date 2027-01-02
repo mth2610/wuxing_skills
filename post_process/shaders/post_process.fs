@@ -37,11 +37,13 @@ uniform float u_highlightProtection;
 uniform float u_gamutCompression;
 
 // ── Colour-grade LUT (Đợt G5) ────────────────────────────────────────────────
+#ifndef POSTFX_NO_LUT
 uniform sampler2D u_lutTex;
 uniform float u_lutEnabled;
 uniform float u_lutStrength;  // 0..1 blend toward the graded result
 uniform vec2  u_lutParams;    // (1/stripWidth, 1/stripHeight)
 uniform float u_lutSize;      // slices per axis (strip is size*size by size)
+#endif
 
 // Radial blur (Đợt E1a)
 uniform float u_radialBlurEnabled;
@@ -65,6 +67,15 @@ out vec4 finalColor;
 const vec3 LUMA_COEFF = vec3(0.2126, 0.7152, 0.0722);
 
 float Peak(vec3 c) { return max(c.r, max(c.g, c.b)); }
+#ifdef POSTFX_LEAN
+float SafeFloat(float x, float fallback) {
+    return (x >= -1e30 && x <= 1e30) ? x : fallback;
+}
+vec3 SafeHDR(vec3 c) {
+    float s = c.r + c.g + c.b;
+    return (s >= -1e30 && s <= 1e30) ? clamp(c, vec3(0.0), vec3(65504.0)) : vec3(0.0);
+}
+#else
 float SafeFloat(float x, float fallback) {
     return (isnan(x) || isinf(x)) ? fallback : x;
 }
@@ -74,6 +85,7 @@ vec3 SafeHDR(vec3 c) {
     return clamp(vec3(SafeFloat(c.r, 0.0), SafeFloat(c.g, 0.0),
                       SafeFloat(c.b, 0.0)), 0.0, 65504.0);
 }
+#endif
 vec2 SafeUV(vec2 uv, vec2 texel) {
     vec2 halfTexel = clamp(texel * 0.5, vec2(0.0), vec2(0.5));
     return clamp(uv, halfTexel, vec2(1.0) - halfTexel);
@@ -85,6 +97,7 @@ float Noise(vec2 p) {
     return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 
+#ifndef POSTFX_NO_LUT
 vec3 ApplyColorGradeLut(vec3 col) {
     float size = max(u_lutSize, 2.0);
     float maxSlice = size - 1.0;
@@ -102,6 +115,7 @@ vec3 ApplyColorGradeLut(vec3 col) {
     vec3 s1 = texture(u_lutTex, vec2((slice1 * size + uInTile) * u_lutParams.x, v)).rgb;
     return mix(s0, s1, blend);
 }
+#endif
 
 vec3 acesFilmic(vec3 x) {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
@@ -183,11 +197,10 @@ vec3 toneMapScene(vec3 x) {
                   / (1.0 + toeInput * toeInput);
         x *= 1.0 + toe;
     }
-#ifdef POSTFX_LEAN
-    return acesFilmic(x);
-#else
+#ifndef POSTFX_LEAN
     if (u_tonemapMode == 1) return AgX_Tonemap(x);
     if (u_tonemapMode == 2) return ACES2_Tonemap(x);
+#endif
     vec3 perChannel = acesFilmic(x);
     if (u_hueRestore <= 0.0) return perChannel;
 
@@ -203,9 +216,9 @@ vec3 toneMapScene(vec3 x) {
     float w = mix(baseW, max(baseW, 0.58), hdrLift) * (1.0 - 0.65 * coreRoll);
     vec3 hueKept = mix(x / peak, vec3(1.0), smoothstep(2.8, 7.8, peak)) * acesFilmicScalar(peak);
     return mix(perChannel, hueKept, w);
-#endif
 }
 
+#ifndef POSTFX_NO_GAMUT
 // Unit-slope join at the knee, asymptotically approaching one.
 float SoftLimit(float x, float knee) {
     float excess = max(0.0, x - knee);
@@ -224,6 +237,7 @@ vec3 CompressGrade(vec3 color) {
     float scale = extent > 0.82 ? SoftLimit(extent, 0.82) / extent : 1.0;
     return clamp(vec3(light) + chroma * scale, 0.0, 1.0);
 }
+#endif
 
 void main() {
     vec2 uv = fragTexCoord;
@@ -241,7 +255,11 @@ void main() {
     float d0 = Noise(gl_FragCoord.xy);
 
     // 1. Scene fetch. Avoid sharpening pixels that will be smeared by blur.
+#ifdef POSTFX_LEAN
+    vec3 sceneCol = textureLod(texture0, uv, 0.0).rgb;
+#else
     vec3 sceneCol = SceneSample(uv);
+#endif
 #ifdef POSTFX_LEAN
     const bool chromaOn = false;
     const float smearPixels = 0.0;
@@ -407,11 +425,15 @@ void main() {
         vec3 linearGrade = clamp((gradedCol - vec3(0.5)) * linContrast + vec3(0.5), 0.0, 1.0);
         // Match midpoint slope while fixing black and white. A linear
         // offset here would erase fine dark wood grain before gamut fitting.
+#ifdef POSTFX_NO_GAMUT
+        gradedCol = linearGrade;
+#else
         if (u_gamutCompression > 0.0) {
             vec3 bend = gradedCol * (1.0 - gradedCol) * (gradedCol - 0.5);
             gradedCol = mix(linearGrade, gradedCol + bend * clamp(4.0*(linContrast-1.0),-1.0,1.9),
                             u_gamutCompression);
         } else gradedCol = linearGrade;
+#endif
 
         float luma = dot(gradedCol, LUMA_COEFF);
 
@@ -425,15 +447,19 @@ void main() {
         vec3 toneTint = mix(u_shadowTint, mix(u_highlightTint, vec3(1.0), emissiveProtect * 0.85), smoothstep(0.0, 1.0, luma));
         gradedCol *= toneTint;
         sceneCol = clamp(gradedCol * u_colorTint, 0.0, 1.0);
+#ifndef POSTFX_NO_GAMUT
         if (u_gamutCompression > 0.0)
             sceneCol = mix(sceneCol, CompressGrade(gradedCol * u_colorTint), u_gamutCompression);
+#endif
     }
 
+#ifndef POSTFX_NO_LUT
     // 3b. Colour-grade LUT
     if (u_lutEnabled > 0.5 && u_lutStrength > 0.0) {
         vec3 graded = ApplyColorGradeLut(sceneCol);
         sceneCol = mix(sceneCol, graded, clamp(u_lutStrength, 0.0, 1.0));
     }
+#endif
 
     // 4. Vignette
     if (u_vignetteEnabled > 0.5) {

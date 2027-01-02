@@ -1,7 +1,11 @@
 #version 330
+#ifndef TREE_NO_DYNAMIC_LIGHTS
 #include "core/shaders/common/vfx_lights.glsl"
+#endif
 #include "core/shaders/common/pbr_wuxia.glsl"
+#ifndef TREE_NO_DYNAMIC_LIGHTS
 #include "core/shaders/common/clustered_lights.glsl"
+#endif
 #include "core/shaders/common/specular_aa.glsl"
 #include "core/shaders/common/noise.glsl"
 #include "maps/toolkit/shaders/tree_bark.glsl"
@@ -34,8 +38,10 @@ uniform vec3 u_viewPos;
 uniform float u_treeSnowAmount;
 uniform float u_iblEnabled;
 uniform vec4  u_iblSH[9];
+#ifndef TREE_NO_DEBUG
 uniform int   u_gfxDebugView;
 uniform int   u_gfxDebugFlags;
+#endif
 
 out vec4 finalColor;
 
@@ -137,7 +143,11 @@ void main()
     vec3 sunTone = mix(vec3(0.90, 0.97, 1.06), vec3(1.12, 1.03, 0.84), ndl);
     vec3 lit = albedo * (hemi + u_lightColor * sunTone * ndl) * ao
              + (isFoliage ? (u_lightColor * albedo * (rimGlow * 0.22 * (1.0 - dryness * 0.5))) : vec3(0.0));
+#ifdef TREE_NO_DEBUG
+    if (u_aerialHaze.a > 0.001 && distSq > 1156.0) {
+#else
     if (u_aerialHaze.a > 0.001 && distSq > 1156.0 && u_gfxDebugView != 17) {
+#endif
         lit = Environment_ApplyAerialPerspective(
             lit, distSq * invDist, fragPosition.y, u_aerialHaze.rgb, u_aerialHaze.a * 0.90, 0.0);
     }
@@ -329,10 +339,12 @@ void main()
         shadow = ((v_lightSpace.w > 0.0 || v_staticLightSpace.w > 0.0) && distSq < 14400.0)
             ? MapShadowFoliageVisibilityLS(v_lightSpace, v_staticLightSpace, shadowNormal, L, distSq)
             : 1.0;
-        float cloudVis = (distSq > 1225.0)
-            ? Environment_CloudVisibilityFast(u_cloudNoise, fragPosition)
-            : Environment_CloudVisibility(u_cloudNoise, fragPosition);
-        directVis = shadow * cloudVis;
+        if (shadow > 0.001) {
+            float cloudVis = (distSq > 1225.0)
+                ? Environment_CloudVisibilityFast(u_cloudNoise, fragPosition)
+                : Environment_CloudVisibility(u_cloudNoise, fragPosition);
+            directVis = shadow * cloudVis;
+        }
     }
 
     float ndl = isFoliage ? clamp((ndlRaw + 0.36) * (1.0 / 1.36), 0.0, 1.0) : max(ndlRaw, 0.0);
@@ -439,6 +451,13 @@ void main()
         hemi *= mix(vec3(0.86, 0.96, 1.07), vec3(1.0), directVis);
         albedo *= mix(vec3(1.0), grade, 0.52);
     }
+#ifdef TREE_NO_DEBUG
+    vec3 forestFloorBounce = isFoliage ? (vec3(0.014, 0.028, 0.026) * (0.92 - 0.50 * directVis)) : vec3(0.0);
+    vec3 lit = albedo * (hemi + u_lightColor * (ndl * directVis)) * ao
+             + forestFloorBounce + barkRim
+             + (sss + surfaceSpec + sparkle)
+             + emberGlow;
+#else
     if ((u_gfxDebugFlags & 1) != 0) ao = 1.0;
     if (u_gfxDebugView == 17) albedo = vec3(0.5);
     vec3 effDirectLight = ((u_gfxDebugFlags & 2) != 0) ? vec3(0.0) : u_lightColor;
@@ -447,7 +466,9 @@ void main()
              + forestFloorBounce + barkRim
              + (((u_gfxDebugFlags & 2) != 0) ? vec3(0.0) : (sss + surfaceSpec + sparkle))
              + emberGlow;
+#endif
 
+#ifndef TREE_NO_DYNAMIC_LIGHTS
     if (distSq < 1600.0) {
         if (u_clusteredEnabled > 0.5) {
             WuxiaMaterial treeMat = WuxiaPBR_DefaultMaterial(albedo, N);
@@ -460,14 +481,20 @@ void main()
             lit += VFXLights_Accumulate(fragPosition, N, albedo);
         }
     }
+#endif
 
     // Unified 3-layer atmospheric perspective matching terrain & village architecture
+#ifdef TREE_NO_DEBUG
+    if (u_aerialHaze.a > 0.001 && distSq > 1156.0) {
+#else
     if (u_aerialHaze.a > 0.001 && distSq > 1156.0 && u_gfxDebugView != 17) {
+#endif
         float camDist = sqrt(distSq);
         lit = Environment_ApplyAerialPerspective(
             lit, camDist, fragPosition.y, u_aerialHaze.rgb, u_aerialHaze.a * 0.90, 0.0);
     }
 
+#ifndef TREE_NO_DEBUG
     if (u_gfxDebugView != 0 && u_gfxDebugView != 17 && u_gfxDebugView != 5 && u_gfxDebugView != 16) {
         if (u_gfxDebugView == 1) lit = vec3(1.0);
         else if (u_gfxDebugView == 2) lit = albedo;
@@ -478,6 +505,7 @@ void main()
         else if (u_gfxDebugView == 9) lit = vec3(ao);
         else if (u_gfxDebugView == 10) lit = vec3(canopyShell, leafRank, isFoliage ? 1.0 : 0.2);
     }
+#endif
     finalColor = vec4(lit, 1.0);
 #endif
 }

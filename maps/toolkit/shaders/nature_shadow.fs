@@ -11,6 +11,7 @@ out vec4 finalColor;
 
 void main()
 {
+#ifndef NATURE_SHADOW_SOLID
     // [VULKAN / SPIR-V FIX & BANDWIDTH OPTIMIZATION]:
     // - Khi u_useTexture == 0 (Hoa & Cỏ 3D Zero-Discard), không đọc texture và không dùng discard,
     //   tránh chi phí alpha test; Early-Z thực tế phụ thuộc compiler/driver và pipeline.
@@ -27,5 +28,6 @@ void main()
                 discard;
         }
     }
+#endif
     finalColor = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0);
 }

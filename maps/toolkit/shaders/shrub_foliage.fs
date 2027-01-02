@@ -1,7 +1,10 @@
 #version 330
+#ifndef SHRUB_NO_VFX_LIGHTS
 #include "core/shaders/common/vfx_lights.glsl"
+#endif
 // Dense undergrowth canopies receive clean bilinear foliage shadows without PCSS overhead.
 #define MAP_SHADOW_FILTER_QUALITY 1
+#define MAP_SHADOW_NEAR_PRIORITY 1
 #include "maps/toolkit/shaders/map_shadow.glsl"
 #include "environment/shaders/cloud_shadow.glsl"
 #include "environment/shaders/hemisphere_lighting.glsl"
@@ -64,7 +67,9 @@ void main()
     float shadow = (v_lightSpace.w > 0.0 || v_staticLightSpace.w > 0.0)
         ? MapShadowVisibilityCovLS(v_lightSpace, v_staticLightSpace, N, L, dynCov)
         : 1.0;
-    float directVis = shadow * Environment_CloudVisibility(u_cloudNoise, fragPosition);
+    float directVis = (shadow > 0.001)
+        ? (shadow * Environment_CloudVisibility(u_cloudNoise, fragPosition))
+        : 0.0;
 
     // Wrap diffuse for foliage volume; crisp Lambert for woody stems/thorns
     float ndlRaw = dot(N, L);
@@ -101,9 +106,11 @@ void main()
     vec3 lit = albedo * leafTipBoost * (hemi + u_lightColor * (ndl * directVis)) * (rootAO * coreAO)
              + foliageAcc + emberGlow;
 
+#ifndef SHRUB_NO_VFX_LIGHTS
     if (distSq < 1225.0) {
         lit += VFXLights_Accumulate(fragPosition, N, albedo);
     }
+#endif
 
     if (u_aerialHaze.a > 0.001 && distSq > 4225.0) {
         float camDist = sqrt(distSq);

@@ -121,6 +121,16 @@ bool WuxiaUI_DrawIconPill(Rectangle r, WuxiaIconId icon, const char *label,
 bool WuxiaUI_DrawMedallionButton(Vector2 center, float radius, WuxiaIconId icon,
                                  const char *label, const char *hotkey,
                                  Color accent, bool active);
+typedef struct {
+    Vector2 center;
+    float radius;
+    WuxiaIconId icon;
+    const char *label;
+    const char *hotkey;
+    Color accent;
+    bool active;
+} WuxiaMedallionSpec;
+int  WuxiaUI_DrawMedallionBatch(const WuxiaMedallionSpec *items, int count);
 bool WuxiaUI_DrawTagChip(Rectangle r, const char *text, Color accent, bool active);
 int  WuxiaUI_DrawSegmentedRow(Rectangle row, const char *label, const char *hint,
                               const char *const *options, int optionCount,
@@ -131,6 +141,22 @@ bool WuxiaUI_DrawSkillNode(Vector2 center, float radius, WuxiaIconId icon,
                            const char *shortLabel, const char *hotkey,
                            Color elemColor, bool ready, bool active,
                            float cooldownRemain, float cooldownTotal, bool isDiamond);
+typedef struct {
+    Vector2 center;
+    float radius;
+    WuxiaIconId icon;
+    const char *shortLabel;
+    const char *hotkey;
+    Color elemColor;
+    bool ready;
+    bool active;
+    float cooldownRemain;
+    float cooldownTotal;
+    bool isDiamond;
+    bool drawBuffHalo;
+    float buffHaloAlpha;
+} WuxiaSkillNodeSpec;
+int  WuxiaUI_DrawSkillNodeBatch(const WuxiaSkillNodeSpec *items, int count);
 
 // HUD exclusion rects so 3D projected world labels never collide with corner HUDs
 void WuxiaUI_SetHudExclusionRects(const Rectangle *rects, int count);
@@ -143,6 +169,7 @@ void WuxiaUI_DrawSleekBar(Rectangle r, float ratio, float trailRatio,
                           Color fillStart, Color fillEnd, bool slanted);
 
 // Production Title / CharCreate / Narrative widgets
+void WuxiaUI_DrawLineQuad(Vector2 a, Vector2 b, float thick, Color col);
 bool WuxiaUI_DrawTextInputUtf8(Rectangle r, char *buf, int bufCap, int maxChars,
                                bool focused, const char *placeholder);
 void WuxiaUI_DrawSpeakerMedallion(Vector2 center, float radius, const char *speakerName, Color accent);

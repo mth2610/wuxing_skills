@@ -1,5 +1,7 @@
 #version 330
+#ifndef NATURE_NO_VFX_LIGHTS
 #include "core/shaders/common/vfx_lights.glsl"
+#endif
 #include "maps/toolkit/shaders/map_shadow.glsl"
 #include "maps/toolkit/shaders/nature_surface.glsl"
 

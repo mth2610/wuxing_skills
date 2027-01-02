@@ -227,7 +227,8 @@ static bool NatureParametric_IsPrepared(const MapMeadowSurface *meadow, Vector3 
 
 static Shader s_natureParametricShader = {0};
 static Shader s_natureParametricShadowShader = {0};
-static Shader s_natureParametricVisibleVariants[4] = {0};
+static Shader s_natureParametricShadowVariants[2] = {0};
+static Shader s_natureParametricVisibleVariants[8] = {0};
 static unsigned int s_natureParametricShaderId[2] = {0, 0};
 static int s_natureParameterLoc[2] = {-1, -1};
 static int s_natureParameterColumnsLoc[2] = {-1, -1};
@@ -402,7 +403,8 @@ static void NatureParametric_PopulatePassLocs(int pass, Shader *shader)
             s_natureTuftLodCameraLoc < 0 || s_natureTuftFadeRangeLoc < 0)
             TraceLog(LOG_WARNING, "MEADOW_PARAMETRIC: missing LOD uniforms; using expanded mesh fallback");
         MapShadow_ConfigureShader(*shader);
-        VFXLight_RegisterShader(*shader);
+        if (GetShaderLocation(*shader, "u_vfxLightCount") >= 0)
+            VFXLight_RegisterShader(*shader);
     }
     (void)Nature_GetCachedLocs(*shader);
     s_natureParametricShaderId[pass] = shader->id;
@@ -432,9 +434,28 @@ static Shader NatureParametric_Shader(bool shadow)
     return *shader;
 }
 
-static Shader NatureParametric_VisibleShader(bool noState, bool noDebug)
+static Shader NatureParametric_ShadowShader(bool noState)
 {
-    const int idx = (noState ? 1 : 0) | (noDebug ? 2 : 0);
+    const int idx = noState ? 1 : 0;
+    Shader *shader = &s_natureParametricShadowVariants[idx];
+    if (shader->id == 0)
+    {
+        const char *defines = noState
+            ? "#define NATURE_SHADOW_SOLID 1\n#define NATURE_NO_GRASS_STATE 1\n"
+            : "#define NATURE_SHADOW_SOLID 1\n";
+        *shader = ResourceManager_LoadShaderVariant(
+            "maps/toolkit/shaders/nature_shadow_parametric.vs",
+            "maps/toolkit/shaders/nature_shadow.fs", defines);
+    }
+    if (!shader->id || !shader->locs || shader->id == rlGetShaderIdDefault())
+        return NatureParametric_Shader(true);
+    NatureParametric_PopulatePassLocs(1, shader);
+    return *shader;
+}
+
+static Shader NatureParametric_VisibleShader(bool noState, bool noDebug, bool noVfxLights)
+{
+    const int idx = (noState ? 1 : 0) | (noDebug ? 2 : 0) | (noVfxLights ? 4 : 0);
     if (idx == 0)
         return NatureParametric_Shader(false);
     Shader *shader = &s_natureParametricVisibleVariants[idx];
@@ -443,10 +464,11 @@ static Shader NatureParametric_VisibleShader(bool noState, bool noDebug)
         const char *vertexPath = rlvkDrawVertexArrayElementsIndirect != NULL
             ? "maps/toolkit/shaders/nature_lit_parametric.vs"
             : "maps/toolkit/shaders/nature_lit_parametric_gl.vs";
-        char defines[96];
-        snprintf(defines, sizeof(defines), "%s%s",
+        char defines[144];
+        snprintf(defines, sizeof(defines), "%s%s%s",
                  noState ? "#define NATURE_NO_GRASS_STATE 1\n" : "",
-                 noDebug ? "#define NATURE_NO_DEBUG 1\n" : "");
+                 noDebug ? "#define NATURE_NO_DEBUG 1\n" : "",
+                 noVfxLights ? "#define NATURE_NO_VFX_LIGHTS 1\n" : "");
         *shader = ResourceManager_LoadShaderVariant(
             vertexPath, "maps/toolkit/shaders/nature_opaque.fs", defines);
     }
@@ -1961,6 +1983,7 @@ static void NatureParametric_DrawBand(MapMeadowSurface *meadow, int band, Shader
 // PARAMETRIC MEADOW VELOCITY PASS (TAA Vegetation Motion Vectors)
 // ============================================================================
 static Shader s_natureVelShader = {0};
+static Shader s_natureVelNoStateShader = {0};
 static unsigned int s_natureVelShaderId = 0;
 static int s_natureVelCurrVpLoc = -1, s_natureVelPrevVpLoc = -1;
 static int s_natureVelPrevTimeLoc = -1;
@@ -1974,58 +1997,61 @@ static int s_natureVelVisIdsLoc = -1, s_natureVelVisOffLoc = -1, s_natureVelGpuI
 static int s_natureVelBladeOffLoc = -1, s_natureVelTuftOffLoc = -1;
 static int s_natureVelWaveLoc = -1, s_natureVelWaveEnLoc = -1;
 
-static Shader NatureParametric_VelShader(void)
+static Shader NatureParametric_VelShader(bool noState)
 {
     static uintptr_t locsKey = 0;
-    if (s_natureVelShader.id == 0 || s_natureVelShaderId != s_natureVelShader.id ||
-        locsKey != (uintptr_t)s_natureVelShader.locs)
+    Shader *target = noState ? &s_natureVelNoStateShader : &s_natureVelShader;
+    if (target->id == 0)
     {
-        if (s_natureVelShader.id == 0)
-        {
-            const char *vs = rlvkDrawVertexArrayElementsIndirect != NULL
-                ? "maps/toolkit/shaders/nature_velocity_parametric.vs"
-                : "maps/toolkit/shaders/nature_velocity_parametric_gl.vs";
-            s_natureVelShader = ResourceManager_LoadShader(vs, "maps/toolkit/shaders/nature_velocity.fs");
-        }
-        if (s_natureVelShader.id == 0 || !s_natureVelShader.locs || s_natureVelShader.id == rlGetShaderIdDefault())
-        {
-            s_natureVelShader = (Shader){0};
-            return s_natureVelShader;
-        }
-
-        s_natureVelCurrVpLoc = GetShaderLocation(s_natureVelShader, "u_currViewProjNoJitter");
-        s_natureVelPrevVpLoc = GetShaderLocation(s_natureVelShader, "u_prevViewProjNoJitter");
-        s_natureVelPrevTimeLoc = GetShaderLocation(s_natureVelShader, "u_prevTime");
-        s_natureVelPrevInterMapLoc = GetShaderLocation(s_natureVelShader, "u_prevInteractionMap");
-        s_natureVelPrevInterCenterLoc = GetShaderLocation(s_natureVelShader, "u_prevInteractionCenter");
-        s_natureVelPrevInterEnLoc = GetShaderLocation(s_natureVelShader, "u_prevInteractionEnabled");
-        s_natureVelParamLoc = GetShaderLocation(s_natureVelShader, "u_bladeParameters");
-        s_natureVelParamColsLoc = GetShaderLocation(s_natureVelShader, "u_bladeParameterColumns");
-        s_natureVelBladeCountLoc = GetShaderLocation(s_natureVelShader, "u_bladesPerTuft");
-        s_natureVelCanonicalLoc = GetShaderLocation(s_natureVelShader, "u_canonicalBladeData");
-        s_natureVelCanonicalBladesLoc = GetShaderLocation(s_natureVelShader, "u_canonicalBlades");
-        s_natureVelGeomLodLoc = GetShaderLocation(s_natureVelShader, "u_geometryLod");
-        s_natureVelWorldOffLoc = GetShaderLocation(s_natureVelShader, "u_worldOffset");
-        s_natureVelCompactLoc = GetShaderLocation(s_natureVelShader, "u_compactTuftSubmission");
-        s_natureVelWindDetailLoc = GetShaderLocation(s_natureVelShader, "u_windFieldDetail");
-        s_natureVelTuftBandsLoc = GetShaderLocation(s_natureVelShader, "u_tuftLodBands");
-        s_natureVelTuftLodLoc = GetShaderLocation(s_natureVelShader, "u_tuftLodLevel");
-        s_natureVelTuftCamLoc = GetShaderLocation(s_natureVelShader, "u_tuftLodCamera");
-        s_natureVelFadeLoc = GetShaderLocation(s_natureVelShader, "u_tuftFadeRange");
-        s_natureVelVisIdsLoc = GetShaderLocation(s_natureVelShader, "u_visibleTuftIds");
-        s_natureVelVisOffLoc = GetShaderLocation(s_natureVelShader, "u_visibleTuftOffset");
-        s_natureVelGpuIndLoc = GetShaderLocation(s_natureVelShader, "u_gpuIndirect");
-        s_natureVelBladeOffLoc = GetShaderLocation(s_natureVelShader, "u_bladeOffset");
-        s_natureVelTuftOffLoc = GetShaderLocation(s_natureVelShader, "u_chunkTuftOffset");
-        s_natureVelWaveLoc = GetShaderLocation(s_natureVelShader, "u_windWaveMap");
-        s_natureVelWaveEnLoc = GetShaderLocation(s_natureVelShader, "u_windWaveEnabled");
-        s_natureVelShader.locs[SHADER_LOC_VERTEX_POSITION] = GetShaderLocationAttrib(s_natureVelShader, "vertexPosition");
-        s_natureVelShader.locs[SHADER_LOC_MATRIX_MVP] = GetShaderLocation(s_natureVelShader, "mvp");
-        (void)Nature_GetCachedLocs(s_natureVelShader);
-        locsKey = (uintptr_t)s_natureVelShader.locs;
-        s_natureVelShaderId = s_natureVelShader.id;
+        const char *vs = rlvkDrawVertexArrayElementsIndirect != NULL
+            ? "maps/toolkit/shaders/nature_velocity_parametric.vs"
+            : "maps/toolkit/shaders/nature_velocity_parametric_gl.vs";
+        *target = noState
+            ? ResourceManager_LoadShaderVariant(vs, "maps/toolkit/shaders/nature_velocity.fs",
+                                                "#define NATURE_NO_GRASS_STATE 1\n")
+            : ResourceManager_LoadShader(vs, "maps/toolkit/shaders/nature_velocity.fs");
     }
-    return s_natureVelShader;
+    Shader sh = *target;
+    if (sh.id == 0 || !sh.locs || sh.id == rlGetShaderIdDefault())
+    {
+        *target = (Shader){0};
+        return (Shader){0};
+    }
+    if (s_natureVelShaderId != sh.id || locsKey != (uintptr_t)sh.locs)
+    {
+        s_natureVelCurrVpLoc = GetShaderLocation(sh, "u_currViewProjNoJitter");
+        s_natureVelPrevVpLoc = GetShaderLocation(sh, "u_prevViewProjNoJitter");
+        s_natureVelPrevTimeLoc = GetShaderLocation(sh, "u_prevTime");
+        s_natureVelPrevInterMapLoc = GetShaderLocation(sh, "u_prevInteractionMap");
+        s_natureVelPrevInterCenterLoc = GetShaderLocation(sh, "u_prevInteractionCenter");
+        s_natureVelPrevInterEnLoc = GetShaderLocation(sh, "u_prevInteractionEnabled");
+        s_natureVelParamLoc = GetShaderLocation(sh, "u_bladeParameters");
+        s_natureVelParamColsLoc = GetShaderLocation(sh, "u_bladeParameterColumns");
+        s_natureVelBladeCountLoc = GetShaderLocation(sh, "u_bladesPerTuft");
+        s_natureVelCanonicalLoc = GetShaderLocation(sh, "u_canonicalBladeData");
+        s_natureVelCanonicalBladesLoc = GetShaderLocation(sh, "u_canonicalBlades");
+        s_natureVelGeomLodLoc = GetShaderLocation(sh, "u_geometryLod");
+        s_natureVelWorldOffLoc = GetShaderLocation(sh, "u_worldOffset");
+        s_natureVelCompactLoc = GetShaderLocation(sh, "u_compactTuftSubmission");
+        s_natureVelWindDetailLoc = GetShaderLocation(sh, "u_windFieldDetail");
+        s_natureVelTuftBandsLoc = GetShaderLocation(sh, "u_tuftLodBands");
+        s_natureVelTuftLodLoc = GetShaderLocation(sh, "u_tuftLodLevel");
+        s_natureVelTuftCamLoc = GetShaderLocation(sh, "u_tuftLodCamera");
+        s_natureVelFadeLoc = GetShaderLocation(sh, "u_tuftFadeRange");
+        s_natureVelVisIdsLoc = GetShaderLocation(sh, "u_visibleTuftIds");
+        s_natureVelVisOffLoc = GetShaderLocation(sh, "u_visibleTuftOffset");
+        s_natureVelGpuIndLoc = GetShaderLocation(sh, "u_gpuIndirect");
+        s_natureVelBladeOffLoc = GetShaderLocation(sh, "u_bladeOffset");
+        s_natureVelTuftOffLoc = GetShaderLocation(sh, "u_chunkTuftOffset");
+        s_natureVelWaveLoc = GetShaderLocation(sh, "u_windWaveMap");
+        s_natureVelWaveEnLoc = GetShaderLocation(sh, "u_windWaveEnabled");
+        sh.locs[SHADER_LOC_VERTEX_POSITION] = GetShaderLocationAttrib(sh, "vertexPosition");
+        sh.locs[SHADER_LOC_MATRIX_MVP] = GetShaderLocation(sh, "mvp");
+        (void)Nature_GetCachedLocs(sh);
+        locsKey = (uintptr_t)sh.locs;
+        s_natureVelShaderId = sh.id;
+    }
+    return sh;
 }
 
 static void NatureParametric_DrawVelocity(const NatureVelMeadowEntry *entry,
@@ -2033,7 +2059,10 @@ static void NatureParametric_DrawVelocity(const NatureVelMeadowEntry *entry,
 {
     if (!entry || !entry->meadow || !entry->meadow->ready || !entry->meadow->parametric)
         return;
-    Shader shader = NatureParametric_VelShader();
+    const bool noState = s_natureGrassCondition.dryness <= 0.0001f &&
+                         s_natureGrassCondition.scorch <= 0.0001f &&
+                         s_natureBurnZoneCount == 0;
+    Shader shader = NatureParametric_VelShader(noState);
     if (shader.id == 0 || shader.id == rlGetShaderIdDefault() || !shader.locs)
         return;
 

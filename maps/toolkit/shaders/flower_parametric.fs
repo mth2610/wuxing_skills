@@ -1,6 +1,14 @@
 #version 330
+#ifndef NATURE_NO_VFX_LIGHTS
 #include "core/shaders/common/vfx_lights.glsl"
+#endif
 #include "maps/toolkit/shaders/map_shadow.glsl"
+#ifndef NATURE_NO_GRASS_STATE
+#define NATURE_NO_GRASS_STATE 1
+#endif
+#ifndef NATURE_NO_DEBUG
+#define NATURE_NO_DEBUG 1
+#endif
 #include "maps/toolkit/shaders/nature_surface.glsl"
 
 in vec3 fragPosition;
@@ -245,9 +253,11 @@ void main()
         // Gently temper bright white/pastel pop against the meadow canopy at distance
         lit *= mix(1.0, 0.84, distPetalSoft);
     }
+#ifndef NATURE_NO_VFX_LIGHTS
     if (distSq < 1225.0) {
         lit += VFXLights_Accumulate(fragPosition, N, albedo);
     }
+#endif
     if (u_aerialHaze.a > 0.001 && distSq > 4225.0) {
         float air = 1.0 - exp(-max(distToCam - 65.0, 0.0) * 0.00155);
         lit = mix(lit, u_aerialHaze.rgb, air * u_aerialHaze.a);

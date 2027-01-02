@@ -22,6 +22,13 @@ void main() {
 
     vec2 invRes = 1.0 / vec2(u_outSize);
     vec2 uv = (vec2(coord) + 0.5) * invRes;
+    // Fast skip for non-water pixels masked out by ssr_trace.comp (z == -1 sentinel):
+    // 1 texelFetch instead of 9 hit + 9 random HDR + velocity + history fetches.
+    vec4 hCenter = texelFetch(u_hitTex, coord, 0);
+    if (hCenter.z < -0.5) {
+        imageStore(u_outResolve, coord, vec4(0.0));
+        return;
+    }
 
     vec3 sumCol = vec3(0.0);
     float sumW = 0.0;

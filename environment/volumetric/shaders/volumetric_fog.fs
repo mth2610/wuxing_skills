@@ -41,9 +41,12 @@ uniform vec4      u_volPosShape[8];     // xyz = position, w = shape (0=box, 1=s
 uniform vec4      u_volExtentsDense[8]; // xyz = extents, w = density
 uniform vec4      u_volColorSoft[8];    // rgb = color, a = edgeSoftness
 uniform vec4      u_volAdvect[8];       // x = mode, y = speed, z = scale, w = strength
+#ifndef VOL_FOG_LEAN
 uniform vec4      u_volEmit[8];         // rgb = HDR emission radiance, a = emissionProfile
+#endif
 uniform vec4      u_volOptics[8];       // x = scatteringAlbedo, y = absorptionScale, z = phaseG, w = flags (bit0=ignoreFocus)
 uniform vec2      u_volYBounds;         // x = minY, y = maxY across active local fog volumes
+#ifndef VOL_FOG_LEAN
 uniform float     u_volTime;
 
 // P2.1 Volumetric Density Carvers (up to 8 active carvers)
@@ -52,6 +55,7 @@ uniform vec4      u_carvA[8];           // xyz = start/center, w = shape (0=sphe
 uniform vec4      u_carvB[8];           // xyz = end/halfExtents/axis, w = radius/halfWidth
 uniform vec4      u_carvC[8];           // x = strength, y = softness, z = rimCompression, w = waveFrontDist
 uniform vec4      u_carvD[8];           // x = waveStartR, y = waveEndR, z = rimWidth, w = unused
+#endif
 
 // P2.4 Optional Temporal Volumetric Reconstruction (half-res ping-pong)
 uniform float     u_temporalEnabled;    // >0.5 enables temporal reprojection blend
@@ -170,6 +174,37 @@ void LocalSegmentMedia(int i, vec3 origin, vec3 dir, vec2 span,
     float baseDen = max(u_volExtentsDense[i].w, 0.0);
     float albedo = clamp(u_volOptics[i].x, 0.0, 1.0);
     float absorbExtra = max(u_volOptics[i].y, 0.0);
+#ifdef VOL_FOG_LEAN
+    if (isWindMist) {
+        vec3 pm = origin + dir * mid;
+        float wm = LocalWeight(i, pm) * LocalFade(pm, mid, ignoreFocus);
+        if (wm <= 0.00001) return;
+        float advMid = 1.0;
+        if (advP.w > 0.001) {
+            float spd = advP.y;
+            float scl = max(advP.z, 0.05);
+            if (!hasWindCache || abs(windCacheKey.x - spd) > 1e-4 || abs(windCacheKey.y - scl) > 1e-4) {
+                windCacheWisp = FogWindWisp3D(stepSamplePos, spd, scl, stepSampleT);
+                windCacheKey = vec2(spd, scl);
+                hasWindCache = true;
+            }
+            advMid = mix(1.0, 0.35 + 1.30 * windCacheWisp, clamp(advP.w, 0.0, 1.0));
+        }
+        float tauBase = len * max(baseDen * wm * advMid, 0.0);
+        outSigmaS = tauBase * albedo;
+        outSigmaA = tauBase * ((1.0 - albedo) + absorbExtra);
+        return;
+    }
+
+    float offset = len * 0.2886751346;
+    float a = mid - offset, b = mid + offset;
+    vec3 pa = origin + dir * a, pb = origin + dir * b;
+    float wa = LocalWeight(i, pa) * LocalFade(pa, a, ignoreFocus);
+    float wb = LocalWeight(i, pb) * LocalFade(pb, b, ignoreFocus);
+    float tauBase = 0.5 * len * max(baseDen * (wa + wb), 0.0);
+    outSigmaS = tauBase * albedo;
+    outSigmaA = tauBase * ((1.0 - albedo) + absorbExtra);
+#else
     bool hasVolEmit = max(u_volEmit[i].r, max(u_volEmit[i].g, u_volEmit[i].b)) > 1e-5;
 
     // Broad soft-edge wind mist volumes (e.g. 24m river mist banks) vary smoothly across a
@@ -232,11 +267,12 @@ void LocalSegmentMedia(int i, vec3 origin, vec3 dir, vec2 span,
         vec3 eB = FogEvalEmission(u_volEmit[i].rgb, eProf, pb, u_volPosShape[i].xyz, u_volExtentsDense[i].xyz, wb, advMid) * carveB;
         outEmit = 0.5 * len * (eA + eB);
     }
+#endif
 }
 
 void main() {
     float sceneDepth = texture(texture0, fragTexCoord).r;
-    bool sky = !(sceneDepth > 0.001) || (u_depthFar>0.0 && sceneDepth>=u_depthFar*0.999999);
+    bool sky = !(sceneDepth > 0.001) || (u_depthFar>0.0 && sceneDepth>=u_depthFar*0.998);
     if (sky) sceneDepth = u_maxDist;
 
     vec3 rayOrigin, rayDir;
@@ -347,13 +383,19 @@ void main() {
                     layer *= FogLayerModulation(rayOrigin + rayDir * t0, rayOrigin + rayDir * t1);
             }
             float rawGlobalDen = (globalDensity * heightCoeff + frameFade * layer) * fade;
+#ifdef VOL_FOG_LEAN
+            globalTau = rawGlobalDen * stepSize;
+#else
             float carvedGlobalDen = u_carverCount > 0 ? FogApplyCarvers(samplePos, rawGlobalDen) : rawGlobalDen;
             globalTau = carvedGlobalDen * stepSize;
+#endif
         }
         float scatterTau = globalTau;
         float absorbTau = 0.0;
         vec3 weightedColor = u_fogColor * globalTau;
+#ifndef VOL_FOG_LEAN
         vec3 stepEmit = vec3(0.0);
+#endif
         float weightedT = t * globalTau;
         if (hitMask != 0 && t1 > localMinT && t0 < localMaxT) {
             bool hasWindCache = false;
@@ -371,13 +413,19 @@ void main() {
                 scatterTau += segS;
                 absorbTau += segA;
                 weightedColor += u_volColorSoft[j].rgb * segS;
+#ifndef VOL_FOG_LEAN
                 stepEmit += segE;
+#endif
                 weightedT += (span.x + span.y) * 0.5 * (segS + segA);
             }
         }
         float opticalThickness = scatterTau + absorbTau;
+#ifdef VOL_FOG_LEAN
+        if (opticalThickness <= 0.000001) continue;
+#else
         float hasEmit = max(stepEmit.r, max(stepEmit.g, stepEmit.b));
         if (opticalThickness <= 0.000001 && hasEmit <= 0.000001) continue;
+#endif
 
         vec3 fogColor = (scatterTau > 0.000001) ? (weightedColor / scatterTau) : u_fogColor;
         float lightT = (opticalThickness > 0.000001) ? (weightedT / opticalThickness) : t;
@@ -407,11 +455,15 @@ void main() {
         // handles both pure scattering (matches legacy bit-exact) and pure emission (sigma_t == 0).
         float phi = opticalThickness < 0.001 ? FogPhiTau(opticalThickness) : (1.0 - naturalT) / opticalThickness;
         vec3 scatterRad = stepLight * (scatterTau * phi);
-        vec3 emitRad = stepEmit * phi;
         float floorScale = (opticalThickness > 0.00001)
             ? clamp((1.0 - stepTransmittance) / max(1.0 - naturalT, 1e-6), 0.0, 1.0)
             : 1.0;
+#ifdef VOL_FOG_LEAN
+        vec3 stepRadiance = scatterRad * floorScale;
+#else
+        vec3 emitRad = stepEmit * phi;
         vec3 stepRadiance = scatterRad * floorScale + emitRad;
+#endif
         accumRadiance += transmittance * stepRadiance;
         transmittance *= stepTransmittance;
 
@@ -432,7 +484,7 @@ void main() {
             vec2 prevUV = prevClip.xy / prevClip.w * 0.5 + 0.5;
             if (prevUV.x > 0.001 && prevUV.x < 0.999 && prevUV.y > 0.001 && prevUV.y < 0.999) {
                 float prevD = textureLod(u_prevDepthTex, prevUV, 0.0).r;
-                bool prevSky = !(prevD > 0.001) || (u_depthFar > 0.0 && prevD >= u_depthFar * 0.999999);
+                bool prevSky = !(prevD > 0.001) || (u_depthFar > 0.0 && prevD >= u_depthFar * 0.998);
                 // For capped rays the previous scene can be behind the integrated receiver.
                 float viewZ = rayDist * max(dot(rayDir, u_viewForward), 0.001);
                 bool capped = sky || sceneDepth > viewZ + 0.01;
@@ -442,10 +494,15 @@ void main() {
                 vec4 hist = textureLod(u_prevVolTex, prevUV, 0.0);
                 float transDiff = abs(hist.a - currOut.a);
                 // Drop history aggressively on depth disocclusion, strong carving, or rapid opacity change
+#ifdef VOL_FOG_LEAN
+                float keep = (1.0 - smoothstep(0.04, 0.14, depthDiff))
+                           * (1.0 - smoothstep(0.12, 0.32, transDiff));
+#else
                 float carverDrop = u_carverCount > 0 ? 0.45 : 1.0;
                 float keep = (1.0 - smoothstep(0.04, 0.14, depthDiff))
                            * (1.0 - smoothstep(0.12, 0.32, transDiff))
                            * carverDrop;
+#endif
                 float blendWeight = clamp(0.72 * keep, 0.0, 0.72);
                 currOut = mix(currOut, clamp(hist, vec4(0.0), vec4(64.0, 64.0, 64.0, 1.0)), blendWeight);
             }

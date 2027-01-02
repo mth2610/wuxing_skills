@@ -168,7 +168,7 @@ float PositiveHeightIntegral(float y0,float y1,float len,float k) {
 }
 void main() {
     float sceneDepth = textureLod(texture0, fragTexCoord, 0.0).r;
-    bool isSky = (!(sceneDepth > 0.001) || sceneDepth >= (u_depthFar>0.0 ? u_depthFar*0.999999 : 900.0));
+    bool isSky = (!(sceneDepth > 0.001) || sceneDepth >= (u_depthFar>0.0 ? u_depthFar*0.998 : 900.0));
     if (isSky) sceneDepth = u_maxDist;
 
     vec3 rayOrigin, rayDir;

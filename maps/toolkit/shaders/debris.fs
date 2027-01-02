@@ -1,7 +1,10 @@
 #version 330
+#ifndef DEBRIS_NO_VFX_LIGHTS
 #include "core/shaders/common/vfx_lights.glsl"
+#endif
 // Micro 3 cm leaf/pebble debris uses lightweight bilinear shadows instead of multi-tap PCSS.
 #define MAP_SHADOW_FILTER_QUALITY 1
+#define MAP_SHADOW_NEAR_PRIORITY 1
 #include "maps/toolkit/shaders/map_shadow.glsl"
 #include "environment/shaders/cloud_shadow.glsl"
 #include "environment/shaders/hemisphere_lighting.glsl"
@@ -12,6 +15,8 @@ in vec3 fragColor;
 in vec2 fragUV;
 in float fragSeat;
 flat in int material;
+in vec4 v_lightSpace;
+in vec4 v_staticLightSpace;
 out vec4 finalColor;
 
 uniform vec4 colDiffuse;
@@ -93,7 +98,12 @@ void main()
         base *= 1.0+0.47*coarse+0.52*fine;
         gloss = 0.025;
     }
-    float sun = MapShadowVisibility(fragPosition,n,l)*Environment_CloudVisibility(u_cloudNoise,fragPosition);
+    float dynCov = 0.0;
+    float sun = (v_lightSpace.w > 0.0 || v_staticLightSpace.w > 0.0)
+        ? MapShadowVisibilityCovLS(v_lightSpace, v_staticLightSpace, n, l, dynCov)
+        : 1.0;
+    if (sun > 0.001)
+        sun *= Environment_CloudVisibility(u_cloudNoise, fragPosition);
     vec3 sky = Environment_HemisphereIrradianceTinted(n,u_ambientColor,u_groundBounceTint);
     vec3 h = v+l;
     h *= inversesqrt(max(dot(h,h),1e-6));
@@ -101,6 +111,8 @@ void main()
     float spec = pow(max(dot(n,h),0.0),mix(9.0,64.0,gloss))*gloss*0.32;
     spec *= 1.0-smoothstep(0.008,0.035,footprint);
     vec3 lit = base*sky + (base*0.82+spec)*diffuse*sun*u_lightColor;
+#ifndef DEBRIS_NO_VFX_LIGHTS
     lit += VFXLights_Accumulate(fragPosition,n,base);
+#endif
     finalColor = vec4(lit*mix(0.72,1.0,contact),1.0);
 }

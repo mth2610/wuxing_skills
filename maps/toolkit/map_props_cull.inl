@@ -440,8 +440,10 @@ static bool Nature_BuildCasterMeshBounds(const Model *model, BoundingBox *out)
 // Tight conservative bounding sphere of a whole Model (all meshes) in model space.
 // Computes the exact vertex AABB center and farthest vertex distance across all meshes,
 // avoiding the ~1.73x AABB-diagonal over-inflation that causes off-screen mobile draws.
-static void MapProp_ModelBounds(const Model *model, Vector3 *outCenter, float *outRadius)
+static void MapProp_ModelBoundsBox(const Model *model, Vector3 *outCenter,
+                                   Vector3 *outHalfExtents, float *outRadius)
 {
+    if (outHalfExtents) *outHalfExtents = (Vector3){0};
     if (!outCenter || !outRadius)
         return;
     *outRadius = 0.0f;
@@ -467,18 +469,12 @@ static void MapProp_ModelBounds(const Model *model, Vector3 *outCenter, float *o
             if (!isfinite(x) || !isfinite(y) || !isfinite(z))
                 continue;
             have = true;
-            if (x < minX)
-                minX = x;
-            if (x > maxX)
-                maxX = x;
-            if (y < minY)
-                minY = y;
-            if (y > maxY)
-                maxY = y;
-            if (z < minZ)
-                minZ = z;
-            if (z > maxZ)
-                maxZ = z;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+            if (z < minZ) minZ = z;
+            if (z > maxZ) maxZ = z;
         }
     }
     if (!have)
@@ -487,6 +483,8 @@ static void MapProp_ModelBounds(const Model *model, Vector3 *outCenter, float *o
     const float cx = minX * 0.5f + maxX * 0.5f;
     const float cy = minY * 0.5f + maxY * 0.5f;
     const float cz = minZ * 0.5f + maxZ * 0.5f;
+    if (outHalfExtents)
+        *outHalfExtents = (Vector3){(maxX - minX) * 0.5f, (maxY - minY) * 0.5f, (maxZ - minZ) * 0.5f};
     float rSq = 0.0f;
 
     for (int m = 0; m < model->meshCount; m++)
@@ -512,6 +510,11 @@ static void MapProp_ModelBounds(const Model *model, Vector3 *outCenter, float *o
 
     *outCenter = (Vector3){cx, cy, cz};
     *outRadius = sqrtf(rSq);
+}
+
+static void MapProp_ModelBounds(const Model *model, Vector3 *outCenter, float *outRadius)
+{
+    MapProp_ModelBoundsBox(model, outCenter, NULL, outRadius);
 }
 
 bool MapProp_IsBoxVisible(BoundingBox bounds)

@@ -3418,6 +3418,13 @@ int main(int argc, char **argv) {
                                          (ssCamMoved ? ((slot & 1u) == 1u) : (slot == 1u)));
             s_ssInterleave++;
             if (runSsrThisFrame) {
+                if (gbufNrm.id == 0) {
+                    BoundingBox waterBoxes[8];
+                    int waterBoxCount = MapProp_GetVisibleWaterBoxes(waterBoxes, 8);
+                    SSR_SetWaterBounds(waterBoxes, waterBoxCount);
+                } else {
+                    SSR_SetWaterBounds(NULL, 0);
+                }
                 SSR_Render(curColor, curLinearDepth, gbufNrm, gbufVel, camera);
             } else if (needSsr) {
                 SSR_KeepActiveFromHistory();

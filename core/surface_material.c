@@ -23,6 +23,11 @@ static bool   s_ready = false;
 static Shader s_skinnedShader;
 static bool   s_skinnedReady = false;
 static int    s_locSkinnedBoneRows = -1;
+static Shader s_skinnedLeanShader;
+static bool   s_skinnedLeanReady = false;
+static int    s_locSkinnedLeanBoneRows = -1;
+static bool   s_useSkinnedLean = false;
+static bool   s_matcapActive = false;
 
 typedef struct {
     int qualityTier;
@@ -48,6 +53,119 @@ typedef struct {
 } SurfaceShaderLocs;
 
 static SurfaceShaderLocs s_skinnedLocs;
+static SurfaceShaderLocs s_skinnedLeanLocs;
+
+static void SurfaceMaterial_SetValIf(Shader sh, int loc, const void *val, int type) {
+    if (loc >= 0) SetShaderValue(sh, loc, val, type);
+}
+
+static bool SurfaceMaterial_InitSkinnedVariant(Shader *sh, SurfaceShaderLocs *locs, int *boneRowsLoc) {
+    *boneRowsLoc = -1;
+    if (!sh || sh->id == 0) return false;
+    sh->locs[SHADER_LOC_MATRIX_MODEL]  = GetShaderLocation(*sh, "matModel");
+    sh->locs[SHADER_LOC_MATRIX_NORMAL] = GetShaderLocation(*sh, "matNormal");
+    sh->locs[SHADER_LOC_MATRIX_VIEW]   = GetShaderLocation(*sh, "matView");
+    sh->locs[SHADER_LOC_COLOR_DIFFUSE] = GetShaderLocation(*sh, "colDiffuse");
+    sh->locs[SHADER_LOC_VERTEX_TANGENT] = GetShaderLocationAttrib(*sh, "vertexTangent");
+
+    *boneRowsLoc = GetShaderLocation(*sh, "u_boneRows[0]");
+    if (*boneRowsLoc < 0) *boneRowsLoc = GetShaderLocation(*sh, "u_boneRows");
+
+    locs->qualityTier          = GetShaderLocation(*sh, "u_qualityTier");
+    locs->worldFromShaderSpace = GetShaderLocation(*sh, "u_worldFromShaderSpace");
+    VFXLight_RegisterShader(*sh);
+    locs->sunToLight        = GetShaderLocation(*sh, "u_sunToLight");
+    locs->sunColor          = GetShaderLocation(*sh, "u_sunColor");
+    locs->sky               = GetShaderLocation(*sh, "u_skyColor");
+    locs->ground            = GetShaderLocation(*sh, "u_groundColor");
+    locs->viewPos           = GetShaderLocation(*sh, "u_viewPos");
+    locs->fogColor          = GetShaderLocation(*sh, "u_fogColor");
+    locs->fogStart          = GetShaderLocation(*sh, "u_fogStart");
+    locs->fogEnd            = GetShaderLocation(*sh, "u_fogEnd");
+    locs->fogEnabled        = GetShaderLocation(*sh, "u_fogEnabled");
+    locs->fogHeightFalloff  = GetShaderLocation(*sh, "u_fogHeightFalloff");
+    locs->fogBaseAltitude   = GetShaderLocation(*sh, "u_fogBaseAltitude");
+    locs->fogSigmoidEnabled = GetShaderLocation(*sh, "u_fogSigmoidEnabled");
+    locs->fogSigmoidParams  = GetShaderLocation(*sh, "u_fogSigmoidParams");
+    locs->rayleighLMS       = GetShaderLocation(*sh, "u_rayleighLMS");
+    locs->mieAnisotropy     = GetShaderLocation(*sh, "u_mieAnisotropy");
+    locs->multipleScattAmp  = GetShaderLocation(*sh, "u_multipleScattAmp");
+    locs->matcapTex         = GetShaderLocation(*sh, "matcapTex");
+    locs->hasMatcap         = GetShaderLocation(*sh, "u_hasMatcap");
+    locs->matcapAmount      = GetShaderLocation(*sh, "u_matcapAmount");
+    locs->normalMap         = GetShaderLocation(*sh, "normalMap");
+    locs->hasNormalMap      = GetShaderLocation(*sh, "u_hasNormalMap");
+    locs->aniso             = GetShaderLocation(*sh, "u_aniso");
+    locs->anisoShininess    = GetShaderLocation(*sh, "u_anisoShininess");
+    locs->sssStrength       = GetShaderLocation(*sh, "u_sssStrength");
+    locs->sssPower          = GetShaderLocation(*sh, "u_sssPower");
+    locs->sssColor          = GetShaderLocation(*sh, "u_sssColor");
+    locs->sssDistortion     = GetShaderLocation(*sh, "u_sssDistortion");
+    locs->alphaCutoff       = GetShaderLocation(*sh, "u_alphaCutoff");
+    locs->rimColor          = GetShaderLocation(*sh, "u_rimColor");
+    locs->rimPower          = GetShaderLocation(*sh, "u_rimPower");
+    locs->rimStrength       = GetShaderLocation(*sh, "u_rimStrength");
+    locs->specStrength      = GetShaderLocation(*sh, "u_specStrength");
+    locs->shininess         = GetShaderLocation(*sh, "u_shininess");
+    locs->lightVP           = GetShaderLocation(*sh, "u_lightVP");
+    locs->shadowMap         = GetShaderLocation(*sh, "shadowMap");
+    locs->shadowEnabled     = GetShaderLocation(*sh, "u_shadowEnabled");
+    locs->shadowTexel       = GetShaderLocation(*sh, "u_shadowTexel");
+    locs->staticLightVP       = GetShaderLocation(*sh, "u_staticLightVP");
+    locs->staticShadowMap     = GetShaderLocation(*sh, "staticShadowMap");
+    locs->staticShadowEnabled = GetShaderLocation(*sh, "u_staticShadowEnabled");
+    locs->staticShadowTexel   = GetShaderLocation(*sh, "u_staticShadowTexel");
+    locs->pbrRoughness        = GetShaderLocation(*sh, "u_pbrRoughness");
+    locs->pbrMetallic         = GetShaderLocation(*sh, "u_pbrMetallic");
+    locs->pbrClearcoat        = GetShaderLocation(*sh, "u_pbrClearcoat");
+    locs->pbrSheen            = GetShaderLocation(*sh, "u_pbrSheen");
+    locs->pbrWrap             = GetShaderLocation(*sh, "u_pbrWrap");
+    locs->pbrWetness          = GetShaderLocation(*sh, "u_pbrWetness");
+    locs->mrTex               = GetShaderLocation(*sh, "u_mrTex");
+    locs->hasMrTex            = GetShaderLocation(*sh, "u_hasMrTex");
+    locs->gtaoTex             = GetShaderLocation(*sh, "u_gtaoTex");
+    locs->gtaoAmbientOnly     = GetShaderLocation(*sh, "u_gtaoAmbientOnly");
+    locs->gtaoScreenInv       = GetShaderLocation(*sh, "u_gtaoScreenInv");
+    locs->contactShadowTex       = GetShaderLocation(*sh, "u_contactShadowTex");
+    locs->contactShadowEnabled   = GetShaderLocation(*sh, "u_contactShadowEnabled");
+    locs->contactShadowScreenInv = GetShaderLocation(*sh, "u_contactShadowScreenInv");
+    locs->ssrTex                 = GetShaderLocation(*sh, "u_ssrTex");
+    locs->ssrEnabled             = GetShaderLocation(*sh, "u_ssrEnabled");
+    locs->ssgiTex                = GetShaderLocation(*sh, "u_ssgiTex");
+    locs->ssgiEnabled            = GetShaderLocation(*sh, "u_ssgiEnabled");
+    locs->gfxDebugView           = GetShaderLocation(*sh, "u_gfxDebugView");
+
+    Vector3 rimColor = { 0.34f, 0.46f, 0.72f };
+    float rimPower = 4.0f, rimStrength = 0.35f, specStrength = 0.30f, shininess = 48.0f;
+    Vector3 emissiveColor = { 0.0f, 0.0f, 0.0f };
+    float zero = 0.0f;
+    float defRough = 0.62f, defMetal = 0.0f, defCoat = 0.0f, defSheen = 0.18f, defWrap = 0.32f;
+    SurfaceMaterial_SetValIf(*sh, locs->rimColor,     &rimColor,     SHADER_UNIFORM_VEC3);
+    SurfaceMaterial_SetValIf(*sh, locs->rimPower,     &rimPower,     SHADER_UNIFORM_FLOAT);
+    SurfaceMaterial_SetValIf(*sh, locs->rimStrength,  &rimStrength,  SHADER_UNIFORM_FLOAT);
+    SurfaceMaterial_SetValIf(*sh, locs->specStrength, &specStrength, SHADER_UNIFORM_FLOAT);
+    SurfaceMaterial_SetValIf(*sh, locs->shininess,    &shininess,    SHADER_UNIFORM_FLOAT);
+    SurfaceMaterial_SetValIf(*sh, GetShaderLocation(*sh, "u_emissiveColor"), &emissiveColor, SHADER_UNIFORM_VEC3);
+    SurfaceMaterial_SetValIf(*sh, locs->hasMatcap,           &zero, SHADER_UNIFORM_FLOAT);
+    SurfaceMaterial_SetValIf(*sh, locs->hasNormalMap,        &zero, SHADER_UNIFORM_FLOAT);
+    SurfaceMaterial_SetValIf(*sh, locs->aniso,               &zero, SHADER_UNIFORM_FLOAT);
+    SurfaceMaterial_SetValIf(*sh, locs->sssStrength,         &zero, SHADER_UNIFORM_FLOAT);
+    SurfaceMaterial_SetValIf(*sh, locs->alphaCutoff,         &zero, SHADER_UNIFORM_FLOAT);
+    SurfaceMaterial_SetValIf(*sh, locs->shadowEnabled,       &zero, SHADER_UNIFORM_FLOAT);
+    SurfaceMaterial_SetValIf(*sh, locs->staticShadowEnabled, &zero, SHADER_UNIFORM_FLOAT);
+    SurfaceMaterial_SetValIf(*sh, locs->pbrRoughness,        &defRough, SHADER_UNIFORM_FLOAT);
+    SurfaceMaterial_SetValIf(*sh, locs->pbrMetallic,         &defMetal, SHADER_UNIFORM_FLOAT);
+    SurfaceMaterial_SetValIf(*sh, locs->pbrClearcoat,        &defCoat,  SHADER_UNIFORM_FLOAT);
+    SurfaceMaterial_SetValIf(*sh, locs->pbrSheen,            &defSheen, SHADER_UNIFORM_FLOAT);
+    SurfaceMaterial_SetValIf(*sh, locs->pbrWrap,             &defWrap,  SHADER_UNIFORM_FLOAT);
+    SurfaceMaterial_SetValIf(*sh, locs->pbrWetness,          &zero, SHADER_UNIFORM_FLOAT);
+    SurfaceMaterial_SetValIf(*sh, locs->hasMrTex,            &zero, SHADER_UNIFORM_FLOAT);
+    SurfaceMaterial_SetValIf(*sh, locs->gtaoAmbientOnly,     &zero, SHADER_UNIFORM_FLOAT);
+    SurfaceMaterial_SetValIf(*sh, locs->contactShadowEnabled,&zero, SHADER_UNIFORM_FLOAT);
+    SurfaceMaterial_SetValIf(*sh, locs->ssrEnabled,          &zero, SHADER_UNIFORM_FLOAT);
+    SurfaceMaterial_SetValIf(*sh, locs->ssgiEnabled,         &zero, SHADER_UNIFORM_FLOAT);
+    return (*boneRowsLoc >= 0);
+}
 
 // Per-frame uniform locations
 static int s_locQualityTier;
@@ -208,136 +326,44 @@ void SurfaceMaterial_Init(void) {
         if (s_locSsgiEnabled     >= 0) SetShaderValue(s_shader, s_locSsgiEnabled,     &zero, SHADER_UNIFORM_FLOAT);
     }
 
-    // GPU-skinned variant (4-bone LBS in surface_lit_skinned.vs + shared surface_lit.fs)
-    s_skinnedReady = false;
-    s_locSkinnedBoneRows = -1;
+    // GPU-skinned variants: full shader + lean PBR shader (strips legacy/clustered/matcap/fog/debug).
     s_skinnedShader = ResourceManager_LoadShader("core/shaders/surface_lit_skinned.vs",
                                                  "core/shaders/surface_lit.fs");
-    if (s_skinnedShader.id != 0) {
-        s_skinnedShader.locs[SHADER_LOC_MATRIX_MODEL]  = GetShaderLocation(s_skinnedShader, "matModel");
-        s_skinnedShader.locs[SHADER_LOC_MATRIX_NORMAL] = GetShaderLocation(s_skinnedShader, "matNormal");
-        s_skinnedShader.locs[SHADER_LOC_MATRIX_VIEW]   = GetShaderLocation(s_skinnedShader, "matView");
-        s_skinnedShader.locs[SHADER_LOC_COLOR_DIFFUSE] = GetShaderLocation(s_skinnedShader, "colDiffuse");
-        s_skinnedShader.locs[SHADER_LOC_VERTEX_TANGENT] = GetShaderLocationAttrib(s_skinnedShader, "vertexTangent");
-
-        s_locSkinnedBoneRows = GetShaderLocation(s_skinnedShader, "u_boneRows[0]");
-        if (s_locSkinnedBoneRows < 0)
-            s_locSkinnedBoneRows = GetShaderLocation(s_skinnedShader, "u_boneRows");
-
-        s_skinnedLocs.qualityTier          = GetShaderLocation(s_skinnedShader, "u_qualityTier");
-        s_skinnedLocs.worldFromShaderSpace = GetShaderLocation(s_skinnedShader, "u_worldFromShaderSpace");
-        VFXLight_RegisterShader(s_skinnedShader);
-        s_skinnedLocs.sunToLight        = GetShaderLocation(s_skinnedShader, "u_sunToLight");
-        s_skinnedLocs.sunColor          = GetShaderLocation(s_skinnedShader, "u_sunColor");
-        s_skinnedLocs.sky               = GetShaderLocation(s_skinnedShader, "u_skyColor");
-        s_skinnedLocs.ground            = GetShaderLocation(s_skinnedShader, "u_groundColor");
-        s_skinnedLocs.viewPos           = GetShaderLocation(s_skinnedShader, "u_viewPos");
-        s_skinnedLocs.fogColor          = GetShaderLocation(s_skinnedShader, "u_fogColor");
-        s_skinnedLocs.fogStart          = GetShaderLocation(s_skinnedShader, "u_fogStart");
-        s_skinnedLocs.fogEnd            = GetShaderLocation(s_skinnedShader, "u_fogEnd");
-        s_skinnedLocs.fogEnabled        = GetShaderLocation(s_skinnedShader, "u_fogEnabled");
-        s_skinnedLocs.fogHeightFalloff  = GetShaderLocation(s_skinnedShader, "u_fogHeightFalloff");
-        s_skinnedLocs.fogBaseAltitude   = GetShaderLocation(s_skinnedShader, "u_fogBaseAltitude");
-        s_skinnedLocs.fogSigmoidEnabled = GetShaderLocation(s_skinnedShader, "u_fogSigmoidEnabled");
-        s_skinnedLocs.fogSigmoidParams  = GetShaderLocation(s_skinnedShader, "u_fogSigmoidParams");
-        s_skinnedLocs.rayleighLMS       = GetShaderLocation(s_skinnedShader, "u_rayleighLMS");
-        s_skinnedLocs.mieAnisotropy     = GetShaderLocation(s_skinnedShader, "u_mieAnisotropy");
-        s_skinnedLocs.multipleScattAmp  = GetShaderLocation(s_skinnedShader, "u_multipleScattAmp");
-        s_skinnedLocs.matcapTex         = GetShaderLocation(s_skinnedShader, "matcapTex");
-        s_skinnedLocs.hasMatcap         = GetShaderLocation(s_skinnedShader, "u_hasMatcap");
-        s_skinnedLocs.matcapAmount      = GetShaderLocation(s_skinnedShader, "u_matcapAmount");
-        s_skinnedLocs.normalMap         = GetShaderLocation(s_skinnedShader, "normalMap");
-        s_skinnedLocs.hasNormalMap      = GetShaderLocation(s_skinnedShader, "u_hasNormalMap");
-        s_skinnedLocs.aniso             = GetShaderLocation(s_skinnedShader, "u_aniso");
-        s_skinnedLocs.anisoShininess    = GetShaderLocation(s_skinnedShader, "u_anisoShininess");
-        s_skinnedLocs.sssStrength       = GetShaderLocation(s_skinnedShader, "u_sssStrength");
-        s_skinnedLocs.sssPower          = GetShaderLocation(s_skinnedShader, "u_sssPower");
-        s_skinnedLocs.sssColor          = GetShaderLocation(s_skinnedShader, "u_sssColor");
-        s_skinnedLocs.sssDistortion     = GetShaderLocation(s_skinnedShader, "u_sssDistortion");
-        s_skinnedLocs.alphaCutoff       = GetShaderLocation(s_skinnedShader, "u_alphaCutoff");
-        s_skinnedLocs.rimColor          = GetShaderLocation(s_skinnedShader, "u_rimColor");
-        s_skinnedLocs.rimPower          = GetShaderLocation(s_skinnedShader, "u_rimPower");
-        s_skinnedLocs.rimStrength       = GetShaderLocation(s_skinnedShader, "u_rimStrength");
-        s_skinnedLocs.specStrength      = GetShaderLocation(s_skinnedShader, "u_specStrength");
-        s_skinnedLocs.shininess         = GetShaderLocation(s_skinnedShader, "u_shininess");
-        s_skinnedLocs.lightVP           = GetShaderLocation(s_skinnedShader, "u_lightVP");
-        s_skinnedLocs.shadowMap         = GetShaderLocation(s_skinnedShader, "shadowMap");
-        s_skinnedLocs.shadowEnabled     = GetShaderLocation(s_skinnedShader, "u_shadowEnabled");
-        s_skinnedLocs.shadowTexel       = GetShaderLocation(s_skinnedShader, "u_shadowTexel");
-        s_skinnedLocs.staticLightVP       = GetShaderLocation(s_skinnedShader, "u_staticLightVP");
-        s_skinnedLocs.staticShadowMap     = GetShaderLocation(s_skinnedShader, "staticShadowMap");
-        s_skinnedLocs.staticShadowEnabled = GetShaderLocation(s_skinnedShader, "u_staticShadowEnabled");
-        s_skinnedLocs.staticShadowTexel   = GetShaderLocation(s_skinnedShader, "u_staticShadowTexel");
-        s_skinnedLocs.pbrRoughness        = GetShaderLocation(s_skinnedShader, "u_pbrRoughness");
-        s_skinnedLocs.pbrMetallic         = GetShaderLocation(s_skinnedShader, "u_pbrMetallic");
-        s_skinnedLocs.pbrClearcoat        = GetShaderLocation(s_skinnedShader, "u_pbrClearcoat");
-        s_skinnedLocs.pbrSheen            = GetShaderLocation(s_skinnedShader, "u_pbrSheen");
-        s_skinnedLocs.pbrWrap             = GetShaderLocation(s_skinnedShader, "u_pbrWrap");
-        s_skinnedLocs.pbrWetness          = GetShaderLocation(s_skinnedShader, "u_pbrWetness");
-        s_skinnedLocs.mrTex               = GetShaderLocation(s_skinnedShader, "u_mrTex");
-        s_skinnedLocs.hasMrTex            = GetShaderLocation(s_skinnedShader, "u_hasMrTex");
-        s_skinnedLocs.gtaoTex             = GetShaderLocation(s_skinnedShader, "u_gtaoTex");
-        s_skinnedLocs.gtaoAmbientOnly     = GetShaderLocation(s_skinnedShader, "u_gtaoAmbientOnly");
-        s_skinnedLocs.gtaoScreenInv       = GetShaderLocation(s_skinnedShader, "u_gtaoScreenInv");
-        s_skinnedLocs.contactShadowTex       = GetShaderLocation(s_skinnedShader, "u_contactShadowTex");
-        s_skinnedLocs.contactShadowEnabled   = GetShaderLocation(s_skinnedShader, "u_contactShadowEnabled");
-        s_skinnedLocs.contactShadowScreenInv = GetShaderLocation(s_skinnedShader, "u_contactShadowScreenInv");
-        s_skinnedLocs.ssrTex                 = GetShaderLocation(s_skinnedShader, "u_ssrTex");
-        s_skinnedLocs.ssrEnabled             = GetShaderLocation(s_skinnedShader, "u_ssrEnabled");
-        s_skinnedLocs.ssgiTex                = GetShaderLocation(s_skinnedShader, "u_ssgiTex");
-        s_skinnedLocs.ssgiEnabled            = GetShaderLocation(s_skinnedShader, "u_ssgiEnabled");
-        s_skinnedLocs.gfxDebugView           = GetShaderLocation(s_skinnedShader, "u_gfxDebugView");
-
-        SetShaderValue(s_skinnedShader, GetShaderLocation(s_skinnedShader, "u_rimColor"),    &rimColor,      SHADER_UNIFORM_VEC3);
-        SetShaderValue(s_skinnedShader, GetShaderLocation(s_skinnedShader, "u_rimPower"),    &rimPower,      SHADER_UNIFORM_FLOAT);
-        SetShaderValue(s_skinnedShader, GetShaderLocation(s_skinnedShader, "u_rimStrength"), &rimStrength,   SHADER_UNIFORM_FLOAT);
-        SetShaderValue(s_skinnedShader, GetShaderLocation(s_skinnedShader, "u_specStrength"),&specStrength,  SHADER_UNIFORM_FLOAT);
-        SetShaderValue(s_skinnedShader, GetShaderLocation(s_skinnedShader, "u_shininess"),   &shininess,     SHADER_UNIFORM_FLOAT);
-        SetShaderValue(s_skinnedShader, GetShaderLocation(s_skinnedShader, "u_emissiveColor"), &emissiveColor, SHADER_UNIFORM_VEC3);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.hasMatcap,           &hasMatcap, SHADER_UNIFORM_FLOAT);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.hasNormalMap,        &zero,      SHADER_UNIFORM_FLOAT);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.aniso,               &zero,      SHADER_UNIFORM_FLOAT);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.sssStrength,         &zero,      SHADER_UNIFORM_FLOAT);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.alphaCutoff,         &zero,      SHADER_UNIFORM_FLOAT);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.shadowEnabled,       &zero,      SHADER_UNIFORM_FLOAT);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.staticShadowEnabled, &zero,      SHADER_UNIFORM_FLOAT);
-        {
-            float defRough = 0.62f, defMetal = 0.0f, defCoat = 0.0f, defSheen = 0.18f, defWrap = 0.32f;
-            if (s_skinnedLocs.pbrRoughness >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.pbrRoughness, &defRough, SHADER_UNIFORM_FLOAT);
-            if (s_skinnedLocs.pbrMetallic  >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.pbrMetallic,  &defMetal, SHADER_UNIFORM_FLOAT);
-            if (s_skinnedLocs.pbrClearcoat >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.pbrClearcoat, &defCoat,  SHADER_UNIFORM_FLOAT);
-            if (s_skinnedLocs.pbrSheen     >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.pbrSheen,     &defSheen, SHADER_UNIFORM_FLOAT);
-            if (s_skinnedLocs.pbrWrap      >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.pbrWrap,      &defWrap,  SHADER_UNIFORM_FLOAT);
-            if (s_skinnedLocs.pbrWetness   >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.pbrWetness,   &zero,     SHADER_UNIFORM_FLOAT);
-            if (s_skinnedLocs.hasMrTex     >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.hasMrTex,     &zero,     SHADER_UNIFORM_FLOAT);
-            if (s_skinnedLocs.gtaoAmbientOnly >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.gtaoAmbientOnly, &zero, SHADER_UNIFORM_FLOAT);
-            if (s_skinnedLocs.contactShadowEnabled >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.contactShadowEnabled, &zero, SHADER_UNIFORM_FLOAT);
-            if (s_skinnedLocs.ssrEnabled           >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.ssrEnabled,           &zero, SHADER_UNIFORM_FLOAT);
-            if (s_skinnedLocs.ssgiEnabled          >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.ssgiEnabled,          &zero, SHADER_UNIFORM_FLOAT);
-        }
-
-        s_skinnedReady = (s_locSkinnedBoneRows >= 0);
-    }
+    s_skinnedReady = SurfaceMaterial_InitSkinnedVariant(&s_skinnedShader, &s_skinnedLocs, &s_locSkinnedBoneRows);
+    s_skinnedLeanShader = ResourceManager_LoadShaderVariant("core/shaders/surface_lit_skinned.vs",
+                                                            "core/shaders/surface_lit.fs",
+                                                            "#define SURFACE_LIT_LEAN 1\n");
+    s_skinnedLeanReady = SurfaceMaterial_InitSkinnedVariant(&s_skinnedLeanShader, &s_skinnedLeanLocs, &s_locSkinnedLeanBoneRows);
+    s_useSkinnedLean = false;
+    s_matcapActive = false;
 
     s_ready = true;
 }
 
 Shader SurfaceMaterial_GetShader(void) { return s_shader; }
-Shader SurfaceMaterial_GetSkinnedShader(void) { return s_skinnedReady ? s_skinnedShader : s_shader; }
-bool   SurfaceMaterial_HasSkinnedShader(void) { return s_skinnedReady; }
+Shader SurfaceMaterial_GetSkinnedShader(void) {
+    if (s_useSkinnedLean && s_skinnedLeanReady) return s_skinnedLeanShader;
+    return s_skinnedReady ? s_skinnedShader : s_shader;
+}
+bool   SurfaceMaterial_HasSkinnedShader(void) { return s_skinnedReady || s_skinnedLeanReady; }
 
 static Vector4 s_lastBoneRows[64 * 3];
 static int     s_lastBoneCount = 0;
+static unsigned int s_lastBoneShaderId = 0;
 
 void SurfaceMaterial_SetSkinnedBoneRows(const Vector4 *rows, int boneCount) {
-    if (!s_skinnedReady || !rows || boneCount <= 0) return;
+    const bool lean = (s_useSkinnedLean && s_skinnedLeanReady);
+    if ((!lean && !s_skinnedReady) || !rows || boneCount <= 0) return;
+    Shader sh = lean ? s_skinnedLeanShader : s_skinnedShader;
+    int loc   = lean ? s_locSkinnedLeanBoneRows : s_locSkinnedBoneRows;
     if (boneCount > 64) boneCount = 64;
     const size_t bytes = (size_t)(boneCount * 3) * sizeof(Vector4);
-    if (boneCount == s_lastBoneCount && memcmp(s_lastBoneRows, rows, bytes) == 0)
+    if (sh.id == s_lastBoneShaderId && boneCount == s_lastBoneCount && memcmp(s_lastBoneRows, rows, bytes) == 0)
         return;
     memcpy(s_lastBoneRows, rows, bytes);
     s_lastBoneCount = boneCount;
-    SetShaderValueV(s_skinnedShader, s_locSkinnedBoneRows, rows, SHADER_UNIFORM_VEC4, boneCount * 3);
+    s_lastBoneShaderId = sh.id;
+    SetShaderValueV(sh, loc, rows, SHADER_UNIFORM_VEC4, boneCount * 3);
 }
 
 void SurfaceMaterial_Apply(Model *model) {
@@ -356,6 +382,7 @@ void SurfaceMaterial_Apply(Model *model) {
 void SurfaceMaterial_UpdateFrame(Camera3D camera) {
     if (!s_ready) return;
     s_lastBoneCount = 0;
+    s_lastBoneShaderId = 0;
 
     Matrix worldFromShaderSpace = MatrixInvert(rlGetMatrixTransform());
     if (s_locWorldFromShaderSpace >= 0)
@@ -468,74 +495,81 @@ void SurfaceMaterial_UpdateFrame(Camera3D camera) {
         }
     }
 
-    if (s_skinnedReady) {
-        IBL_BindToShader(s_skinnedShader, 0, 0);
-        ClusteredLights_BindUniforms(s_skinnedShader);
+    s_useSkinnedLean = s_skinnedLeanReady && tier >= 2 && IBL_IsReady() &&
+                       !ClusteredLights_IsActive() && !s_matcapActive &&
+                       GfxDebug_GetView() == GFX_DEBUG_NONE && fogEnabled < 0.5f;
+
+    for (int sv = 0; sv < 2; ++sv) {
+        if ((sv == 0 && !s_skinnedReady) || (sv == 1 && !s_skinnedLeanReady)) continue;
+        Shader sh = (sv == 0) ? s_skinnedShader : s_skinnedLeanShader;
+        const SurfaceShaderLocs *sl = (sv == 0) ? &s_skinnedLocs : &s_skinnedLeanLocs;
+        IBL_BindToShader(sh, 0, 0);
+        if (sv == 0) ClusteredLights_BindUniforms(sh);
         {
             Texture2D gtaoTex = GTAO_GetCurrentTexture();
             float gtaoOn = (GTAO_IsAmbientOnlyMode() && gtaoTex.id != 0) ? 1.0f : 0.0f;
             int sw = SceneTargets_GetWidth();
-            int sh = SceneTargets_GetHeight();
-            Vector2 screenInv = { (sw > 0) ? (1.0f / (float)sw) : 0.0f, (sh > 0) ? (1.0f / (float)sh) : 0.0f };
-            if (s_skinnedLocs.gtaoAmbientOnly >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.gtaoAmbientOnly, &gtaoOn, SHADER_UNIFORM_FLOAT);
-            if (s_skinnedLocs.gtaoScreenInv   >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.gtaoScreenInv,   &screenInv, SHADER_UNIFORM_VEC2);
-            if (gtaoOn > 0.5f && s_skinnedLocs.gtaoTex >= 0) SetShaderValueTexture(s_skinnedShader, s_skinnedLocs.gtaoTex, gtaoTex);
+            int shH = SceneTargets_GetHeight();
+            Vector2 screenInv = { (sw > 0) ? (1.0f / (float)sw) : 0.0f, (shH > 0) ? (1.0f / (float)shH) : 0.0f };
+            SurfaceMaterial_SetValIf(sh, sl->gtaoAmbientOnly, &gtaoOn, SHADER_UNIFORM_FLOAT);
+            SurfaceMaterial_SetValIf(sh, sl->gtaoScreenInv,   &screenInv, SHADER_UNIFORM_VEC2);
+            if (gtaoOn > 0.5f && sl->gtaoTex >= 0) SetShaderValueTexture(sh, sl->gtaoTex, gtaoTex);
             Texture2D csTex = ContactShadows_GetTexture();
             float csOn = (ContactShadows_IsActive() && csTex.id != 0) ? 1.0f : 0.0f;
-            if (s_skinnedLocs.contactShadowEnabled   >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.contactShadowEnabled,   &csOn, SHADER_UNIFORM_FLOAT);
-            if (s_skinnedLocs.contactShadowScreenInv >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.contactShadowScreenInv, &screenInv, SHADER_UNIFORM_VEC2);
-            if (csOn > 0.5f && s_skinnedLocs.contactShadowTex >= 0) SetShaderValueTexture(s_skinnedShader, s_skinnedLocs.contactShadowTex, csTex);
+            SurfaceMaterial_SetValIf(sh, sl->contactShadowEnabled,   &csOn, SHADER_UNIFORM_FLOAT);
+            SurfaceMaterial_SetValIf(sh, sl->contactShadowScreenInv, &screenInv, SHADER_UNIFORM_VEC2);
+            if (csOn > 0.5f && sl->contactShadowTex >= 0) SetShaderValueTexture(sh, sl->contactShadowTex, csTex);
             Texture2D ssrTex = SSR_GetTexture();
             float ssrOn = (SSR_IsActive() && ssrTex.id != 0) ? 1.0f : 0.0f;
-            if (s_skinnedLocs.ssrEnabled >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.ssrEnabled, &ssrOn, SHADER_UNIFORM_FLOAT);
-            if (ssrOn > 0.5f && s_skinnedLocs.ssrTex >= 0) SetShaderValueTexture(s_skinnedShader, s_skinnedLocs.ssrTex, ssrTex);
+            SurfaceMaterial_SetValIf(sh, sl->ssrEnabled, &ssrOn, SHADER_UNIFORM_FLOAT);
+            if (ssrOn > 0.5f && sl->ssrTex >= 0) SetShaderValueTexture(sh, sl->ssrTex, ssrTex);
             Texture2D ssgiTex = SSGI_GetTexture();
             float ssgiOn = (SSGI_IsActive() && ssgiTex.id != 0) ? 1.0f : 0.0f;
-            if (s_skinnedLocs.ssgiEnabled >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.ssgiEnabled, &ssgiOn, SHADER_UNIFORM_FLOAT);
-            if (ssgiOn > 0.5f && s_skinnedLocs.ssgiTex >= 0) SetShaderValueTexture(s_skinnedShader, s_skinnedLocs.ssgiTex, ssgiTex);
-            if (s_skinnedLocs.gfxDebugView >= 0) {
+            SurfaceMaterial_SetValIf(sh, sl->ssgiEnabled, &ssgiOn, SHADER_UNIFORM_FLOAT);
+            if (ssgiOn > 0.5f && sl->ssgiTex >= 0) SetShaderValueTexture(sh, sl->ssgiTex, ssgiTex);
+            if (sl->gfxDebugView >= 0) {
                 int dbgView = (int)GfxDebug_GetView();
-                SetShaderValue(s_skinnedShader, s_skinnedLocs.gfxDebugView, &dbgView, SHADER_UNIFORM_INT);
+                SetShaderValue(sh, sl->gfxDebugView, &dbgView, SHADER_UNIFORM_INT);
             }
         }
-        if (s_skinnedLocs.worldFromShaderSpace >= 0)
-            SetShaderValueMatrix(s_skinnedShader, s_skinnedLocs.worldFromShaderSpace, worldFromShaderSpace);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.qualityTier, &tier, SHADER_UNIFORM_INT);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.sunToLight,  &sunToLight, SHADER_UNIFORM_VEC3);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.sunColor,    &sunColor,   SHADER_UNIFORM_VEC3);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.sky,         &sky,        SHADER_UNIFORM_VEC3);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.ground,      &ground,     SHADER_UNIFORM_VEC3);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.viewPos,     &viewPos,    SHADER_UNIFORM_VEC3);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.fogColor,    &fogColor,   SHADER_UNIFORM_VEC3);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.fogStart,    &fog.start,  SHADER_UNIFORM_FLOAT);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.fogEnd,      &fog.end,    SHADER_UNIFORM_FLOAT);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.fogEnabled,  &fogEnabled, SHADER_UNIFORM_FLOAT);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.fogHeightFalloff,  &fogHeightFalloff,  SHADER_UNIFORM_FLOAT);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.fogBaseAltitude,   &fogBaseAltitude,   SHADER_UNIFORM_FLOAT);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.fogSigmoidEnabled, &fogSigmoidEnabled, SHADER_UNIFORM_FLOAT);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.fogSigmoidParams,  &fogSigmoidParams,  SHADER_UNIFORM_VEC3);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.rayleighLMS,       &rayleighLMS,       SHADER_UNIFORM_VEC3);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.mieAnisotropy,     &mieAnisotropy,     SHADER_UNIFORM_FLOAT);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.multipleScattAmp,  &multScattAmp,      SHADER_UNIFORM_FLOAT);
-        SetShaderValue(s_skinnedShader, s_skinnedLocs.shadowEnabled, &shadowEnabled, SHADER_UNIFORM_FLOAT);
+        if (sl->worldFromShaderSpace >= 0)
+            SetShaderValueMatrix(sh, sl->worldFromShaderSpace, worldFromShaderSpace);
+        SurfaceMaterial_SetValIf(sh, sl->qualityTier, &tier, SHADER_UNIFORM_INT);
+        SurfaceMaterial_SetValIf(sh, sl->sunToLight,  &sunToLight, SHADER_UNIFORM_VEC3);
+        SurfaceMaterial_SetValIf(sh, sl->sunColor,    &sunColor,   SHADER_UNIFORM_VEC3);
+        SurfaceMaterial_SetValIf(sh, sl->sky,         &sky,        SHADER_UNIFORM_VEC3);
+        SurfaceMaterial_SetValIf(sh, sl->ground,      &ground,     SHADER_UNIFORM_VEC3);
+        SurfaceMaterial_SetValIf(sh, sl->viewPos,     &viewPos,    SHADER_UNIFORM_VEC3);
+        SurfaceMaterial_SetValIf(sh, sl->fogColor,    &fogColor,   SHADER_UNIFORM_VEC3);
+        SurfaceMaterial_SetValIf(sh, sl->fogStart,    &fog.start,  SHADER_UNIFORM_FLOAT);
+        SurfaceMaterial_SetValIf(sh, sl->fogEnd,      &fog.end,    SHADER_UNIFORM_FLOAT);
+        SurfaceMaterial_SetValIf(sh, sl->fogEnabled,  &fogEnabled, SHADER_UNIFORM_FLOAT);
+        SurfaceMaterial_SetValIf(sh, sl->fogHeightFalloff,  &fogHeightFalloff,  SHADER_UNIFORM_FLOAT);
+        SurfaceMaterial_SetValIf(sh, sl->fogBaseAltitude,   &fogBaseAltitude,   SHADER_UNIFORM_FLOAT);
+        SurfaceMaterial_SetValIf(sh, sl->fogSigmoidEnabled, &fogSigmoidEnabled, SHADER_UNIFORM_FLOAT);
+        SurfaceMaterial_SetValIf(sh, sl->fogSigmoidParams,  &fogSigmoidParams,  SHADER_UNIFORM_VEC3);
+        SurfaceMaterial_SetValIf(sh, sl->rayleighLMS,       &rayleighLMS,       SHADER_UNIFORM_VEC3);
+        SurfaceMaterial_SetValIf(sh, sl->mieAnisotropy,     &mieAnisotropy,     SHADER_UNIFORM_FLOAT);
+        SurfaceMaterial_SetValIf(sh, sl->multipleScattAmp,  &multScattAmp,      SHADER_UNIFORM_FLOAT);
+        SurfaceMaterial_SetValIf(sh, sl->shadowEnabled, &shadowEnabled, SHADER_UNIFORM_FLOAT);
         if (EnvShadow_IsEnabled()) {
             Matrix lightVP = EnvShadow_GetLightVP();
-            SetShaderValueMatrix(s_skinnedShader, s_skinnedLocs.lightVP, lightVP);
+            if (sl->lightVP >= 0) SetShaderValueMatrix(sh, sl->lightVP, lightVP);
             Texture2D shadowMap = EnvShadow_GetShadowMap();
-            SetShaderValueTexture(s_skinnedShader, s_skinnedLocs.shadowMap, shadowMap);
+            if (sl->shadowMap >= 0) SetShaderValueTexture(sh, sl->shadowMap, shadowMap);
             float texel = (shadowMap.width > 0) ? (1.0f / (float)shadowMap.width) : (1.0f / 1024.0f);
-            SetShaderValue(s_skinnedShader, s_skinnedLocs.shadowTexel, &texel, SHADER_UNIFORM_FLOAT);
+            SurfaceMaterial_SetValIf(sh, sl->shadowTexel, &texel, SHADER_UNIFORM_FLOAT);
 
             float staticEnabled = EnvShadow_HasStaticCache() ? 1.0f : 0.0f;
-            SetShaderValue(s_skinnedShader, s_skinnedLocs.staticShadowEnabled, &staticEnabled, SHADER_UNIFORM_FLOAT);
+            SurfaceMaterial_SetValIf(sh, sl->staticShadowEnabled, &staticEnabled, SHADER_UNIFORM_FLOAT);
             if (staticEnabled > 0.5f) {
                 Matrix staticLightVP = EnvShadow_GetStaticLightVP();
-                SetShaderValueMatrix(s_skinnedShader, s_skinnedLocs.staticLightVP, staticLightVP);
+                if (sl->staticLightVP >= 0) SetShaderValueMatrix(sh, sl->staticLightVP, staticLightVP);
                 Texture2D staticShadowMap = EnvShadow_GetStaticShadowMap();
-                SetShaderValueTexture(s_skinnedShader, s_skinnedLocs.staticShadowMap, staticShadowMap);
+                if (sl->staticShadowMap >= 0) SetShaderValueTexture(sh, sl->staticShadowMap, staticShadowMap);
                 float staticTexel = staticShadowMap.width > 0
                     ? 1.0f / (float)staticShadowMap.width : 1.0f / 512.0f;
-                SetShaderValue(s_skinnedShader, s_skinnedLocs.staticShadowTexel, &staticTexel, SHADER_UNIFORM_FLOAT);
+                SurfaceMaterial_SetValIf(sh, sl->staticShadowTexel, &staticTexel, SHADER_UNIFORM_FLOAT);
             }
         }
     }
@@ -543,6 +577,8 @@ void SurfaceMaterial_UpdateFrame(Camera3D camera) {
 
 void SurfaceMaterial_SetMatcapActive(Texture2D matcap, float amount) {
     if (!s_ready) return;
+    s_matcapActive = true;
+    s_useSkinnedLean = false;
     float hasMatcap = 1.0f;
     SetShaderValueTexture(s_shader, s_locMatcapTex, matcap);
     SetShaderValue(s_shader, s_locHasMatcap,    &hasMatcap, SHADER_UNIFORM_FLOAT);
@@ -556,6 +592,7 @@ void SurfaceMaterial_SetMatcapActive(Texture2D matcap, float amount) {
 
 void SurfaceMaterial_ClearMatcap(void) {
     if (!s_ready) return;
+    s_matcapActive = false;
     float hasMatcap = 0.0f;
     SetShaderValue(s_shader, s_locHasMatcap, &hasMatcap, SHADER_UNIFORM_FLOAT);
     if (s_skinnedReady)
@@ -571,6 +608,10 @@ void SurfaceMaterial_SetNormalMapActive(Texture2D normalMap) {
         SetShaderValueTexture(s_skinnedShader, s_skinnedLocs.normalMap, normalMap);
         SetShaderValue(s_skinnedShader, s_skinnedLocs.hasNormalMap, &has, SHADER_UNIFORM_FLOAT);
     }
+    if (s_skinnedLeanReady) {
+        if (s_skinnedLeanLocs.normalMap >= 0) SetShaderValueTexture(s_skinnedLeanShader, s_skinnedLeanLocs.normalMap, normalMap);
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.hasNormalMap, &has, SHADER_UNIFORM_FLOAT);
+    }
 }
 
 void SurfaceMaterial_ClearNormalMap(void) {
@@ -579,6 +620,8 @@ void SurfaceMaterial_ClearNormalMap(void) {
     SetShaderValue(s_shader, s_locHasNormalMap, &has, SHADER_UNIFORM_FLOAT);
     if (s_skinnedReady)
         SetShaderValue(s_skinnedShader, s_skinnedLocs.hasNormalMap, &has, SHADER_UNIFORM_FLOAT);
+    if (s_skinnedLeanReady)
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.hasNormalMap, &has, SHADER_UNIFORM_FLOAT);
 }
 
 void SurfaceMaterial_SetAniso(float anisoShininess) {
@@ -590,6 +633,10 @@ void SurfaceMaterial_SetAniso(float anisoShininess) {
         SetShaderValue(s_skinnedShader, s_skinnedLocs.aniso,          &on,             SHADER_UNIFORM_FLOAT);
         SetShaderValue(s_skinnedShader, s_skinnedLocs.anisoShininess, &anisoShininess, SHADER_UNIFORM_FLOAT);
     }
+    if (s_skinnedLeanReady) {
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.aniso,          &on,             SHADER_UNIFORM_FLOAT);
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.anisoShininess, &anisoShininess, SHADER_UNIFORM_FLOAT);
+    }
 }
 
 void SurfaceMaterial_ClearAniso(void) {
@@ -598,6 +645,8 @@ void SurfaceMaterial_ClearAniso(void) {
     SetShaderValue(s_shader, s_locAniso, &off, SHADER_UNIFORM_FLOAT);
     if (s_skinnedReady)
         SetShaderValue(s_skinnedShader, s_skinnedLocs.aniso, &off, SHADER_UNIFORM_FLOAT);
+    if (s_skinnedLeanReady)
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.aniso, &off, SHADER_UNIFORM_FLOAT);
 }
 
 void SurfaceMaterial_SetSSS(float strength, float power) {
@@ -617,6 +666,12 @@ void SurfaceMaterial_SetSSSExt(float strength, float power, Color sssColor, floa
         SetShaderValue(s_skinnedShader, s_skinnedLocs.sssColor,      &col,        SHADER_UNIFORM_VEC3);
         SetShaderValue(s_skinnedShader, s_skinnedLocs.sssDistortion, &distortion, SHADER_UNIFORM_FLOAT);
     }
+    if (s_skinnedLeanReady) {
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.sssStrength,   &strength,   SHADER_UNIFORM_FLOAT);
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.sssPower,      &power,      SHADER_UNIFORM_FLOAT);
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.sssColor,      &col,        SHADER_UNIFORM_VEC3);
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.sssDistortion, &distortion, SHADER_UNIFORM_FLOAT);
+    }
 }
 
 void SurfaceMaterial_ClearSSS(void) {
@@ -625,6 +680,8 @@ void SurfaceMaterial_ClearSSS(void) {
     SetShaderValue(s_shader, s_locSssStrength, &zero, SHADER_UNIFORM_FLOAT);
     if (s_skinnedReady)
         SetShaderValue(s_skinnedShader, s_skinnedLocs.sssStrength, &zero, SHADER_UNIFORM_FLOAT);
+    if (s_skinnedLeanReady)
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.sssStrength, &zero, SHADER_UNIFORM_FLOAT);
 }
 
 void SurfaceMaterial_SetAlphaCutoff(float cutoff) {
@@ -632,6 +689,8 @@ void SurfaceMaterial_SetAlphaCutoff(float cutoff) {
     if (s_locAlphaCutoff >= 0) SetShaderValue(s_shader, s_locAlphaCutoff, &cutoff, SHADER_UNIFORM_FLOAT);
     if (s_skinnedReady && s_skinnedLocs.alphaCutoff >= 0)
         SetShaderValue(s_skinnedShader, s_skinnedLocs.alphaCutoff, &cutoff, SHADER_UNIFORM_FLOAT);
+    if (s_skinnedLeanReady)
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.alphaCutoff, &cutoff, SHADER_UNIFORM_FLOAT);
 }
 
 void SurfaceMaterial_ClearAlphaCutoff(void) {
@@ -645,6 +704,10 @@ void SurfaceMaterial_SetSpecParams(float specStrength, float shininess) {
     if (s_skinnedReady) {
         if (s_skinnedLocs.specStrength >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.specStrength, &specStrength, SHADER_UNIFORM_FLOAT);
         if (s_skinnedLocs.shininess >= 0)    SetShaderValue(s_skinnedShader, s_skinnedLocs.shininess,    &shininess,    SHADER_UNIFORM_FLOAT);
+    }
+    if (s_skinnedLeanReady) {
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.specStrength, &specStrength, SHADER_UNIFORM_FLOAT);
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.shininess,    &shininess,    SHADER_UNIFORM_FLOAT);
     }
 }
 
@@ -666,6 +729,13 @@ void SurfaceMaterial_SetPBRParams(float roughness, float metallic, float clearco
         if (s_skinnedLocs.pbrSheen     >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.pbrSheen,     &sheen,        SHADER_UNIFORM_FLOAT);
         if (s_skinnedLocs.pbrWrap      >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.pbrWrap,      &stylizedWrap, SHADER_UNIFORM_FLOAT);
     }
+    if (s_skinnedLeanReady) {
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.pbrRoughness, &roughness,    SHADER_UNIFORM_FLOAT);
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.pbrMetallic,  &metallic,     SHADER_UNIFORM_FLOAT);
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.pbrClearcoat, &clearcoat,    SHADER_UNIFORM_FLOAT);
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.pbrSheen,     &sheen,        SHADER_UNIFORM_FLOAT);
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.pbrWrap,      &stylizedWrap, SHADER_UNIFORM_FLOAT);
+    }
 }
 
 void SurfaceMaterial_RestorePBRDefaults(void) {
@@ -681,6 +751,10 @@ void SurfaceMaterial_SetMetallicRoughnessMap(Texture2D mrTex) {
         if (mrTex.id != 0 && s_skinnedLocs.mrTex >= 0) SetShaderValueTexture(s_skinnedShader, s_skinnedLocs.mrTex, mrTex);
         if (s_skinnedLocs.hasMrTex >= 0) SetShaderValue(s_skinnedShader, s_skinnedLocs.hasMrTex, &has, SHADER_UNIFORM_FLOAT);
     }
+    if (s_skinnedLeanReady) {
+        if (mrTex.id != 0 && s_skinnedLeanLocs.mrTex >= 0) SetShaderValueTexture(s_skinnedLeanShader, s_skinnedLeanLocs.mrTex, mrTex);
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.hasMrTex, &has, SHADER_UNIFORM_FLOAT);
+    }
 }
 
 void SurfaceMaterial_ClearMetallicRoughnessMap(void) {
@@ -692,6 +766,8 @@ void SurfaceMaterial_SetWetness(float wetness) {
     if (s_locPbrWetness >= 0) SetShaderValue(s_shader, s_locPbrWetness, &wetness, SHADER_UNIFORM_FLOAT);
     if (s_skinnedReady && s_skinnedLocs.pbrWetness >= 0)
         SetShaderValue(s_skinnedShader, s_skinnedLocs.pbrWetness, &wetness, SHADER_UNIFORM_FLOAT);
+    if (s_skinnedLeanReady)
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.pbrWetness, &wetness, SHADER_UNIFORM_FLOAT);
 }
 
 void SurfaceMaterial_SetStudioLightRig(Camera3D camera, Vector3 keyToLight,
@@ -754,6 +830,9 @@ void SurfaceMaterial_SetStudioLightRig(Camera3D camera, Vector3 keyToLight,
         }
     }
 
+    s_useSkinnedLean = false;
+    s_lastBoneCount = 0;
+    s_lastBoneShaderId = 0;
     if (s_skinnedReady) {
         IBL_BindToShader(s_skinnedShader, 0, 0);
         ClusteredLights_BindUniforms(s_skinnedShader);
@@ -811,6 +890,11 @@ void SurfaceMaterial_RestoreStudioDefaults(void) {
         SetShaderValue(s_skinnedShader, s_skinnedLocs.rimColor,    &rimColor,    SHADER_UNIFORM_VEC3);
         SetShaderValue(s_skinnedShader, s_skinnedLocs.rimPower,    &rimPower,    SHADER_UNIFORM_FLOAT);
         SetShaderValue(s_skinnedShader, s_skinnedLocs.rimStrength, &rimStrength, SHADER_UNIFORM_FLOAT);
+    }
+    if (s_skinnedLeanReady) {
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.rimColor,    &rimColor,    SHADER_UNIFORM_VEC3);
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.rimPower,    &rimPower,    SHADER_UNIFORM_FLOAT);
+        SurfaceMaterial_SetValIf(s_skinnedLeanShader, s_skinnedLeanLocs.rimStrength, &rimStrength, SHADER_UNIFORM_FLOAT);
     }
     SurfaceMaterial_RestoreSpecDefaults();
     SurfaceMaterial_RestorePBRDefaults();

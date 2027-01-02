@@ -3635,19 +3635,22 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
                 float progFrac = (totalB > 0) ? fminf(1.0f, (float)doneB / (float)totalB) : 0.0f;
                 StoryQuestDef chQ = {0};
                 bool hasQ = BaiDauEpisode_GetOpenWorldQuest(&chQ);
-                WuxiaUI_DrawText(TextFormat("QUYỂN I · HỒI %d/%d", curEp, totalEp),
-                                 qx, qy, 11.2f * s, WUXIA_GOLD_BRIGHT);
-                if (WuxiaUI_DrawTagChip((Rectangle){ qx + 150.0f * s, qy - 2.0f * s, 86.0f * s, 17.0f * s },
-                                        "Ký Sự [J]", WUXIA_GOLD, false)) {
-                    UI_Hub_OpenModal(2);
-                }
+                // Group untextured RL_QUADS shapes before text so the quest card batches cleanly.
                 WuxiaUI_DrawSleekBar((Rectangle){ qx, qy + 18.0f * s, 232.0f * s, 4.5f * s },
                                      progFrac, progFrac, WUXIA_JADE, WUXIA_GOLD_BRIGHT, true);
                 if (hasQ) {
                     WuxiaUI_DrawDiamond((Vector2){ qx + 5.0f * s, qy + 34.0f * s }, 3.8f * s, WUXIA_GOLD, WUXIA_GOLD_BRIGHT);
+                    DrawRectangle((int)(qx + 4.0f * s), (int)(qy + 45.0f * s), 2, (int)(13.0f * s), ColorAlpha(WUXIA_JADE, 0.85f));
+                }
+                if (WuxiaUI_DrawTagChip((Rectangle){ qx + 150.0f * s, qy - 2.0f * s, 86.0f * s, 17.0f * s },
+                                        "Ký Sự [J]", WUXIA_GOLD, false)) {
+                    UI_Hub_OpenModal(2);
+                }
+                WuxiaUI_DrawText(TextFormat("QUYỂN I · HỒI %d/%d", curEp, totalEp),
+                                 qx, qy, 11.2f * s, WUXIA_GOLD_BRIGHT);
+                if (hasQ) {
                     WuxiaUI_DrawText(chQ.titleVN ? chQ.titleVN : "Sơn Hà Dị Truyện",
                                      qx + 14.0f * s, qy + 27.0f * s, 13.0f * s, WUXIA_TEXT_PRIMARY);
-                    DrawRectangle((int)(qx + 4.0f * s), (int)(qy + 45.0f * s), 2, (int)(13.0f * s), ColorAlpha(WUXIA_JADE, 0.85f));
                     WuxiaUI_DrawText(chQ.objectiveTextVN ? chQ.objectiveTextVN : "",
                                      qx + 14.0f * s, qy + 44.0f * s, 11.5f * s, WUXIA_JADE);
                 } else {
@@ -3938,41 +3941,57 @@ void GameScreen_DrawHUD(const PlayerEntity *player)
         float cx = (float)sw - 18.0f * s - medR;
         float cy = ctx->safeRect.y + medR + 2.0f * s;
 
-        // Menu / Tạm Dừng [ESC]
-        if (WuxiaUI_DrawMedallionButton((Vector2){ cx, cy }, medR, WUXIA_ICON_CLOSE,
-                                        "Menu", touchHud ? NULL : "ESC", WUXIA_CRIMSON, false)) {
-            s_pauseMenuOpen = true;
-        }
+        WuxiaMedallionSpec meds[5];
+        int medActions[5];
+        int medCount = 0;
+        meds[medCount] = (WuxiaMedallionSpec){
+            .center = { cx, cy }, .radius = medR, .icon = WUXIA_ICON_CLOSE,
+            .label = "Menu", .hotkey = touchHud ? NULL : "ESC", .accent = WUXIA_CRIMSON, .active = false
+        };
+        medActions[medCount++] = 0;
         cx -= stepX;
 
-        // Cài Đặt Đồ Họa
-        if (WuxiaUI_DrawMedallionButton((Vector2){ cx, cy }, medR, WUXIA_ICON_GEAR,
-                                        "Đồ Họa", NULL, WUXIA_GOLD, UI_Settings_IsOpen())) {
-            UI_Settings_Open();
-        }
+        meds[medCount] = (WuxiaMedallionSpec){
+            .center = { cx, cy }, .radius = medR, .icon = WUXIA_ICON_GEAR,
+            .label = "Đồ Họa", .hotkey = NULL, .accent = WUXIA_GOLD, .active = UI_Settings_IsOpen()
+        };
+        medActions[medCount++] = 1;
         cx -= stepX;
 
-        // Kỳ Ngộ [O] (Explore)
         if (s_mode == GAME_MODE_EXPLORE) {
-            if (WuxiaUI_DrawMedallionButton((Vector2){ cx, cy }, medR, WUXIA_ICON_SPARK_EVENT,
-                                            "Kỳ Ngộ", touchHud ? NULL : "O", WUXIA_GOLD, OWSandbox_IsPanelOpen())) {
-                OWSandbox_TogglePanel();
-            }
+            meds[medCount] = (WuxiaMedallionSpec){
+                .center = { cx, cy }, .radius = medR, .icon = WUXIA_ICON_SPARK_EVENT,
+                .label = "Kỳ Ngộ", .hotkey = touchHud ? NULL : "O", .accent = WUXIA_GOLD, .active = OWSandbox_IsPanelOpen()
+            };
+            medActions[medCount++] = 2;
             cx -= stepX;
 
-            // Tủ Đồ [B]
-            if (WuxiaUI_DrawMedallionButton((Vector2){ cx, cy }, medR, WUXIA_ICON_BAG,
-                                            "Tủ Đồ", touchHud ? NULL : "B", WUXIA_AZURE, false)) {
-                UI_Wardrobe_Open(Wardrobe_GetGlobalPlayer(), Wardrobe_GetGlobalModularInstance());
-            }
+            meds[medCount] = (WuxiaMedallionSpec){
+                .center = { cx, cy }, .radius = medR, .icon = WUXIA_ICON_BAG,
+                .label = "Tủ Đồ", .hotkey = touchHud ? NULL : "B", .accent = WUXIA_AZURE, .active = false
+            };
+            medActions[medCount++] = 3;
             cx -= stepX;
         }
 
-        // Võ Học [TAB]
-        if (WuxiaUI_DrawMedallionButton((Vector2){ cx, cy }, medR, WUXIA_ICON_SCROLL,
-                                        "Võ Học", touchHud ? NULL : "TAB", WUXIA_GOLD, false)) {
-            if (s_mode == GAME_MODE_EXPLORE) UI_Hub_OpenModal(0);
-            else UI_ToggleLoadout();
+        meds[medCount] = (WuxiaMedallionSpec){
+            .center = { cx, cy }, .radius = medR, .icon = WUXIA_ICON_SCROLL,
+            .label = "Võ Học", .hotkey = touchHud ? NULL : "TAB", .accent = WUXIA_GOLD, .active = false
+        };
+        medActions[medCount++] = 4;
+
+        int medClicked = WuxiaUI_DrawMedallionBatch(meds, medCount);
+        if (medClicked >= 0) {
+            switch (medActions[medClicked]) {
+                case 0: s_pauseMenuOpen = true; break;
+                case 1: UI_Settings_Open(); break;
+                case 2: OWSandbox_TogglePanel(); break;
+                case 3: UI_Wardrobe_Open(Wardrobe_GetGlobalPlayer(), Wardrobe_GetGlobalModularInstance()); break;
+                case 4:
+                    if (s_mode == GAME_MODE_EXPLORE) UI_Hub_OpenModal(0);
+                    else UI_ToggleLoadout();
+                    break;
+            }
         }
 
         // Single clean sub-line below medallions: optional Room Code chip + subtle FPS/ping

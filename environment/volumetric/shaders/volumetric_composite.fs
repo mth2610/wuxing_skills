@@ -12,7 +12,7 @@ uniform float u_depthFar;
 // Match the depth used to end each half-resolution ray. A foreground
 // silhouette against sky must reject all sky taps, even at the far plane.
 float DepthWeight(float a,float b) {
-    float farLimit=u_depthFar>0.0 ? u_depthFar*0.999999 : 999.99;
+    float farLimit=u_depthFar>0.0 ? u_depthFar*0.998 : 999.99;
     bool sa=!(a>0.001)||a>=farLimit, sb=!(b>0.001)||b>=farLimit;
     if (sa || sb) return sa==sb ? 1.0 : 0.0;
     float thresh = max(u_depthThreshold, min(a, b) * 0.14);
@@ -29,7 +29,7 @@ vec3 FogAxisWeights(float d) {
 
 void main() {
     float depth=textureLod(u_fullResDepthTex,fragTexCoord,0.0).r;
-    float farLimit=u_depthFar>0.0 ? u_depthFar*0.999999 : 999.99;
+    float farLimit=u_depthFar>0.0 ? u_depthFar*0.998 : 999.99;
     bool depthSky=!(depth>0.001)||depth>=farLimit;
     ivec2 size=textureSize(texture0,0);
     vec2 pos=fragTexCoord*vec2(size)-0.5;

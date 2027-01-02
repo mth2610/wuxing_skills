@@ -1388,7 +1388,7 @@ MapWaterSurface MapProp_CreateWaterSurface(MapWaterConfig config)
         }
     }
     water.waterModel = Nature_ModelFromMesh(lakeMesh, Water_GetShader());
-    MapProp_ModelBounds(&water.waterModel, &water.boundsCenter, &water.boundsRadius);
+    MapProp_ModelBoundsBox(&water.waterModel, &water.boundsCenter, &water.boundsHalfExtents, &water.boundsRadius);
     Texture2D waterDetail = ResourceManager_LoadTexture("assets/textures/noise.png");
     if (waterDetail.id != 0)
     {
@@ -1639,7 +1639,7 @@ MapWaterSurface MapProp_CreateWaterPatch(Vector3 center, float width, float dept
     }
 
     water.waterModel = Nature_ModelFromMesh(patchMesh, Water_GetShader());
-    MapProp_ModelBounds(&water.waterModel, &water.boundsCenter, &water.boundsRadius);
+    MapProp_ModelBoundsBox(&water.waterModel, &water.boundsCenter, &water.boundsHalfExtents, &water.boundsRadius);
     Texture2D waterDetail = ResourceManager_LoadTexture("assets/textures/noise.png");
     if (waterDetail.id != 0)
     {
@@ -1829,7 +1829,7 @@ MapWaterSurface MapProp_CreateWaterStrip(Vector3 start, Vector3 end, float width
     }
 
     water.waterModel = Nature_ModelFromMesh(stripMesh, Water_GetShader());
-    MapProp_ModelBounds(&water.waterModel, &water.boundsCenter, &water.boundsRadius);
+    MapProp_ModelBoundsBox(&water.waterModel, &water.boundsCenter, &water.boundsHalfExtents, &water.boundsRadius);
     Texture2D waterDetail = ResourceManager_LoadTexture("assets/textures/noise.png");
     if (waterDetail.id != 0)
     {
@@ -1945,7 +1945,7 @@ MapWaterSurface MapProp_WrapDepthWaterModel(Model model, MapWaterConfig config)
     config.shape = WATER_SHAPE_TERRAIN;
     config.disableSceneDepth = true;
     water.waterModel = model;
-    MapProp_ModelBounds(&water.waterModel, &water.boundsCenter, &water.boundsRadius);
+    MapProp_ModelBoundsBox(&water.waterModel, &water.boundsCenter, &water.boundsHalfExtents, &water.boundsRadius);
     if (config.center.x == 0.0f && config.center.z == 0.0f)
         config.center = water.boundsCenter;
     if (config.radiusX <= 0.0f || config.radiusZ <= 0.0f)
@@ -1989,7 +1989,7 @@ MapWaterSurface MapProp_CreateTerrainWater(const char *meshPath, MapWaterConfig 
     Water_ApplyConfigDefaults(&config);
     config.shape = WATER_SHAPE_TERRAIN;
     water.waterModel = LoadModel(meshPath);
-    MapProp_ModelBounds(&water.waterModel, &water.boundsCenter, &water.boundsRadius);
+    MapProp_ModelBoundsBox(&water.waterModel, &water.boundsCenter, &water.boundsHalfExtents, &water.boundsRadius);
     if (water.waterModel.meshCount < 1 || water.waterModel.materialCount < 1)
     {
         UnloadModel(water.waterModel);
@@ -2136,7 +2136,7 @@ MapWaterSurface MapProp_CreateWaterSpline(const Vector3 *points, const float *wi
     MemFree(normals);
 
     water.waterModel = Nature_ModelFromMesh(splineMesh, Water_GetShader());
-    MapProp_ModelBounds(&water.waterModel, &water.boundsCenter, &water.boundsRadius);
+    MapProp_ModelBoundsBox(&water.waterModel, &water.boundsCenter, &water.boundsHalfExtents, &water.boundsRadius);
     Texture2D waterDetail = ResourceManager_LoadTexture("assets/textures/noise.png");
     if (waterDetail.id != 0)
     {
@@ -2415,6 +2415,36 @@ void MapProp_DrawWaterOverlay(const MapWaterSurface *water, float time)
     }
 
     s_hadVisibleWaterThisFrame = true;
+    if (water->boundsRadius > 0.0f)
+    {
+        const Vector3 boundsPos = Vector3Add(drawPos, water->boundsCenter);
+        // Water renders with depth-write disabled, so linearDepthTex at water pixels
+        // holds the riverbed/floor depth (waterY - maxDepth .. waterY). Pad XZ for
+        // water_surface.fs ssrRipple UV perturbation around shorelines.
+        const float xzPad = 1.5f;
+        const float yPadTop = water->config.waveHeight + 0.35f;
+        const float yPadBot = fmaxf(water->config.maxDepth, 0.5f) + 0.50f;
+        const float extX = (water->boundsHalfExtents.x > 0.0f ? water->boundsHalfExtents.x : water->boundsRadius) + xzPad;
+        const float extZ = (water->boundsHalfExtents.z > 0.0f ? water->boundsHalfExtents.z : water->boundsRadius) + xzPad;
+        const BoundingBox wb = {
+            (Vector3){boundsPos.x - extX, boundsPos.y - water->boundsHalfExtents.y - yPadBot, boundsPos.z - extZ},
+            (Vector3){boundsPos.x + extX, boundsPos.y + water->boundsHalfExtents.y + yPadTop, boundsPos.z + extZ}
+        };
+        if (s_visibleWaterBoxCount < NATURE_MAX_VISIBLE_WATER_BOXES)
+        {
+            s_visibleWaterBoxes[s_visibleWaterBoxCount++] = wb;
+        }
+        else
+        {
+            BoundingBox *last = &s_visibleWaterBoxes[NATURE_MAX_VISIBLE_WATER_BOXES - 1];
+            if (wb.min.x < last->min.x) last->min.x = wb.min.x;
+            if (wb.min.y < last->min.y) last->min.y = wb.min.y;
+            if (wb.min.z < last->min.z) last->min.z = wb.min.z;
+            if (wb.max.x > last->max.x) last->max.x = wb.max.x;
+            if (wb.max.y > last->max.y) last->max.y = wb.max.y;
+            if (wb.max.z > last->max.z) last->max.z = wb.max.z;
+        }
+    }
     Water_UploadWaveField((MapWaterSurface *)water);
     Water_UploadFlowField((MapWaterSurface *)water);
     Water_RefreshFrameLightingCache();

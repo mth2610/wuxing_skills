@@ -1338,7 +1338,8 @@ static MapSurfaceShader s_villageApproach, s_villageApproachFull;
 static MapSurfaceShader s_cartRoad, s_cartRoadFull;
 static MapSurfaceShader s_villageRegion, s_villageRegionFull;
 static MapSurfaceShader s_villageBatch, s_villageBatchFull;
-static MapSurfaceShader s_villageStatic, s_villageStaticFull;
+static MapSurfaceShader s_villageStatic, s_villageStaticNoStone, s_villageStaticFull;
+static int s_leanShadowQuality = -1;
 static Shader s_villageCaster;
 static int s_villageDebug;
 static bool s_villageReceivesShadow;
@@ -1362,6 +1363,63 @@ static void BeginVillageReceiver(MapSurfaceShader receiver, bool batch)
 {
     const MapSurfaceLightingState state = MapLighting_GetSurfaceState(&s_lighting);
     MapSurface_Begin(receiver, &state, s_villageDebug, batch);
+}
+
+static void BaiDau_SyncLeanSurfaceShaders(void)
+{
+    int sq = EnvShadow_GetQuality();
+    if (sq < 0 || sq > 3) sq = 2;
+    if (s_leanShadowQuality == sq && s_villageTerrain.shader.id != 0)
+        return;
+    s_leanShadowQuality = sq;
+
+    char defs[320];
+    snprintf(defs, sizeof(defs),
+             "#define MAP_SURFACE_TREE 1\n#define MAP_SHADOW_FILTER_QUALITY %d\n"
+             "#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n", sq);
+    s_landmarkSurface = MapSurface_LoadShader(defs, false);
+
+    snprintf(defs, sizeof(defs),
+             "#define MAP_SURFACE_TERRAIN 1\n%s%s#define MAP_SHADOW_FILTER_QUALITY %d\n"
+             "#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n",
+             s_terrainEarthGravel.id
+                 ? "#define TERRAIN_EARTH_TEXTURE 1\n#define TERRAIN_PACKED_EARTH_GRAVEL 1\n"
+                 : (VillageKit_GetTexture(VK_TEX_EARTH).id ? "#define TERRAIN_EARTH_TEXTURE 1\n" : ""),
+             (s_terrainEarthGravel.id && s_surfaceGrain.id) ? "#define TERRAIN_SURFACE_GRAIN_LUT 1\n" : "",
+             sq);
+    s_villageTerrain = MapSurface_LoadShader(defs, false);
+
+    snprintf(defs, sizeof(defs),
+             "#define MAP_SURFACE_VILLAGE 1\n%s#define MAP_SHADOW_FILTER_QUALITY %d\n"
+             "#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n",
+             s_surfaceGrain.id ? "#define VILLAGE_SURFACE_GRAIN_LUT 1\n" : "", sq);
+    s_villageStatic = MapSurface_LoadShader(defs, false);
+
+    snprintf(defs, sizeof(defs),
+             "#define MAP_SURFACE_VILLAGE 1\n%s#define MAP_SURFACE_NO_STONE_WEATHER 1\n"
+             "#define MAP_SHADOW_FILTER_QUALITY %d\n#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n",
+             s_surfaceGrain.id ? "#define VILLAGE_SURFACE_GRAIN_LUT 1\n" : "", sq);
+    s_villageStaticNoStone = MapSurface_LoadShader(defs, false);
+
+    snprintf(defs, sizeof(defs),
+             "#define MAP_SURFACE_REGION 1\n#define MAP_SHADOW_FILTER_QUALITY %d\n"
+             "#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n", sq);
+    s_villageRegion = MapSurface_LoadShader(defs, false);
+
+    snprintf(defs, sizeof(defs),
+             "#define MAP_SURFACE_BATCH 1\n#define MAP_SHADOW_FILTER_QUALITY %d\n"
+             "#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n", sq);
+    s_villageBatch = MapSurface_LoadShader(defs, true);
+
+    snprintf(defs, sizeof(defs),
+             "#define MAP_SURFACE_APPROACH 1\n#define MAP_CART_ROAD 1\n#define MAP_SHADOW_FILTER_QUALITY %d\n"
+             "#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n", sq);
+    s_cartRoad = MapSurface_LoadShader(defs, false);
+
+    snprintf(defs, sizeof(defs),
+             "#define MAP_SURFACE_APPROACH 1\n#define MAP_SHADOW_FILTER_QUALITY %d\n"
+             "#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n", sq);
+    s_villageApproach = MapSurface_LoadShader(defs, false);
 }
 
 static bool BaiDau_NeedsFullSurfaceShader(void)
@@ -1406,6 +1464,13 @@ static MapSurfaceShader BaiDau_ActiveStaticShader(void)
         if (s_villageStaticFull.shader.id) return s_villageStaticFull;
     }
     return s_villageStatic;
+}
+
+static MapSurfaceShader BaiDau_ActiveStaticNoStoneShader(void)
+{
+    if (BaiDau_NeedsFullSurfaceShader())
+        return BaiDau_ActiveStaticShader();
+    return s_villageStaticNoStone.shader.id ? s_villageStaticNoStone : s_villageStatic;
 }
 
 static MapSurfaceShader BaiDau_ActiveBatchShader(void)
@@ -3020,6 +3085,7 @@ void LamKinh_PrepareFrame(Camera3D camera)
     // 2048 px over 40 m = 1.95 cm/texel; the 105 m static shadow cache dynamically
     // recenters across streamed zones and covers buildings/trees beyond the cascade.
     EnvShadow_SetFocus(camera.target, 20.0f);
+    if (s_ready) BaiDau_SyncLeanSurfaceShaders();
     if (!(hidden & MAP_DEV_LAYER_BUILDINGS)) EnsureVillageBaked();
     MapWorldStream_PrepareFrame(&s_worldStream, camera, &s_lighting);
     if (s_ready && !(hidden & MAP_DEV_LAYER_SHADOWS)) {
@@ -3079,28 +3145,17 @@ void InitLamKinhMap(void)
     VillageKit_Init();
     VillageScene_Init(&s_villageScene, kGroups, VILLAGE_GROUP_COUNT - (s_baiDauPatchData.propCount == 0));
     s_villageMesh = MapSurface_LoadShader(NULL, false);
-    s_landmarkSurface = MapSurface_LoadShader("#define MAP_SURFACE_TREE 1\n#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n", false);
     s_landmarkSurfaceFull = (MapSurfaceShader){0};
     s_surfaceGrain = MapProp_LoadTerrainGrainTexture("assets/textures/grass_ground_diffuse.png");
     s_terrainEarthGravel = MapProp_LoadTerrainEarthGravelTexture("assets/textures/village/yard_earth.png");
-    s_villageTerrain = MapSurface_LoadShader((s_terrainEarthGravel.id && s_surfaceGrain.id)
-        ? "#define MAP_SURFACE_TERRAIN 1\n#define TERRAIN_EARTH_TEXTURE 1\n#define TERRAIN_PACKED_EARTH_GRAVEL 1\n#define TERRAIN_SURFACE_GRAIN_LUT 1\n#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n"
-        : (s_terrainEarthGravel.id
-            ? "#define MAP_SURFACE_TERRAIN 1\n#define TERRAIN_EARTH_TEXTURE 1\n#define TERRAIN_PACKED_EARTH_GRAVEL 1\n#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n"
-            : (VillageTexObj(TEX_EARTH).id
-                ? "#define MAP_SURFACE_TERRAIN 1\n#define TERRAIN_EARTH_TEXTURE 1\n#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n"
-                : "#define MAP_SURFACE_TERRAIN 1\n#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n")), false);
     s_villageTerrainFull = (MapSurfaceShader){0};
-    s_villageBatch = MapSurface_LoadShader("#define MAP_SURFACE_BATCH 1\n#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n", true);
     s_villageBatchFull = (MapSurfaceShader){0};
-    s_villageStatic = MapSurface_LoadShader("#define MAP_SURFACE_VILLAGE 1\n#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n", false);
     s_villageStaticFull = (MapSurfaceShader){0};
-    s_cartRoad = MapSurface_LoadShader("#define MAP_SURFACE_APPROACH 1\n#define MAP_CART_ROAD 1\n#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n", false);
     s_cartRoadFull = (MapSurfaceShader){0};
-    s_villageApproach = MapSurface_LoadShader("#define MAP_SURFACE_APPROACH 1\n#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n", false);
     s_villageApproachFull = (MapSurfaceShader){0};
-    s_villageRegion = MapSurface_LoadShader("#define MAP_SURFACE_REGION 1\n#define MAP_SURFACE_NO_DEBUG 1\n#define MAP_SURFACE_NO_CLUSTERED 1\n", false);
     s_villageRegionFull = (MapSurfaceShader){0};
+    s_leanShadowQuality = -1;
+    BaiDau_SyncLeanSurfaceShaders();
     const char *debug = getenv("WUXING_BAI_DAU_DEBUG");
     s_villageDebug = debug ? atoi(debug) : 0;
     if (s_villageDebug < 0 || s_villageDebug > 12) s_villageDebug = 0; // 12 = village stone weathering mask
@@ -3374,7 +3429,9 @@ void DrawLamKinhMap(void)
     // 1. Solid foreground village architecture, landmark trees, and rocks.
     if (inVillageRange) {
         if (!(hidden & MAP_DEV_LAYER_BUILDINGS))
-            VillageScene_DrawOpaque(&s_villageScene, eye, BaiDau_ActiveStaticShader(), &surfaceState, s_villageDebug, useBaked);
+            VillageScene_DrawOpaqueEx(&s_villageScene, eye, BaiDau_ActiveStaticShader(),
+                                      BaiDau_ActiveStaticNoStoneShader(), s_surfaceGrain,
+                                      &surfaceState, s_villageDebug, useBaked);
     } else {
         DrawVillageDistantProxy(eye, hidden);
     }
@@ -3440,8 +3497,9 @@ void DrawLamKinhMap(void)
     if (inVillageRange && !(hidden & MAP_DEV_LAYER_BUILDINGS)) {
         SyncVillageKitContext(false);
         s_villageReceivesShadow = true;
-        VillageScene_DrawOverlayAndDynamic(&s_villageScene, BaiDau_ActiveStaticShader(), BaiDau_ActiveBatchShader(),
-                                           &surfaceState, s_villageDebug, useBaked);
+        VillageScene_DrawOverlayAndDynamicEx(&s_villageScene, BaiDau_ActiveStaticNoStoneShader(),
+                                             BaiDau_ActiveBatchShader(), s_surfaceGrain,
+                                             &surfaceState, s_villageDebug, useBaked);
         s_villageReceivesShadow = false;
     }
     MapProfile_Mark("map_overlay");
@@ -3544,10 +3602,12 @@ void UnloadLamKinhMap(void)
     s_villageTerrainFull = (MapSurfaceShader){0};
     s_villageRegionFull = (MapSurfaceShader){0};
     s_villageStaticFull = (MapSurfaceShader){0};
+    s_villageStaticNoStone = (MapSurfaceShader){0};
     s_villageBatchFull = (MapSurfaceShader){0};
     s_landmarkSurfaceFull = (MapSurfaceShader){0};
     s_cartRoadFull = (MapSurfaceShader){0};
     s_villageApproachFull = (MapSurfaceShader){0};
+    s_leanShadowQuality = -1;
     MapProp_UnloadFloraSystem(&s_flora);
     MapProp_UnloadMeadow(&s_rice);
     if (s_riceDikes.meshCount) UnloadModel(s_riceDikes);

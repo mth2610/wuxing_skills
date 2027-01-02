@@ -95,48 +95,57 @@ typedef struct
 
 static FlowerParametricTemplate s_flowerTemplates[FLOWER_PARAMETRIC_LODS] = {0};
 static bool s_flowerTemplatesReady = false;
-static Shader s_flowerParametricShader = {0};
-static Shader s_flowerParametricShadowShader = {0};
-static unsigned int s_flowerCachedShaderId[2] = {0, 0};
-static int s_flowerInstanceTexLoc[2] = {-1, -1};
-static int s_flowerSpeciesOverrideLoc[2] = {-1, -1};
-static int s_flowerLodStrideLoc[2] = {-1, -1};
-static int s_flowerWorldOffsetLoc[2] = {-1, -1};
-static int s_flowerBaseOffsetLoc[2] = {-1, -1};
+// Slots: 0 = visible full, 1 = visible without VFX lights, 2 = solid shadow caster.
+static Shader s_flowerParametricShaders[3] = {0};
+static unsigned int s_flowerCachedShaderId[3] = {0, 0, 0};
+static int s_flowerInstanceTexLoc[3] = {-1, -1, -1};
+static int s_flowerSpeciesOverrideLoc[3] = {-1, -1, -1};
+static int s_flowerLodStrideLoc[3] = {-1, -1, -1};
+static int s_flowerWorldOffsetLoc[3] = {-1, -1, -1};
+static int s_flowerBaseOffsetLoc[3] = {-1, -1, -1};
 
-static Shader FlowerParametric_GetShader(bool shadow)
+static Shader FlowerParametric_GetShaderEx(bool shadow, bool noVfx, int *outSlot)
 {
-    Shader *shader = shadow ? &s_flowerParametricShadowShader : &s_flowerParametricShader;
-    const int pass = shadow ? 1 : 0;
-    static uintptr_t locsKey[2] = {0};
-    *shader = ResourceManager_LoadShader(
+    const int slot = shadow ? 2 : (noVfx ? 1 : 0);
+    Shader *shader = &s_flowerParametricShaders[slot];
+    static uintptr_t locsKey[3] = {0};
+    const char *defines = shadow ? "#define NATURE_SHADOW_SOLID 1\n"
+                                 : (noVfx ? "#define NATURE_NO_VFX_LIGHTS 1\n" : NULL);
+    *shader = ResourceManager_LoadShaderVariant(
         shadow ? "maps/toolkit/shaders/flower_parametric_shadow.vs"
                : "maps/toolkit/shaders/flower_parametric.vs",
         shadow ? "maps/toolkit/shaders/nature_shadow.fs"
-               : "maps/toolkit/shaders/flower_parametric.fs");
+               : "maps/toolkit/shaders/flower_parametric.fs",
+        defines);
     if (shader->id != 0 && shader->id != rlGetShaderIdDefault() &&
-        shader->locs != NULL && (s_flowerCachedShaderId[pass] != shader->id ||
-        locsKey[pass] != (uintptr_t)shader->locs))
+        shader->locs != NULL && (s_flowerCachedShaderId[slot] != shader->id ||
+        locsKey[slot] != (uintptr_t)shader->locs))
     {
         shader->locs[SHADER_LOC_VERTEX_POSITION] = GetShaderLocationAttrib(*shader, "vertexPosition");
         shader->locs[SHADER_LOC_MATRIX_MVP] = GetShaderLocation(*shader, "mvp");
         shader->locs[SHADER_LOC_MATRIX_MODEL] = GetShaderLocation(*shader, "matModel");
         shader->locs[SHADER_LOC_COLOR_DIFFUSE] = GetShaderLocation(*shader, "colDiffuse");
-        s_flowerInstanceTexLoc[pass] = GetShaderLocation(*shader, "u_flowerInstances");
-        s_flowerSpeciesOverrideLoc[pass] = GetShaderLocation(*shader, "u_speciesOverride");
-        s_flowerLodStrideLoc[pass] = GetShaderLocation(*shader, "u_lodStride");
-        s_flowerWorldOffsetLoc[pass] = GetShaderLocation(*shader, "u_worldOffset");
-        s_flowerBaseOffsetLoc[pass] = GetShaderLocation(*shader, "u_instanceBaseOffset");
+        s_flowerInstanceTexLoc[slot] = GetShaderLocation(*shader, "u_flowerInstances");
+        s_flowerSpeciesOverrideLoc[slot] = GetShaderLocation(*shader, "u_speciesOverride");
+        s_flowerLodStrideLoc[slot] = GetShaderLocation(*shader, "u_lodStride");
+        s_flowerWorldOffsetLoc[slot] = GetShaderLocation(*shader, "u_worldOffset");
+        s_flowerBaseOffsetLoc[slot] = GetShaderLocation(*shader, "u_instanceBaseOffset");
         if (!shadow)
         {
             MapShadow_ConfigureShader(*shader);
-            VFXLight_RegisterShader(*shader);
+            if (!noVfx) VFXLight_RegisterShader(*shader);
         }
         (void)Nature_GetCachedLocs(*shader);
-        s_flowerCachedShaderId[pass] = shader->id;
-        locsKey[pass] = (uintptr_t)shader->locs;
+        s_flowerCachedShaderId[slot] = shader->id;
+        locsKey[slot] = (uintptr_t)shader->locs;
     }
+    if (outSlot) *outSlot = slot;
     return *shader;
+}
+
+static Shader FlowerParametric_GetShader(bool shadow)
+{
+    return FlowerParametric_GetShaderEx(shadow, false, NULL);
 }
 
 static void FlowerParametric_UnloadTemplate(FlowerParametricTemplate *tmpl)
@@ -1666,7 +1675,8 @@ void MapProp_DrawFlowerFieldBatch(MapFlowerField *fields, int fieldCount, Vector
 
     if (anyParametric && s_flowerTemplatesReady)
     {
-        Shader shader = FlowerParametric_GetShader(false);
+        int visSlot = 0;
+        Shader shader = FlowerParametric_GetShaderEx(false, !VFXLight_HasActiveOrDebug(), &visSlot);
         if (shader.id != 0 && shader.locs && shader.id != rlGetShaderIdDefault())
         {
             Nature_BeginInstanceReceiver(shader);
@@ -1677,14 +1687,14 @@ void MapProp_DrawFlowerFieldBatch(MapFlowerField *fields, int fieldCount, Vector
             const Matrix model = MatrixMultiply(worldTransform, rlGetMatrixTransform());
             const Matrix mvp = MatrixMultiply(MatrixMultiply(model, rlGetMatrixModelview()), rlGetMatrixProjection());
             SetShaderValueMatrix(shader, shader.locs[SHADER_LOC_MATRIX_MVP], mvp);
-            if (s_flowerWorldOffsetLoc[0] >= 0)
-                SetShaderValue(shader, s_flowerWorldOffsetLoc[0], &worldOffset, SHADER_UNIFORM_VEC3);
+            if (s_flowerWorldOffsetLoc[visSlot] >= 0)
+                SetShaderValue(shader, s_flowerWorldOffsetLoc[visSlot], &worldOffset, SHADER_UNIFORM_VEC3);
             int spOverride = MapProp_GetFlowerSpeciesOverride();
-            if (s_flowerSpeciesOverrideLoc[0] >= 0)
-                SetShaderValue(shader, s_flowerSpeciesOverrideLoc[0], &spOverride, SHADER_UNIFORM_INT);
+            if (s_flowerSpeciesOverrideLoc[visSlot] >= 0)
+                SetShaderValue(shader, s_flowerSpeciesOverrideLoc[visSlot], &spOverride, SHADER_UNIFORM_INT);
             int unit0 = 0;
-            if (s_flowerInstanceTexLoc[0] >= 0)
-                SetShaderValue(shader, s_flowerInstanceTexLoc[0], &unit0, SHADER_UNIFORM_INT);
+            if (s_flowerInstanceTexLoc[visSlot] >= 0)
+                SetShaderValue(shader, s_flowerInstanceTexLoc[visSlot], &unit0, SHADER_UNIFORM_INT);
 
             // Group draws by LOD (0 -> 1 -> 2) in front-to-back order: preserves Early-Z while
             // capping VAO switches at <= 3 and coalescing contiguous shared-atlas runs into 1 draw call.
@@ -1744,13 +1754,13 @@ void MapProp_DrawFlowerFieldBatch(MapFlowerField *fields, int fieldCount, Vector
                             rlEnableVertexArray(tmpl->vao);
                             vaoBound = true;
                         }
-                        if (activeStride != runStride && s_flowerLodStrideLoc[0] >= 0)
+                        if (activeStride != runStride && s_flowerLodStrideLoc[visSlot] >= 0)
                         {
-                            SetShaderValue(shader, s_flowerLodStrideLoc[0], &runStride, SHADER_UNIFORM_INT);
+                            SetShaderValue(shader, s_flowerLodStrideLoc[visSlot], &runStride, SHADER_UNIFORM_INT);
                             activeStride = runStride;
                         }
-                        if (s_flowerBaseOffsetLoc[0] >= 0)
-                            SetShaderValue(shader, s_flowerBaseOffsetLoc[0], &runBaseOffset, SHADER_UNIFORM_INT);
+                        if (s_flowerBaseOffsetLoc[visSlot] >= 0)
+                            SetShaderValue(shader, s_flowerBaseOffsetLoc[visSlot], &runBaseOffset, SHADER_UNIFORM_INT);
                         if (activeTexId != runTexId)
                         {
                             rlActiveTextureSlot(0);
@@ -1778,13 +1788,13 @@ void MapProp_DrawFlowerFieldBatch(MapFlowerField *fields, int fieldCount, Vector
                         rlEnableVertexArray(tmpl->vao);
                         vaoBound = true;
                     }
-                    if (activeStride != runStride && s_flowerLodStrideLoc[0] >= 0)
+                    if (activeStride != runStride && s_flowerLodStrideLoc[visSlot] >= 0)
                     {
-                        SetShaderValue(shader, s_flowerLodStrideLoc[0], &runStride, SHADER_UNIFORM_INT);
+                        SetShaderValue(shader, s_flowerLodStrideLoc[visSlot], &runStride, SHADER_UNIFORM_INT);
                         activeStride = runStride;
                     }
-                    if (s_flowerBaseOffsetLoc[0] >= 0)
-                        SetShaderValue(shader, s_flowerBaseOffsetLoc[0], &runBaseOffset, SHADER_UNIFORM_INT);
+                    if (s_flowerBaseOffsetLoc[visSlot] >= 0)
+                        SetShaderValue(shader, s_flowerBaseOffsetLoc[visSlot], &runBaseOffset, SHADER_UNIFORM_INT);
                     if (activeTexId != runTexId)
                     {
                         rlActiveTextureSlot(0);
@@ -1948,16 +1958,16 @@ void MapProp_DrawFlowerFieldShadowCasterBatch(MapFlowerField *fields, int fieldC
                 const Matrix model = MatrixTranslate(worldOffset.x, worldOffset.y, worldOffset.z);
                 const Matrix mvp = MatrixMultiply(model, lightVP);
                 SetShaderValueMatrix(paramShd, paramShd.locs[SHADER_LOC_MATRIX_MVP], mvp);
-                if (s_flowerWorldOffsetLoc[1] >= 0)
-                    SetShaderValue(paramShd, s_flowerWorldOffsetLoc[1], &worldOffset, SHADER_UNIFORM_VEC3);
+                if (s_flowerWorldOffsetLoc[2] >= 0)
+                    SetShaderValue(paramShd, s_flowerWorldOffsetLoc[2], &worldOffset, SHADER_UNIFORM_VEC3);
                 int spOverride = MapProp_GetFlowerSpeciesOverride();
-                if (s_flowerSpeciesOverrideLoc[1] >= 0)
-                    SetShaderValue(paramShd, s_flowerSpeciesOverrideLoc[1], &spOverride, SHADER_UNIFORM_INT);
-                if (s_flowerLodStrideLoc[1] >= 0)
-                    SetShaderValue(paramShd, s_flowerLodStrideLoc[1], &shadowStride, SHADER_UNIFORM_INT);
+                if (s_flowerSpeciesOverrideLoc[2] >= 0)
+                    SetShaderValue(paramShd, s_flowerSpeciesOverrideLoc[2], &spOverride, SHADER_UNIFORM_INT);
+                if (s_flowerLodStrideLoc[2] >= 0)
+                    SetShaderValue(paramShd, s_flowerLodStrideLoc[2], &shadowStride, SHADER_UNIFORM_INT);
                 int unit0 = 0;
-                if (s_flowerInstanceTexLoc[1] >= 0)
-                    SetShaderValue(paramShd, s_flowerInstanceTexLoc[1], &unit0, SHADER_UNIFORM_INT);
+                if (s_flowerInstanceTexLoc[2] >= 0)
+                    SetShaderValue(paramShd, s_flowerInstanceTexLoc[2], &unit0, SHADER_UNIFORM_INT);
                 rlDisableBackfaceCulling();
                 rlEnableVertexArray(s_flowerTemplates[shadowLod].vao);
                 paramBound = true;
@@ -1966,8 +1976,8 @@ void MapProp_DrawFlowerFieldShadowCasterBatch(MapFlowerField *fields, int fieldC
             const int instances = (1 + (field->instanceCount - 1) / shadowStride);
             if (instances <= 0)
                 continue;
-            if (s_flowerBaseOffsetLoc[1] >= 0)
-                SetShaderValue(paramShd, s_flowerBaseOffsetLoc[1], &field->instanceOffset, SHADER_UNIFORM_INT);
+            if (s_flowerBaseOffsetLoc[2] >= 0)
+                SetShaderValue(paramShd, s_flowerBaseOffsetLoc[2], &field->instanceOffset, SHADER_UNIFORM_INT);
             if (activeTexId != field->instanceTexture.id)
             {
                 rlActiveTextureSlot(0);

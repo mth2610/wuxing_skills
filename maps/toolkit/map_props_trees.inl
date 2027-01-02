@@ -3238,6 +3238,9 @@ typedef struct
 static TreeShaderVars s_treeBarkVars = {0};
 static TreeShaderVars s_treeLeafVars = {0};
 static TreeShaderVars s_treeCardVars = {0};
+static TreeShaderVars s_treeBarkLeanVars = {0};
+static TreeShaderVars s_treeLeafLeanVars = {0};
+static TreeShaderVars s_treeCardLeanVars = {0};
 static Shader s_treeShadowBarkShader = {0};
 static Shader s_treeShadowLeafShader = {0};
 static Shader s_treeVelShader = {0};
@@ -3341,6 +3344,12 @@ static Shader Tree_GetShader(void)
     Tree_RefreshShaderVars(&s_treeBarkVars, "#define TREE_PASS_BARK 1\n");
     Tree_RefreshShaderVars(&s_treeLeafVars, "#define TREE_PASS_FOLIAGE 1\n");
     Tree_RefreshShaderVars(&s_treeCardVars, "#define TREE_PASS_CARD 1\n");
+    Tree_RefreshShaderVars(&s_treeBarkLeanVars,
+                           "#define TREE_PASS_BARK 1\n#define TREE_NO_DYNAMIC_LIGHTS 1\n#define TREE_NO_DEBUG 1\n");
+    Tree_RefreshShaderVars(&s_treeLeafLeanVars,
+                           "#define TREE_PASS_FOLIAGE 1\n#define TREE_NO_DYNAMIC_LIGHTS 1\n#define TREE_NO_DEBUG 1\n");
+    Tree_RefreshShaderVars(&s_treeCardLeanVars,
+                           "#define TREE_PASS_CARD 1\n#define TREE_NO_DYNAMIC_LIGHTS 1\n#define TREE_NO_DEBUG 1\n");
 
     return s_treeLeafVars.shader;
 }
@@ -4297,13 +4306,15 @@ static inline void Tree_DrawMeshInstanced(const Mesh *mesh, int count)
 
 static void Tree_BindPassUniforms(const TreeShaderVars *v, const MapTreeSystem *sys, Matrix mvp,
                                   float time, Vector2 windDirection, float windStrength,
-                                  const float lod3Fade[4], bool bindBark, bool bindAtlas, Texture2D atlas)
+                                  const float lod3Fade[4], bool bindBark, bool bindAtlas,
+                                  bool bindClustered, Texture2D atlas)
 {
     Nature_BeginInstanceReceiver(v->shader);
     Nature_UpdateShader(v->shader, time, windDirection, windStrength,
                         false, 0.0f, NATURE_WIND_RESPONSE_FLOWER);
     IBL_BindSHOnly(v->shader);
-    ClusteredLights_BindUniforms(v->shader);
+    if (bindClustered)
+        ClusteredLights_BindUniforms(v->shader);
 
     const float distSq = sys->drawDistance * sys->drawDistance;
     const float gDry = sys->globalDryness;
@@ -4353,7 +4364,13 @@ void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDi
     }
     if (!anyVisible) return;
     Tree_GetShader();
-    if (s_treeBarkVars.id == 0 || s_treeLeafVars.id == 0)
+    const bool useLean = !ClusteredLights_IsActive() && !VFXLight_HasActiveOrDebug() &&
+                         GfxDebug_GetView() == 0 && GfxDebug_GetShaderFlags() == 0 &&
+                         s_treeBarkLeanVars.id != 0 && s_treeLeafLeanVars.id != 0;
+    const TreeShaderVars *barkV = useLean ? &s_treeBarkLeanVars : &s_treeBarkVars;
+    const TreeShaderVars *leafV = useLean ? &s_treeLeafLeanVars : &s_treeLeafVars;
+    const TreeShaderVars *cardV = (useLean && s_treeCardLeanVars.id != 0) ? &s_treeCardLeanVars : &s_treeCardVars;
+    if (barkV->id == 0 || leafV->id == 0)
         return;
 
     const Texture2D atlas = Tree_GetFoliageAtlas();
@@ -4371,7 +4388,7 @@ void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDi
     };
 
     // Pass 1: Solid opaque bark (LOD0..LOD2, backface culling ON, zero discard -> full Hardware Early-Z/HSR).
-    Tree_BindPassUniforms(&s_treeBarkVars, sys, mvp, time, windDirection, windStrength, lod3Fade, true, false, atlas);
+    Tree_BindPassUniforms(barkV, sys, mvp, time, windDirection, windStrength, lod3Fade, true, false, !useLean, atlas);
     rlEnableBackfaceCulling();
     float lastSnowAmt = -1.0f;
     for (int lod = 0; lod < 3; lod++)
@@ -4393,25 +4410,25 @@ void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDi
             const float snowAmt = (sys->snowCoverage >= 0.0f)
                                       ? sys->snowCoverage
                                       : (Tree_IsSnowArchetype(a) ? fmaxf(0.70f, globalSnow) : (globalSnow * 0.55f));
-            if (s_treeBarkVars.locSnowAmount >= 0 && snowAmt != lastSnowAmt)
+            if (barkV->locSnowAmount >= 0 && snowAmt != lastSnowAmt)
             {
-                SetShaderValue(s_treeBarkVars.shader, s_treeBarkVars.locSnowAmount, &snowAmt, SHADER_UNIFORM_FLOAT);
+                SetShaderValue(barkV->shader, barkV->locSnowAmount, &snowAmt, SHADER_UNIFORM_FLOAT);
                 lastSnowAmt = snowAmt;
             }
             rlActiveTextureSlot(0);
             rlEnableTexture(sys->instanceTextures[a].id);
             const int offset = sys->lodOffsets[a][lod];
-            if (s_treeBarkVars.locBaseOffset >= 0)
-                SetShaderValue(s_treeBarkVars.shader, s_treeBarkVars.locBaseOffset, &offset, SHADER_UNIFORM_INT);
-            if (s_treeBarkVars.locLodFade >= 0)
+            if (barkV->locBaseOffset >= 0)
+                SetShaderValue(barkV->shader, barkV->locBaseOffset, &offset, SHADER_UNIFORM_INT);
+            if (barkV->locLodFade >= 0)
             {
                 float lodFade[4] = {nearDist, eLod1, 3.0f, (float)lod};
-                SetShaderValue(s_treeBarkVars.shader, s_treeBarkVars.locLodFade, lodFade, SHADER_UNIFORM_VEC4);
+                SetShaderValue(barkV->shader, barkV->locLodFade, lodFade, SHADER_UNIFORM_VEC4);
             }
             Tree_DrawMeshRangeInstanced(m, 0, barkIdx, count);
         }
     }
-    if (s_treeBarkVars.locBarkTex >= 0)
+    if (barkV->locBarkTex >= 0)
     {
         rlActiveTextureSlot(7);
         rlDisableTexture();
@@ -4420,7 +4437,7 @@ void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDi
     Nature_EndWindReceiverShader();
 
     // Pass 2: Cutout foliage (LOD0..LOD2, backface culling OFF, zero bark texture/surface ALU).
-    Tree_BindPassUniforms(&s_treeLeafVars, sys, mvp, time, windDirection, windStrength, lod3Fade, false, true, atlas);
+    Tree_BindPassUniforms(leafV, sys, mvp, time, windDirection, windStrength, lod3Fade, false, true, !useLean, atlas);
     rlDisableBackfaceCulling();
     lastSnowAmt = -1.0f;
     for (int lod = 0; lod < 3; lod++)
@@ -4443,20 +4460,20 @@ void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDi
             const float snowAmt = (sys->snowCoverage >= 0.0f)
                                       ? sys->snowCoverage
                                       : (Tree_IsSnowArchetype(a) ? fmaxf(0.70f, globalSnow) : (globalSnow * 0.55f));
-            if (s_treeLeafVars.locSnowAmount >= 0 && snowAmt != lastSnowAmt)
+            if (leafV->locSnowAmount >= 0 && snowAmt != lastSnowAmt)
             {
-                SetShaderValue(s_treeLeafVars.shader, s_treeLeafVars.locSnowAmount, &snowAmt, SHADER_UNIFORM_FLOAT);
+                SetShaderValue(leafV->shader, leafV->locSnowAmount, &snowAmt, SHADER_UNIFORM_FLOAT);
                 lastSnowAmt = snowAmt;
             }
             rlActiveTextureSlot(0);
             rlEnableTexture(sys->instanceTextures[a].id);
             const int offset = sys->lodOffsets[a][lod];
-            if (s_treeLeafVars.locBaseOffset >= 0)
-                SetShaderValue(s_treeLeafVars.shader, s_treeLeafVars.locBaseOffset, &offset, SHADER_UNIFORM_INT);
-            if (s_treeLeafVars.locLodFade >= 0)
+            if (leafV->locBaseOffset >= 0)
+                SetShaderValue(leafV->shader, leafV->locBaseOffset, &offset, SHADER_UNIFORM_INT);
+            if (leafV->locLodFade >= 0)
             {
                 float lodFade[4] = {nearDist, eLod1, 3.0f, (float)lod};
-                SetShaderValue(s_treeLeafVars.shader, s_treeLeafVars.locLodFade, lodFade, SHADER_UNIFORM_VEC4);
+                SetShaderValue(leafV->shader, leafV->locLodFade, lodFade, SHADER_UNIFORM_VEC4);
             }
             Tree_DrawMeshRangeInstanced(m, barkIdx, folIdx, count);
         }
@@ -4464,7 +4481,7 @@ void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDi
     Nature_EndWindReceiverShader();
 
     // Pass 3: Ultra-light LOD3 impostor cards (skips noise, bark relief, shadow PCF, SSS, SpecAA, clustered lights).
-    if (useLod3 && s_treeCardVars.id)
+    if (useLod3 && cardV->id)
     {
         bool boundCard = false;
         for (int a = 0; a < MAP_TREE_ARCHETYPE_COUNT; a++)
@@ -4476,7 +4493,7 @@ void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDi
                 continue;
             if (!boundCard)
             {
-                Tree_BindPassUniforms(&s_treeCardVars, sys, mvp, time, windDirection, windStrength, lod3Fade, false, true, atlas);
+                Tree_BindPassUniforms(cardV, sys, mvp, time, windDirection, windStrength, lod3Fade, false, true, !useLean, atlas);
                 rlDisableBackfaceCulling();
                 boundCard = true;
             }
@@ -4485,12 +4502,12 @@ void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDi
             rlActiveTextureSlot(0);
             rlEnableTexture(sys->instanceTextures[a].id);
             const int offset = sys->lodOffsets[a][3];
-            if (s_treeCardVars.locBaseOffset >= 0)
-                SetShaderValue(s_treeCardVars.shader, s_treeCardVars.locBaseOffset, &offset, SHADER_UNIFORM_INT);
-            if (s_treeCardVars.locLodFade >= 0)
+            if (cardV->locBaseOffset >= 0)
+                SetShaderValue(cardV->shader, cardV->locBaseOffset, &offset, SHADER_UNIFORM_INT);
+            if (cardV->locLodFade >= 0)
             {
                 float lodFade[4] = {nearDist, eLod1, 3.0f, 3.0f};
-                SetShaderValue(s_treeCardVars.shader, s_treeCardVars.locLodFade, lodFade, SHADER_UNIFORM_VEC4);
+                SetShaderValue(cardV->shader, cardV->locLodFade, lodFade, SHADER_UNIFORM_VEC4);
             }
             Tree_DrawMeshInstanced(&sys->models[a][3].meshes[0], count);
         }
@@ -4498,7 +4515,7 @@ void MapProp_DrawTreeSystem(const MapTreeSystem *sys, float time, Vector2 windDi
             Nature_EndWindReceiverShader();
     }
 
-    if (s_treeLeafVars.locAtlasTex >= 0 || (useLod3 && s_treeCardVars.id && s_treeCardVars.locAtlasTex >= 0))
+    if (leafV->locAtlasTex >= 0 || (useLod3 && cardV->id && cardV->locAtlasTex >= 0))
     {
         rlActiveTextureSlot(6);
         rlDisableTexture();

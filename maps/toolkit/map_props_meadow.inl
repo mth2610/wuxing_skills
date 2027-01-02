@@ -2553,7 +2553,8 @@ void MapProp_DrawMeadow(MapMeadowSurface *meadow, Vector3 worldOffset, float tim
                          s_natureGrassCondition.scorch <= 0.0001f &&
                          s_natureBurnZoneCount == 0;
     const bool noDebug = (int)GfxDebug_GetView() == 0 && GfxDebug_GetShaderFlags() == 0;
-    Shader shader = meadow->parametric ? NatureParametric_VisibleShader(noState, noDebug)
+    const bool noVfxLights = !VFXLight_HasActiveOrDebug();
+    Shader shader = meadow->parametric ? NatureParametric_VisibleShader(noState, noDebug, noVfxLights)
                                        : Nature_GetShader(meadow->textured);
     if (!shader.id || !shader.locs || shader.id == rlGetShaderIdDefault())
         return;
@@ -2822,7 +2823,10 @@ void MapProp_DrawMeadowShadowCasters(MapMeadowSurface *meadow, Vector3 worldOffs
     if (shadowCount <= 0)
         return;
 
-    Shader shader = meadow->parametric ? NatureParametric_Shader(true) : NatureShadow_GetShader();
+    const bool noState = s_natureGrassCondition.dryness <= 0.0001f &&
+                         s_natureGrassCondition.scorch <= 0.0001f &&
+                         s_natureBurnZoneCount == 0;
+    Shader shader = meadow->parametric ? NatureParametric_ShadowShader(noState) : NatureShadow_GetShader();
     if (!shader.id || !shader.locs || shader.id == rlGetShaderIdDefault())
         return;
 
